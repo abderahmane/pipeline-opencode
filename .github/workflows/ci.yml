@@ -1,0 +1,64 @@
+# GitHub Actions — CI du dépôt du pipeline (miroir du .gitlab-ci.yml).
+#
+# Deux jobs volontairement séparés, comme les étages GitLab :
+# - "test"  : rapide (~30 s-1 min), image Python générique (le même digest
+#             pinné que .gitlab-ci.yml), valide toute la logique métier via
+#             pytest (mocks partout sauf git, qui est réel).
+# - "smoke" : plus lent (build de l'image complète), mais seul job qui vérifie
+#             que git/opencode/npm sont bien présents dans l'image RÉELLE et
+#             que le pipeline s'importe correctement dedans (smoke_test.py,
+#             conçu pour tourner sans réseau ni secret, conteneur durci).
+#
+# Le lancement des issues GitLab (polling + dispatch) est dans pipeline.yml —
+# les deux rôles ne partagent pas leurs déclencheurs à dessein : la CI tourne
+# à chaque commit, le pipeline ne tourne QUE sur cron/dispatch (il construit
+# l'image complète et exécute l'agent IA : coût et surface, pas un check de
+# commit).
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (logique métier)
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: git (tests git réels, pas de mock)
+        run: |
+          apt-get update -qq && apt-get install -y -qq git > /dev/null
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Dépendances verrouillées (--require-hashes)
+        run: "pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Compile tout le code
+        run: python -m py_compile opencode_pipeline/*.py main.py debug_task.py watchdog.py smoke_test.py
+      - name: pytest
+        run: pytest --tb=short -v
+
+  smoke:
+    name: smoke (image réelle durcie)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Libère de l'espace disque (image ~2,5 Go — java, maven, chromium)
+        run: |
+          rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h /
+      - name: Build + smoke_test.py dans le conteneur durci
+        # make smoke = build de l'image puis docker run durci
+        # (--read-only --cap-drop=ALL --no-new-privileges, Makefile).
+        run: make smoke

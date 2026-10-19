@@ -1,0 +1,170 @@
+"""Dérive code ↔ .env.example (lot 37, point 7).
+
+Chaque variable d'environnement consommée par le code (Python + log-viewer.js) doit être
+documentée dans un des fichiers `.env*.example` (entrée active ou EXEMPLE commenté) — ou
+figurer explicitement dans une des deux listes ci-dessous, chacune avec sa justification.
+Réciproquement, chaque clé documentée doit être consommée par le code ou par une
+composition Docker. Ce test est le gardien anti-dérive de l'audit du lot 35 : il devient
+automatique. Job CI dédié : `env-drift` (.gitlab-ci.yml)."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Variables consommées via une CONSTANTE ou un nom passé en variable (invisibles du
+# scan regex), avec leur point de consommation réel.
+_INDIRECT_CONSUMED = {
+    "AGENT_RUNNER_URL": "agent_runner.URL_ENV (lot 16)",
+    "AGENT_RUNNER_TOKEN": "agent_runner.TOKEN_ENV (lot 16)",
+    "AGENT_PERMISSIONS_ENABLED": "agent_permissions.ENV_ENABLED (lot 20)",
+    "AGENT_BASH_DENY": "agent_permissions.ENV_EXTRA_DENY (lot 20)",
+    "AGENT_ALLOW_GIT_WRITE": "agent_permissions.ENV_ALLOW_GIT_WRITE (lot 20)",
+    "PIPELINE_AGENT_RULES": "agent_permissions.ENV_RULES (lot 20)",
+    "OPENCODE_LOG_MAX_BYTES": "bounded_log.output_limits (sorties bornées)",
+    "OPENCODE_RETURN_MAX_BYTES": "bounded_log.output_limits (sorties bornées)",
+    "MODEL_PROBE_TIMEOUT_SEC": "startup_check._env_seconds (lot 37)",
+    "CHROMIUM_PROBE_TIMEOUT_SEC": "startup_check._env_seconds (lot 37)",
+    "PIPELINE_GIT_HOOKS": "git_ops._HOOKS_ENV_VAR (lot 16)",
+    "PIPELINE_GIT_ALLOWED_KEYS": "git_ops (lot 16, clés git autorisées)",
+    "PIPELINE_CGROUP_KILL": "cgroups.CGROUP_KILL_ENV (lot 73, lu via env_flags.env_bool)",
+    "PIPELINE_CGROUP_REQUIRED": "cgroups.CGROUP_REQUIRED_ENV (lot 84, lu via env_flags.env_bool)",
+    "PIPELINE_CGROUP_ROOT": "cgroups.CGROUP_ROOT_ENV (lot 73)",
+    "PIPELINE_AGENT_ENV_ALLOW_EXTRA": "hardening.ALLOW_EXTRA_ENV_VAR (lot 73, liste blanche d'env)",
+    "GIT_AUTHOR_NAME": "identité git des commits du pipeline (lue par git)",
+    "GIT_AUTHOR_EMAIL": "identité git des commits du pipeline (lue par git)",
+    "GIT_COMMITTER_NAME": "identité git des commits du pipeline (lue par git)",
+    "GIT_COMMITTER_EMAIL": "identité git des commits du pipeline (lue par git)",
+    "ANTHROPIC_API_KEY": "clé provider IA consommée par opencode DANS le conteneur agent",
+    "OPENAI_API_KEY": "clé provider IA consommée par opencode DANS le conteneur agent",
+    "LOG_HISTORY_FILE": "interpolation ${...} de docker-compose.logs.yml (chemin de l'historique)",
+    "LOG_VIEWER_PUBLISH_PORT": "interpolation ${...} des ports de docker-compose.logs.yml",
+    "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
+}
+
+# Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
+# réglages techniques internes, sans intérêt à régler pour un utilisateur).
+_TECHNICAL_VARS = {
+    "CHROME_BIN": "surcharge du binaire Chromium (check-config, agent)",
+    "XDG_CONFIG_HOME": "emplacement de la config opencode",
+    "NPM_TOOLS_DIR": "dossier des outils npm du lockfile (lot 14)",
+    "OPENCODE_CONFIG": "fichier de config opencode additionnel (débogage)",
+    "OPENCODE_CONFIG_DIR": "dossier de config opencode additionnel — installation d'ECC (README)",
+    "AGENTSHIELD_VERSION": "sonde de version du smoke_test",
+    "REPRO_ROOT": "racine du dépôt à sonder pour les repros opérateur (scripts/repro_lot8x_*.py, commités au lot 85)",
+    "REPO_LOT84": "cible d'arbre du repro opérateur scripts/repro_lot84_bloquants_securite.py (commité au lot 85)",
+    "FAUX_COMPTEUR": "compteur d'appels du faux opencode du repro opérateur scripts/repro_lot91_sonde_echauffement.py (commité au lot 91)",
+    "FAUX_DODO": "durée du blocage simulé par le faux opencode du repro opérateur scripts/repro_lot91_sonde_echauffement.py (commité au lot 91)",
+    "FAUX_CONFIG": "config résolue renvoyée par le faux opencode du repro opérateur scripts/repro_lot91_sonde_echauffement.py (commité au lot 91)",
+    "FAUX_ARCHIVE": "archive factice servie par le faux wget du repro opérateur scripts/repro_lot92_gitleaks_reseau.py (commité au lot 92)",
+    "FAUX_ECHECS": "nombre d'appels en échec simulés par le faux wget du repro opérateur scripts/repro_lot92_gitleaks_reseau.py (commité au lot 92)",
+    "FAUX_FENETRE": "durée de la panne temporelle simulée par le faux wget du repro opérateur scripts/repro_lot92_gitleaks_reseau.py (commité au lot 92)",
+    "PATH": "préfixé par le repro opérateur scripts/repro_lot92_gitleaks_reseau.py pour placer le faux wget en tête (commité au lot 92)",
+    "HOME": "profil de l'utilisateur du conteneur (git/opencode le lisent au runtime) — le smoke test y restaure l'échauffement quand le tmpfs durci le masque (lot 94)",
+    "OPENCODE_WARM_HOME": "dossier de l'archive d'échauffement de opencode écrite au build (lot 94, défaut /opt/opencode-warm ; surcharge des tests/repro)",
+    "FAUX94_COMPTEUR": "compteur d'appels du faux opencode du repro opérateur scripts/repro_lot94_warm_home.py (commité au lot 94)",
+    "FAUX94_ECHECS": "compteur d'échecs (code 1) du faux opencode du repro opérateur scripts/repro_lot94_warm_home.py (commité au lot 94)",
+    "FAUX94_CONFIG": "config résolue renvoyée par le faux opencode du repro opérateur scripts/repro_lot94_warm_home.py (commité au lot 94)",
+    "FAUX94_ECHEC_CHAUD": "simule un opencode défaillant même réchauffé — échec fermé maintenu (repro opérateur scripts/repro_lot94_warm_home.py, commité au lot 94)",
+    "FAUX_MODE": "mode du démon simulé (stale / residu / sain) par le faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
+    "FAUX_ETAT": "dossier d'état (compteurs, purges, déconnexions) du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
+    "FAUX_JOURNAL": "journal des invocations du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
+}
+
+_PY_SOURCES = ["main.py", "debug_task.py", "watchdog.py", "smoke_test.py"]
+_PY_DIRS = ["opencode_pipeline", "scripts"]
+_JS_SOURCES = ["log-viewer.js"]
+_EXAMPLES = [".env.example", ".env.agent.example", ".env.logs.example"]
+_COMPOSE_GLOBS = ["docker-compose*.yml", "docker/**/*.yml"]
+
+_CONSUMED_RE = [
+    re.compile(r"""os\.environ\.get\(\s*["']([A-Z][A-Z0-9_]+)["']"""),
+    re.compile(r"""os\.environ\[\s*["']([A-Z][A-Z0-9_]+)["']\s*\]"""),
+    re.compile(r"""os\.getenv\(\s*["']([A-Z][A-Z0-9_]+)["']"""),
+    re.compile(r"""process\.env\.([A-Z][A-Z0-9_]+)"""),
+    # Lot 50 : consommation via le lecteur strict env_flags (env_bool/env_choice)
+    re.compile(r"""env_flags\.env_bool\(\s*["']([A-Z][A-Z0-9_]+)["']"""),
+    re.compile(r"""env_flags\.env_choice\(\s*["']([A-Z][A-Z0-9_]+)["']"""),
+    # Lot 76 : consommation via le lecteur strict _env_float (nombres décimaux,
+    # valeurs invalides refusées au démarrage)
+    re.compile(r"""_env_float\(\s*["']([A-Z][A-Z0-9_]+)["']"""),
+]
+
+
+def _consumed_from_code() -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    patterns = list(_PY_SOURCES)
+    for folder in _PY_DIRS:
+        patterns.extend(str(p.relative_to(ROOT)) for p in sorted((ROOT / folder).glob("*.py")))
+    patterns.extend(_JS_SOURCES)
+    for relative in patterns:
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        for regex in _CONSUMED_RE:
+            for match in regex.finditer(text):
+                found.setdefault(match.group(1), set()).add(relative)
+    return found
+
+
+def _documented_keys() -> dict[str, set[str]]:
+    """Clés présentes dans les .env*.example, entrée ACTIVE ou exemple COMMENTÉ."""
+    documented: dict[str, set[str]] = {}
+    for name in _EXAMPLES:
+        for line in (ROOT / name).read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                stripped = stripped.lstrip("#").strip()
+            match = re.match(r"^([A-Z][A-Z0-9_]+)\s*=", stripped)
+            if match:
+                documented.setdefault(match.group(1), set()).add(name)
+    return documented
+
+
+def _compose_keys() -> set[str]:
+    keys: set[str] = set()
+    for pattern in _COMPOSE_GLOBS:
+        for path in ROOT.glob(pattern):
+            keys |= set(re.findall(r"^\s*-?\s*([A-Z][A-Z0-9_]+)\s*[:=]", path.read_text(encoding="utf-8"), re.M))
+    return keys
+
+
+def test_every_consumed_variable_is_documented():
+    consumed = _consumed_from_code()
+    documented = _documented_keys()
+    compose = _compose_keys()
+    known = set(documented) | compose | set(_INDIRECT_CONSUMED) | set(_TECHNICAL_VARS)
+    missing = {name: files for name, files in consumed.items() if name not in known}
+    assert not missing, (
+        "variables consommées par le code mais absentes des .env*.example "
+        "(ajoute-les aux exemples ou à _TECHNICAL_VARS/_INDIRECT_CONSUMED avec justification) : "
+        + ", ".join(f"{name} ({sorted(files)[0]})" for name, files in sorted(missing.items()))
+    )
+
+
+def test_every_documented_variable_is_used():
+    consumed = _consumed_from_code()
+    documented = _documented_keys()
+    compose = _compose_keys()
+    used = set(consumed) | compose | set(_INDIRECT_CONSUMED)
+    ghosts = {name: files for name, files in documented.items() if name not in used}
+    assert not ghosts, (
+        "variables documentées dans les .env*.example mais consommées NULLE PART "
+        "(fantômes : retire-les ou documente leur consommation) : "
+        + ", ".join(f"{name} ({sorted(files)[0]})" for name, files in sorted(ghosts.items()))
+    )
+
+
+def test_technical_vars_have_a_justification():
+    # Garde-fou contre l'abandon des listes : chaque variable technique ou indirecte
+    # doit porter une justification non vide (sinon l'écart redevient muet).
+    for name, why in _TECHNICAL_VARS.items():
+        assert why.strip(), f"{name} : justification absente"
+    for name in _INDIRECT_CONSUMED:
+        assert _INDIRECT_CONSUMED[name].strip(), f"{name} : justification absente"
+
+
+def test_lot37_variables_are_documented():
+    documented = _documented_keys()
+    for name in ("TASK_RATE_LIMIT_REQUEUE_MAX", "TASK_RATE_LIMIT_BACKOFF_SEC",
+                 "MODEL_PROBE_ENABLED", "CHROMIUM_PROBE_ENABLED", "ECC_INTEGRITY_CHECK"):
+        assert name in documented, f"{name} : absente de .env.example (lot 37)"

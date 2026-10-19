@@ -1,0 +1,20 @@
+# Source unique du numéro de version (lot 85, PKG-01) : lue par `make version`
+# (qui régénère le fichier VERSION dérivé, lot 87 — jamais édité à la main),
+# recopiée en tête de CHANGELOG.md et portée par le tag git annoté `v<version>`
+# posé sur le commit de publication. Un changement de version modifie CE
+# fichier, le CHANGELOG, régénère le fichier VERSION et crée un nouveau tag —
+# rien d'autre. `make version-check` vérifie pyproject ↔ CHANGELOG ↔ VERSION
+# en lecture seule.
+#
+# Licence : MIT (voir LICENSE).
+#
+# Ce fichier NE rend PAS le projet installable par pip : pas de [build-system],
+# pas de packages déclarés. Le déploiement passe par l'image Docker
+# (make build / Dockerfile), pas par un artefact Python. Toute section
+# [tool.*] ajoutée ici serait ignorée : pytest lit pytest.ini, ruff lit
+# ruff.toml, mypy lit mypy.ini (fichiers dédiés, prioritaires par convention).
+[project]
+name = "opencode-pipeline"
+version = "1.0.0-rc.1"
+description = "Pipeline GitLab : issues transformees en merge requests testees via l'agent opencode (git durci, gitleaks, Telegram, viewer de logs)"
+requires-python = ">=3.11"

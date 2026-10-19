@@ -1,0 +1,20 @@
+# Allowlist de l'AGENT IA (lot 73) — un « . » initial couvre les sous-domaines.
+#
+# L'agent exécute opencode, npm et mvn : il a besoin des fournisseurs IA et des
+# registres de paquets. Il n'a AUCUNE raison de parler à GitLab (le pipeline fait
+# fetch/push avec son token) ni à Telegram (notifications côté pipeline) : ces domaines
+# ne sont volontairement PAS ici — un agent compromis ne peut plus les utiliser comme
+# canal de fuite. Vérification réelle dans Docker :
+#   scripts/verif_egress_agent.sh   (attendu : GitLab et Telegram refusés, registres acceptés)
+# Ne pas lister un domaine et l'un de ses sous-domaines (Squid refuse le doublon).
+# Registres npm et Maven (npm install, mvn test)
+registry.npmjs.org
+repo.maven.apache.org
+repo1.maven.org
+# opencode : catalogue des modèles et fournisseurs IA. Garde seulement ceux que tu utilises.
+models.dev
+.opencode.ai
+api.anthropic.com
+api.openai.com
+openrouter.ai
+generativelanguage.googleapis.com

@@ -1,0 +1,45 @@
+# Exemple OPTIONNEL — installer sur l'hôte Nginx, pas dans le viewer.
+# Adapter server_name et chemins de certificats. Ne pas livrer les clés privées.
+# Valider nginx -t, assurer DNS/CA, puis reload. Ne change aucun port automatiquement.
+# Ces directives sont incluses DANS le contexte http {} de Nginx.
+limit_req_zone $binary_remote_addr zone=viewer_requests:10m rate=5r/s;
+limit_conn_zone $binary_remote_addr zone=viewer_connections:10m;
+
+server {
+    listen 443 ssl;
+    server_name logs.example.org;
+    ssl_certificate /etc/ssl/viewer/fullchain.pem;
+    ssl_certificate_key /etc/ssl/viewer/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # HTTPS uniquement. Basic est transmis au viewer ; pas de token dans une URL.
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
+    # NE PAS ajouter de Content-Security-Policy ici (lot 82) : le viewer la pose
+    # lui-même avec un nonce UNIQUE par page ; deux en-têtes CSP s'appliquent en
+    # intersection (nginx + backend) et la politique nginx, sans le nonce, casserait
+    # le script inline du client. Transmettre tel quel l'en-tête du backend.
+    # Aucun en-tête Authorization ni paramètres de requête dans les logs Nginx.
+    access_log off;
+
+    location = /pipeline { return 308 /pipeline/; }
+    # La route de santé non authentifiée reste privée sur le proxy public.
+    location = /pipeline/healthz { return 404; }
+
+    location /pipeline/ {
+        limit_req zone=viewer_requests burst=20 nodelay;
+        limit_req_status 429;
+        limit_conn viewer_connections 10;
+        proxy_pass http://127.0.0.1:7000/;
+        proxy_set_header Host localhost;
+        proxy_set_header Authorization $http_authorization;
+        # Aucun trust de X-Forwarded-For dans le viewer. Ici toutes les requêtes
+        # partageront son compteur IP loopback : préférer tunnel ou accès privé,
+        # adapter la politique après tests si plusieurs personnes l'utilisent.
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        client_max_body_size 1k;
+    }
+}

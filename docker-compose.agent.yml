@@ -1,0 +1,90 @@
+# Conteneur IA séparé (lot 16) — README « Conteneur IA séparé ».
+# Se superpose au réseau filtré du lot 15 :
+#   make run-agent    (ou : docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml run --rm pipeline)
+#   make check-agent  (--check-config avec le service agent)
+# Le service `agent` exécute opencode, npm et mvn. Il n'a PAS le .env (qui contient GITLAB_TOKEN) :
+# seules les variables ci-dessous et le fichier optionnel .env.agent (clés du fournisseur IA) y entrent.
+# agent_server refuse de démarrer s'il y trouve GITLAB_TOKEN, TELEGRAM_BOT_TOKEN ou LOG_VIEWER_PASSWORD.
+# Lot 1 : l'état du pipeline (verrou, heartbeat, historique) est dans /state, que l'agent NE monte PAS :
+#   mkdir -p state && sudo chown 1000:1000 state   (ou STATE_HOST_DIR=/chemin/hors/des/repos)
+# Config ECC de l'hôte, montée par-dessus celle de l'image. Une seule définition (réutilisée par
+# agent et pipeline), chemin paramétrable sans chemin utilisateur en dur, et en LECTURE SEULE : elle contient
+# du code exécuté par opencode (plugins/, hooks/) et un agent injecté ne doit pas pouvoir le modifier.
+x-ecc-mount: &ecc_mount ${OPENCODE_ECC_DIR:-${HOME}/.opencode-ecc-config}:/opt/ecc/opencode:ro
+
+services:
+  agent:
+    image: opencode-pipeline
+    command: ["python3", "-m", "opencode_pipeline.agent_server"]
+    restart: unless-stopped
+    depends_on: [egress-proxy]
+    networks:
+      pipeline-internal:
+        # Lot 73 : IP fixe — le proxy distingue l'agent (.30) du pipeline (.20) et ne
+        # lui accorde que allowlist-agent.txt (SANS GitLab ni Telegram ; canal de fuite
+        # fermé). Verification réelle : scripts/verif_egress_agent.sh
+        ipv4_address: 10.213.0.30
+    env_file:
+      - path: .env.agent
+        required: false
+    environment:
+      AGENT_RUNNER_TOKEN: ${AGENT_RUNNER_TOKEN:?AGENT_RUNNER_TOKEN requis dans .env (openssl rand -hex 32)}
+      AGENT_WORKSPACE_ROOT: /data
+      AGENT_LISTEN: 0.0.0.0:8765
+      AGENT_MAX_CONNECTIONS: ${AGENT_MAX_CONNECTIONS:-8}
+      AGENT_READ_TIMEOUT_SEC: ${AGENT_READ_TIMEOUT_SEC:-5}
+      AGENT_REQUEST_DEADLINE_SEC: ${AGENT_REQUEST_DEADLINE_SEC:-15}
+      AGENT_WRITE_TIMEOUT_SEC: ${AGENT_WRITE_TIMEOUT_SEC:-10}
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+      # Lot 84 : racine cgroup vue par le conteneur = sous-arbre délégué (montage ci-dessous)
+      PIPELINE_CGROUP_ROOT: /sys/fs/cgroup
+    # Lot 84 (bloquant sécurité n°4) : le cgroup est OBLIGATOIRE pour les commandes de
+    # l'agent (opencode, npm, mvn). Délégation attendue côté hôte — sous-arbre cgroup v2
+    # rendu à l'UID du conteneur (1000), ex. :
+    #   sudo mkdir -p /sys/fs/cgroup/opencode-agent
+    #   sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
+    # (variante systemd : systemd-run --scope -p Delegate=yes -p User=... )
+    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent dans .env. SANS ce sous-arbre,
+    # les commandes de l'agent sont REFUSÉES (échec fermé, lot 84) — posez
+    # PIPELINE_CGROUP_REQUIRED=false dans .env.agent pour assumer un filet limité à
+    # killpg+subreaper (déconseillé, tracé en warning).
+    cgroup: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 2.5g
+    memswap_limit: 2.5g
+    shm_size: 512m
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=1g
+      - /home/node:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m
+      # Etat OpenCode accessible malgre les parents des montages imbriques.
+      - /home/node/.local/state:rw,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700,size=64m
+    volumes:
+      - ${REPOS_DIR:-./data}:/data
+      # Lot 84 : sous-arbre cgroup v2 délégué, monté À LA PLACE de la vue par défaut
+      # (cgroup: host ci-dessus) — PIPELINE_CGROUP_ROOT pointe ce montage.
+      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent}:/sys/fs/cgroup:rw
+      - ${OPENCODE_AUTH_DIR:-${HOME}/.opencode-auth}:/home/node/.local/share/opencode
+      - opencode-m2:/home/node/.m2
+      - opencode-npm:/home/node/.npm
+      - *ecc_mount
+  pipeline:
+    depends_on: [egress-proxy, agent]
+    environment:
+      AGENT_RUNNER_URL: http://agent:8765
+      AGENT_RUNNER_TOKEN: ${AGENT_RUNNER_TOKEN:?AGENT_RUNNER_TOKEN requis dans .env (openssl rand -hex 32)}
+      STATE_DIR: /state
+    # En mode agent, opencode, npm et mvn tournent dans `agent` : le pipeline n'a besoin que des repos,
+    # de son état et de la config ECC (lecture seule, pour --check-config). On retire donc de ce service
+    # les identifiants IA (auth.json), la config opencode et les caches m2/npm hérités du fichier egress.
+    volumes: !override
+      - ${REPOS_DIR:-./data}:/data
+      - ${STATE_HOST_DIR:-./state}:/state
+      - *ecc_mount

@@ -1,0 +1,10 @@
+-r requirements.txt
+# Entrées de développement ; installer requirements-dev.lock avec --require-hashes.
+# Pour mettre à jour
+# délibérément : `pip index versions pytest` (ou https://pypi.org/project/pytest/),
+# tester, puis relever les numéros ici.
+pytest==9.0.3
+mypy==1.11.2
+types-requests==2.32.0.20240914
+# lint (lot 13) : voir ruff.toml
+ruff==0.16.10

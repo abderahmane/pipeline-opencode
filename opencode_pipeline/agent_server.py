@@ -1,0 +1,487 @@
+"""Service `agent` (lot 16, README « Conteneur IA séparé »).
+
+Lancé dans un conteneur SANS les secrets du pipeline (docker-compose.agent.yml) :
+  python3 -m opencode_pipeline.agent_server
+Exécute, pour le pipeline, opencode et les tests du repo :
+- commandes autorisées : ALLOWED_COMMANDS seulement (pas de shell, pas de git) ;
+- dossier de travail obligatoirement sous AGENT_WORKSPACE_ROOT (/data) ;
+- variables transmises filtrées (agent_runner.is_denied_env) ;
+- jeton AGENT_RUNNER_TOKEN obligatoire (32 caractères minimum) ;
+- refuse de démarrer si un secret du pipeline (GITLAB_TOKEN...) est présent.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import math
+import os
+import selectors
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from . import cgroups
+from .agent_runner import TOKEN_ENV, is_denied_env
+from .hardening import INTERNAL_SECRET_ENV_VARS, SECRET_ENV_VARS
+from .output_redaction import SecretStream, redact_known
+from .procgroup import enable_subreaper, run_in_process_group
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node"})
+MAX_OUTPUT = 4 * 1024 * 1024
+MAX_BODY = 1024 * 1024
+MIN_TOKEN_LEN = 32
+# Une seule commande globale : le subreaper nettoie à l'échelle du processus.
+_EXECUTION = threading.Lock()
+DEFAULT_CONNECTIONS = 8
+DEFAULT_READ_TIMEOUT = 5.0
+DEFAULT_REQUEST_DEADLINE = 15.0
+DEFAULT_WRITE_TIMEOUT = 10.0
+MAX_TIMEOUT_SEC = 86400  # 24 h, y compris si timeout est omis/null
+
+
+def cgroup_health(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """État du confinement cgroup vu par le service (lot 94, contrat /health v3).
+
+    Le refus fermé du lot 84 (CgroupRequiredError → returncode 126) rendait sa
+    cause dans les logs du SERVICE seul : l'opérateur voyait un échec muet côté
+    pipeline (extrait vide — repro lot 94). Le contrat expose désormais
+    {ready, required, detail} : le précontrôle de démarrage (startup_check) et
+    make check-agent (config_check) détectent une délégation manquante AVANT un
+    run, avec le geste à faire (CGROUP_DELEGUE, chown, PIPELINE_CGROUP_REQUIRED)."""
+    pret, detail = cgroups.readiness(dict(environ) if environ is not None else None)
+    return {"ready": pret, "required": cgroups.required(dict(environ) if environ is not None else None),
+            "detail": detail}
+
+
+class AgentBusy(RuntimeError):
+    pass
+
+
+def server_limits(environ: Mapping[str, str]) -> tuple[int, float, float, float]:
+    def number(name: str, default: float, low: float, high: float) -> float:
+        try:
+            result = float(environ.get(name, str(default)))
+        except ValueError:
+            raise ValueError(f"{name} invalide") from None
+        if not math.isfinite(result) or not low <= result <= high:
+            raise ValueError(f"{name} hors limites ({low}..{high})")
+        return result
+    connections = number("AGENT_MAX_CONNECTIONS", DEFAULT_CONNECTIONS, 2, 64)
+    if not connections.is_integer():
+        raise ValueError("AGENT_MAX_CONNECTIONS doit être entier")
+    return (int(connections),
+            number("AGENT_READ_TIMEOUT_SEC", DEFAULT_READ_TIMEOUT, 0.1, 120),
+            number("AGENT_REQUEST_DEADLINE_SEC", DEFAULT_REQUEST_DEADLINE, 0.1, 300),
+            number("AGENT_WRITE_TIMEOUT_SEC", DEFAULT_WRITE_TIMEOUT, 0.1, 120))
+
+
+class LimitedHTTPServer(ThreadingHTTPServer):
+    """Pas de file de commandes : concurrence HTTP bornée, refus immédiat."""
+    daemon_threads = True
+    block_on_close = False
+
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler],
+                 limits: tuple[int, float, float, float]) -> None:
+        self.max_connections, self.read_timeout, self.request_deadline, self.write_timeout = limits
+        self.slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(min(self.write_timeout, 0.1))
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                b"Content-Length: 0\r\nRetry-After: 1\r\n"
+                                b"Connection: close\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+class BadRequest(ValueError):
+    pass
+
+
+def workspace_root(environ: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    return Path(env.get("AGENT_WORKSPACE_ROOT", "/data")).resolve()
+
+
+def present_secrets(environ: Mapping[str, str] | None = None) -> list[str]:
+    env = os.environ if environ is None else environ
+    return sorted(n for n in (*SECRET_ENV_VARS, "PIPELINE_GIT_TOKEN") if env.get(n))
+
+
+def validate_request(payload: Any, root: Path) -> tuple[list[str], Path, float, dict[str, str], bool]:
+    if not isinstance(payload, dict):
+        raise BadRequest("requête JSON attendue")
+    cmd = payload.get("cmd")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
+        raise BadRequest("cmd : liste de chaînes attendue")
+    if cmd[0] not in ALLOWED_COMMANDS:
+        raise BadRequest(f"commande refusée : {cmd[0]!r}")
+    cwd = Path(str(payload.get("cwd") or "")).resolve()
+    if cwd != root and root not in cwd.parents:
+        raise BadRequest(f"cwd hors de {root}")
+    timeout = payload.get("timeout")
+    if timeout is None:
+        timeout = MAX_TIMEOUT_SEC
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or timeout <= 0 or timeout > MAX_TIMEOUT_SEC or not math.isfinite(timeout)):
+        raise BadRequest(f"timeout invalide (0 < timeout <= {MAX_TIMEOUT_SEC})")
+    env = payload.get("env") or {}
+    if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+        raise BadRequest("env : objet de chaînes attendu")
+    denied = sorted(k for k in env if is_denied_env(k))
+    if denied:
+        raise BadRequest(f"variables refusées : {', '.join(denied)}")
+    return cmd, cwd, float(timeout), env, bool(payload.get("merge_stderr"))
+
+
+class _OutputTail:
+    """Draine un pipe sans buffer illimité ni fichier temporaire non borné.
+    Mémoire : MAX_OUTPUT octets + un bloc de lecture par flux.
+    """
+    def __init__(self, secret_env: Mapping[str, str] | None = None) -> None:
+        self.redactor = SecretStream(os.environ, secret_env or {})
+        self.read_fd, self.write_fd = os.pipe()
+        os.set_blocking(self.read_fd, False)
+        self.tail = bytearray()
+        self.total = 0
+        self.error: OSError | None = None
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._drain, daemon=True)
+        try:
+            self.thread.start()
+        except BaseException:
+            os.close(self.read_fd)
+            os.close(self.write_fd)
+            raise
+
+    def _drain(self) -> None:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.read_fd, selectors.EVENT_READ)
+                final_remaining = MAX_OUTPUT + 65536
+                while True:
+                    if not selector.select(0.1):
+                        if self.stop.is_set():
+                            break
+                        continue
+                    try:
+                        chunk = os.read(self.read_fd, 65536)
+                    except BlockingIOError:
+                        if self.stop.is_set():
+                            break
+                        continue
+                    if not chunk:
+                        break
+                    self.total += len(chunk)
+                    self._append(self.redactor.feed(chunk))
+                    # Un descendant échappé gardant son fd ouvert ne doit pas
+                    # retenir la réponse indéfiniment après l'arrêt du groupe.
+                    if self.stop.is_set():
+                        final_remaining -= len(chunk)
+                        if final_remaining <= 0:
+                            break
+        except OSError as exc:
+            self.error = exc
+        finally:
+            self._append(self.redactor.finish())
+            os.close(self.read_fd)
+
+    def _append(self, data: bytes) -> None:
+        self.tail.extend(data)
+        if len(self.tail) > MAX_OUTPUT:
+            del self.tail[:-MAX_OUTPUT]
+
+    def finish(self) -> None:
+        os.close(self.write_fd)
+        self.stop.set()
+        self.thread.join()
+
+    def text(self) -> str:
+        return bytes(self.tail).decode("utf-8", "replace")
+
+
+def execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, str], merge: bool) -> dict[str, Any]:
+    if not _EXECUTION.acquire(blocking=False):
+        raise AgentBusy("une commande est déjà en cours")
+    try:
+        return _execute(cmd, cwd, timeout, env, merge)
+    finally:
+        _EXECUTION.release()
+
+
+def child_environment(base: Mapping[str, str], request: Mapping[str, str]) -> dict[str, str]:
+    """Environnement du processus enfant (lot 73).
+
+    Base : environnement du SERVICE agent — posé par le compose et .env.agent
+    (opérateur, déjà minimal, aucun secret du pipeline : refus au démarrage). Les
+    clés de fournisseurs IA légitimes du service doivent atteindre opencode, la
+    liste blanche (untrusted_env) ne s'applique donc PAS à cette base.
+
+    Lot 97 : c'est aussi vrai pour PATH et HOME du service. Sans PATH, l'exec
+    d'un nom nu (`opencode`, `npm`, `node`) ne cherche que /bin:/usr/bin
+    (os.defpath) — l'image installe opencode et npm dans /usr/local/bin : chaque
+    commande de l'agent mourait en 127 dès que le filet cgroup laisserait passer
+    (le refus 126 du lot 84 masquait ce 127 jamais atteint). PATH et HOME sont
+    posés par le compose (même confiance que les clés IA du service) : ils
+    passent DEPUIS LA BASE, et restent INJECTABLES PAR PERSONNE — une requête
+    qui les porte est ignorée (is_denied_env), la valeur ne vient que du
+    service. Tout le reste du filtre reste intégral : LD_*, GIT_*, BASH_ENV,
+    PYTHONPATH, NODE_OPTIONS... refusés même de la base ; secrets exclus des
+    DEUX côtés (second rempart lot 73, même si un appel direct contournait
+    validate_request)."""
+    secrets = (*SECRET_ENV_VARS, *INTERNAL_SECRET_ENV_VARS)
+    child = {key: value for key, value in base.items()
+             if not is_denied_env(key) and key not in secrets}
+    for name in ("PATH", "HOME"):   # lot 97 : du SERVICE seulement, jamais de la requête
+        if name in base:
+            child[name] = base[name]
+    for key, value in request.items():
+        if is_denied_env(key) or key in secrets:
+            continue
+        child[key] = value
+    return child
+
+
+def _execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, str], merge: bool) -> dict[str, Any]:
+    child = child_environment(os.environ, env)
+    out = _OutputTail(env)
+    try:
+        err = None if merge else _OutputTail(env)
+    except BaseException:
+        out.finish()
+        raise
+    result: dict[str, Any] = {"returncode": 0, "timed_out": False, "not_found": False}
+    error = ""
+    try:
+        # Lot 84 (bloquant sécurité n°4) : le cgroup est OBLIGATOIRE pour toute
+        # commande exécutée par le service agent. Indisponible/désactivé avec
+        # PIPELINE_CGROUP_REQUIRED=true (défaut) : CgroupRequiredError (OSError)
+        # → returncode 126 + message, la commande n'a JAMAIS été lancée.
+        proc = run_in_process_group(
+            cmd, cwd=cwd, timeout=timeout if timeout is not None else MAX_TIMEOUT_SEC,
+            require_cgroup=True,
+            stdin=subprocess.DEVNULL, stdout=out.write_fd,
+            stderr=subprocess.STDOUT if merge else err.write_fd if err is not None else subprocess.DEVNULL,
+            env=child,
+        )
+        result["returncode"] = proc.returncode
+    except subprocess.TimeoutExpired:
+        result.update(returncode=124, timed_out=True)
+    except FileNotFoundError as exc:
+        result.update(returncode=127, not_found=True)
+        # Lot 97 : un nom nu se résout dans le PATH DE L'ENFANT — le nommer rend
+        # un 127 diagnostiquable (binaire réellement absent du conteneur, ou
+        # PATH de l'enfant amputé) au lieu d'un « No such file or directory » brut.
+        error = f"{exc} — PATH de l'enfant : {child.get('PATH') or 'VIDE'}"
+    except OSError as exc:
+        result["returncode"] = 126
+        error = str(exc)
+    finally:
+        try:
+            out.finish()
+        finally:
+            if err is not None:
+                err.finish()
+    capture_error = out.error or (err.error if err is not None else None)
+    if capture_error:
+        result["returncode"] = 126
+        error = f"capture impossible : {capture_error}"
+    result.update(
+        stdout=out.text(), stderr=redact_known(error, os.environ, env) if error else (err.text() if err is not None else ""),
+        stdout_truncated=out.total > MAX_OUTPUT,
+        stderr_truncated=err is not None and err.total > MAX_OUTPUT,
+    )
+    return result
+
+
+class _Handler(BaseHTTPRequestHandler):
+    token = ""
+    root = Path("/data")
+    server_version = "opencode-agent/2"
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(getattr(self.server, "read_timeout", DEFAULT_READ_TIMEOUT))
+        self._read_guard = threading.Lock()
+        self._reading = True
+        self._expired = False
+        self._deadline = time.monotonic() + getattr(self.server, "request_deadline", DEFAULT_REQUEST_DEADLINE)
+        self._timer = threading.Timer(max(0, self._deadline - time.monotonic()), self._expire_read)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _expire_read(self) -> None:
+        # Verrou partagé avec _read_complete : pas de shutdown tardif en pleine exécution.
+        with self._read_guard:
+            if not self._reading:
+                return
+            self._expired = True
+            try:
+                self.connection.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+
+    def _read_complete(self) -> bool:
+        with self._read_guard:
+            self._reading = False
+            self._timer.cancel()
+            allowed = not self._expired and time.monotonic() < self._deadline
+        self.connection.settimeout(getattr(self.server, "write_timeout", DEFAULT_WRITE_TIMEOUT))
+        return allowed
+
+    def finish(self) -> None:
+        self._timer.cancel()
+        with self._read_guard:
+            self._reading = False
+        try:
+            super().finish()
+        except OSError:
+            pass
+
+    def _reply(self, code: int, obj: dict[str, Any]) -> None:
+        # Refus précoces : annuler aussi le timer et borner la réponse.
+        self._read_complete()
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        if code == 503:
+            self.send_header("Retry-After", "1")
+        self.close_connection = True
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            # Client déconnecté/non lecteur : aucune nouvelle exécution ni fuite de slot.
+            self.close_connection = True
+
+    def _authorized(self) -> bool:
+        got = self.headers.get("Authorization", "").encode("utf-8")
+        return bool(self.token) and hmac.compare_digest(got, f"Bearer {self.token}".encode())
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path != "/health":
+            return self._reply(404, {"error": "inconnu"})
+        if not self._authorized():
+            return self._reply(401, {"error": "jeton invalide"})
+        if not self._read_complete():
+            return self._reply(408, {"error": "délai de lecture dépassé"})
+        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium"}
+        tools = {name: shutil.which(name) is not None for name in tool_names}
+        browser = os.environ.get("CHROME_BIN", "").strip()
+        tools["chromium"] = bool(
+            (browser and shutil.which(browser)) or tools["chromium"]
+            or any(shutil.which(name) for name in ("chromium-browser", "google-chrome", "google-chrome-stable")))
+        self._reply(200, {
+            "ok": True, "secrets": present_secrets(), "commands": sorted(ALLOWED_COMMANDS),
+            # Lot 94 : contrat v3 — l'état du confinement cgroup fait partie du
+            # contrat (le précontrôle refusera un service v2 : image et contrat
+            # avancent ensemble, aucun run sur un filet non vérifié).
+            "protocol": 3, "workspace_root": str(self.root), "tools": tools,
+            "cgroup": cgroup_health(),
+            "single_execution": True, "busy": _EXECUTION.locked(),
+            "max_connections": getattr(self.server, "max_connections", DEFAULT_CONNECTIONS),
+            "read_timeout_sec": getattr(self.server, "read_timeout", DEFAULT_READ_TIMEOUT),
+            "request_deadline_sec": getattr(self.server, "request_deadline", DEFAULT_REQUEST_DEADLINE),
+            "write_timeout_sec": getattr(self.server, "write_timeout", DEFAULT_WRITE_TIMEOUT),
+        })
+
+    def do_POST(self) -> None:  # noqa: N802
+        if self.path != "/run":
+            return self._reply(404, {"error": "inconnu"})
+        if not self._authorized():
+            return self._reply(401, {"error": "jeton invalide"})
+        lengths = self.headers.get_all("Content-Length", [])
+        if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit()
+                or self.headers.get("Transfer-Encoding")):
+            return self._reply(400, {"error": "Content-Length invalide"})
+        try:
+            length = int(lengths[0])
+        except ValueError:
+            return self._reply(400, {"error": "Content-Length invalide"})
+        if length <= 0 or length > MAX_BODY:
+            return self._reply(413, {"error": "requête trop grande ou vide"})
+        try:
+            body = self.rfile.read(length)
+            if not self._read_complete():
+                return self._reply(408, {"error": "délai de lecture dépassé"})
+            if len(body) != length:
+                return self._reply(400, {"error": "corps incomplet"})
+            cmd, cwd, timeout, env, merge = validate_request(json.loads(body), self.root)
+        except (TimeoutError, OSError):
+            self._read_complete()
+            return self._reply(408, {"error": "délai de lecture dépassé"})
+        except (BadRequest, ValueError) as exc:
+            logger.warning("[agent] requête refusée : %s", exc)
+            return self._reply(400, {"error": str(exc)})
+        logger.info("[agent] %s (cwd=%s, timeout=%s)", cmd[0], cwd, timeout)
+        try:
+            result = execute(cmd, cwd, timeout, env, merge)
+        except AgentBusy:
+            return self._reply(503, {"error": "une commande est déjà en cours ; aucune commande mise en attente"})
+        self._reply(200, result)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        logger.debug("[agent] " + format, *args)
+
+
+def main(environ: Mapping[str, str] | None = None) -> None:
+    env = os.environ if environ is None else environ
+    from .logging_setup import configure_logging
+    configure_logging()
+    token = env.get(TOKEN_ENV, "")
+    if len(token) < MIN_TOKEN_LEN:
+        raise SystemExit(f"{TOKEN_ENV} absent ou trop court ({MIN_TOKEN_LEN} caractères minimum).")
+    secrets = present_secrets(env)
+    if secrets:
+        raise SystemExit(f"Refus de démarrer : {', '.join(secrets)} présent(s) dans le conteneur agent.")
+    limits = server_limits(env)
+    host, _, port = env.get("AGENT_LISTEN", "0.0.0.0:8765").rpartition(":")
+    _Handler.token, _Handler.root = token, workspace_root(env)
+    enable_subreaper()
+    logger.info("[agent] écoute sur %s:%s (racine %s)", host or "0.0.0.0", port, _Handler.root)
+    etat = cgroup_health(env)
+    if etat["required"] and not etat["ready"]:
+        # Lot 94 : la cause du refus fermé à venir (toute commande → 126) est
+        # annoncée au démarrage, dans les logs du conteneur agent eux-mêmes —
+        # l'opérateur voit le geste à faire avant même le premier run.
+        logger.warning(
+            "[agent] confinement cgroup indisponible : TOUTE commande sera refusée "
+            "(lot 84, échec fermé) — %s", etat["detail"])
+    elif not etat["required"]:
+        logger.warning(
+            "[agent] PIPELINE_CGROUP_REQUIRED=false : commandes lancées sans filet cgroup "
+            "(décision explicite de l'opérateur, filet limité à killpg+subreaper)")
+    with LimitedHTTPServer((host or "0.0.0.0", int(port)), _Handler, limits) as server:
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

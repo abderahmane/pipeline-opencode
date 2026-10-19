@@ -1,0 +1,33 @@
+# Secrets locaux, jamais dans Git ou dans l'archive de livraison.
+# Lot 81 : les variantes nommées (.env.production, .env.staging...) étaient
+# laissées passer — seuls .env, .env.logs et .env.agent étaient couverts ;
+# les exemples factices restent suivis (contrat test_lot50/test_lot54).
+.env
+.env.*
+!.env.example
+!.env.agent.example
+!.env.logs.example
+# Clés privées nommées courantes (lot 81) : id_ed25519 était ignoré faute de
+# motif, server.key aussi ; *.pem/*.key restent volontairement absents d'ici —
+# le dépôt ne suit aucune clé et une règle trop large masquerait un ajout.
+id_ed25519
+id_ecdsa
+id_rsa
+server.key
+# État et clones d'exécution par défaut.
+state/
+data/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+# Lot 37 : artefacts de build et dépendances locales, jamais dans Git.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+# Logs et fichiers temporaires (les logs de run vivent dans DATA_DIR/.pipeline-logs).
+*.log
+*.tmp
+.DS_Store

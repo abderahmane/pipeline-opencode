@@ -1,0 +1,2 @@
+# Outil d'audit CI séparé des dépendances runtime.
+pip-audit==2.10.1

@@ -1,0 +1,21 @@
+# Domaines joignables par le pipeline ET l'agent (lot 15). Un « . » initial couvre les sous-domaines.
+# Ne pas lister un domaine et l'un de ses sous-domaines (Squid refuse le doublon).
+# Après modification : docker compose -f docker-compose.egress.yml restart egress-proxy
+# GitLab : GITLAB_URL ne modifie PAS la politique réseau. Remplace .gitlab.com
+# par le nom exact de ton instance auto-hébergée, sans schéma, port ni chemin.
+# Pour un port HTTPS autre que 443, modifier aussi SSL_ports/Safe_ports dans squid.conf.
+# Exemple : gitlab.entreprise.example (éviter un suffixe large .entreprise.example).
+.gitlab.com
+# Telegram
+api.telegram.org
+# Registres npm et Maven (npm install, mvn test)
+registry.npmjs.org
+repo.maven.apache.org
+repo1.maven.org
+# opencode : catalogue des modèles et fournisseurs IA. Garde seulement ceux que tu utilises.
+models.dev
+.opencode.ai
+api.anthropic.com
+api.openai.com
+openrouter.ai
+generativelanguage.googleapis.com

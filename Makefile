@@ -1,0 +1,181 @@
+# Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
+IMAGE ?= opencode-pipeline
+
+# Conteneur durci (lot 14, README « Conteneur durci ») : appliqué à smoke et check-config.
+# Pour s'en passer : make smoke HARDEN=
+# uid/gid 1000 = l'utilisateur node de l'image (vérifié au build).
+HARDEN ?= --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=1024 \
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
+    --tmpfs /home/node:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m
+
+# Lot 22 : options du build, modifiables en ligne de commande.
+#   make build ECC_SHIELD_BUILD=warn     (AgentShield ne bloque plus, constats affichés)
+#   make build PERMISSIONS_PROBE=warn
+ECC_SHIELD_BUILD ?= strict
+PERMISSIONS_PROBE ?= strict
+BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE)
+
+.PHONY: build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent npm-lock-check logs-up logs-down viewer-test version version-check
+
+build:
+	DOCKER_BUILDKIT=1 docker build --progress=plain $(BUILD_ARGS) -t $(IMAGE) .
+
+test-image: build
+	DOCKER_BUILDKIT=1 docker build -f Dockerfile.test --build-arg BASE_IMAGE=$(IMAGE) -t $(IMAGE)-test .
+
+# pytest et mypy écrivent leurs caches dans /app : l'image de test n'est pas lancée en lecture seule.
+test: test-image
+	docker run --rm $(IMAGE)-test
+
+smoke: build
+	docker run --rm $(HARDEN) $(IMAGE) python3 smoke_test.py
+
+# Sans les volumes des repos, les checks par repo échouent : voir README.
+check-config: build
+	docker run --rm $(HARDEN) --env-file .env $(IMAGE) python3 main.py --check-config
+
+# Vérification statique du .env (lot 34) : existence, paramètres obligatoires
+# présents et non vides, profil de sécurité — sans docker ni accès réseau.
+check-env:
+	python3 scripts/check_env.py
+
+# Lot 97 : le geste hôte que nomme le détail de « cgroup indisponible ».
+# Sans sous-arbre cgroup v2 délégué, TOUTE commande de l'agent est refusée
+# (lot 84, échec fermé — exit 126, raison désormais visible dans le log de la
+# tâche et au précontrôle, lot 97). La cible crée le sous-arbre (CGROUP_DELEGUE
+# lu dans l'environnement puis .env, défaut /sys/fs/cgroup/opencode-agent — la
+# même valeur que compose) côté hôte et le rend à l'UID du conteneur (1000).
+# Nécessite sudo (la racine cgroup appartient à root) ; idempotent (mkdir -p +
+# chown -R). Aucune exécution DANS le conteneur ne peut faire ce geste : le
+# montage et le chown sont des opérations de l'hôte. Vérification ensuite :
+# make check-agent doit afficher « cgroup : sous-groupe créé puis supprimé …
+# filet opérationnel ». Lot 98 : la racine honore PIPELINE_CGROUP_ROOT
+# (environnement puis .env, défaut /sys/fs/cgroup — la même variable que le
+# code, cgroups.configured_root) et un hôte SANS cgroup v2 est NOMMÉ — cgroup
+# v1 détecté (hiérarchies memory/pids/systemd) : la délégation y est
+# impossible, le message écrit la sortie de secours (PIPELINE_CGROUP_REQUIRED=
+# false dans .env.agent) au lieu d'un renvoi à la doc seule. L'échec reste
+# fermé : exit 1 dans les deux branches, sudo jamais atteint.
+cgroup-setup:
+	@set -e; \
+	root=$${PIPELINE_CGROUP_ROOT:-$$(sed -n 's/^PIPELINE_CGROUP_ROOT=//p' .env 2>/dev/null | tail -1 | tr -d '"')}; \
+	root=$${root:-/sys/fs/cgroup}; \
+	if [ ! -f "$$root/cgroup.controllers" ]; then \
+	  if [ -d "$$root/memory" ] || [ -d "$$root/pids" ] || [ -d "$$root/systemd" ]; then \
+	    echo "ECHEC : hôte cgroup v1 détecté sous $$root (hiérarchies memory/pids/systemd) — la délégation cgroup v2 y est IMPOSSIBLE : exécutez le pipeline sur un hôte cgroup v2, ou posez PIPELINE_CGROUP_REQUIRED=false dans .env.agent en le sachant (filet limité à killpg+subreaper, décision tracée en warning) — cf. GUIDE_EXPLOITATION.md § 7" >&2; \
+	  else \
+	    echo "ECHEC : cgroup v2 indisponible sur l'hôte ($$root/cgroup.controllers absent) — créez un sous-arbre délégué côté hôte et pointez CGROUP_DELEGUE dessus (relancez cette cible une fois le montage en place), ou posez PIPELINE_CGROUP_REQUIRED=false dans .env.agent en le sachant — cf. GUIDE_EXPLOITATION.md § 7" >&2; \
+	  fi; \
+	  exit 1; \
+	fi; \
+	delegue=$${CGROUP_DELEGUE:-$$(sed -n 's/^CGROUP_DELEGUE=//p' .env 2>/dev/null | tail -1 | tr -d '"')}; \
+	delegue=$${delegue:-/sys/fs/cgroup/opencode-agent}; \
+	echo "sous-arbre délégué : $$delegue — création + chown 1000:1000 (sudo)"; \
+	sudo mkdir -p "$$delegue"; \
+	sudo chown -R 1000:1000 "$$delegue"; \
+	echo "prêt — vérification : make check-agent (attendu : « cgroup : sous-groupe créé puis supprimé … filet opérationnel »)"
+
+# lint Ruff dans l'image de test (lot 13)
+lint: test-image
+	docker run --rm $(IMAGE)-test python3 -m ruff check .
+
+# Réseau sortant filtré (lot 15) : proxy Squid + réseau Docker interne (docker-compose.egress.yml)
+COMPOSE_EGRESS = docker compose -f docker-compose.egress.yml
+
+# Lot 96 : nom du projet compose — DOIT égaler `name:` en tête de
+# docker-compose.egress.yml : conteneurs et réseaux créés par compose portent
+# le label com.docker.compose.project=<nom>, utilisé par egress-reset pour
+# purger l'état du projet sans toucher au reste du démon.
+COMPOSE_PROJECT ?= opencode-pipeline
+
+# Lot 96 : récupération d'état compose. Après la mort brutale d'un conteneur
+# (kill -9, reboot dur de l'hôte, OOM du démon) ou une interruption (Ctrl-C)
+# pendant un up/down antérieur, le démon peut garder un ENDPOINT RÉSEAU
+# FANTÔME : `up` échoue « container <id> is not connected to the network … »
+# et le nettoyage de compose lui-même échoue sur la suppression du réseau
+# (constat opérateur sur `make check-agent`). Purge chirurgicale par labels :
+# les conteneurs du projet (tous états) sont supprimés de force — ce qui
+# purge leurs endpoints — puis les réseaux, en déconnectant au besoin les
+# résidus qu'inspect liste encore. Les VOLUMES nommés (opencode-m2,
+# opencode-npm : caches mvn/npm) ne sont JAMAIS touchés, ni ceux d'aucun
+# autre projet du démon. La cible est tolérante par construction : elle
+# n'échoue jamais et n'a d'effet destructeur que sur l'état du projet
+# compose lui-même.
+egress-reset:
+	@set -e; \
+	containers=$$(docker ps -aq --filter "label=com.docker.compose.project=$(COMPOSE_PROJECT)" 2>/dev/null || true); \
+	networks=$$(docker network ls --filter "label=com.docker.compose.project=$(COMPOSE_PROJECT)" --format "{{.Name}}" 2>/dev/null || true); \
+	if [ -n "$$containers" ]; then echo "purge des conteneurs du projet : $$containers"; docker rm -f $$containers; fi; \
+	for n in $$networks; do \
+	  residues=$$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$$n" 2>/dev/null || true); \
+	  for c in $$residues; do docker network disconnect -f "$$n" "$$c" 2>/dev/null || true; done; \
+	  docker network rm "$$n" 2>/dev/null || echo "AVERTISSEMENT : réseau $$n non supprimable (endpoint fantôme persistant) — redémarrez le démon Docker puis relancez"; \
+	done; \
+	echo "état compose $(COMPOSE_PROJECT) réinitialisé — relancez make egress-up (ou check-agent)"
+
+# Lot 96 : réessai unique, même philosophie que la sonde _probe (lot 91) —
+# le premier `up` qui échoue (erreur de build comprise) déclenche egress-reset
+# (l'agent, s'il tournait, est recréé par l'étape suivante de agent-up /
+# check-agent) puis un second `up` ; s'il échoue encore, make échoue (échec
+# fermé). PAS de --remove-orphans ici : `up` n'ayant que le fichier egress,
+# il verrait l'agent (créé par l'invocation fusionnée, même projet compose)
+# comme orphelin et le supprimerait à CHAQUE egress-up — le WARN « Found
+# orphan containers » est bénin et attendu dans ce sens.
+egress-up:
+	$(COMPOSE_EGRESS) up -d --build egress-proxy || { $(MAKE) --no-print-directory egress-reset; $(COMPOSE_EGRESS) up -d --build egress-proxy; }
+
+run-egress: build egress-up
+	$(COMPOSE_EGRESS) run --rm pipeline
+
+check-egress: build egress-up
+	$(COMPOSE_EGRESS) run --rm pipeline python3 main.py --check-config
+
+# Conteneur IA séparé (lot 16) : service agent sans GITLAB_TOKEN (docker-compose.agent.yml)
+COMPOSE_AGENT = $(COMPOSE_EGRESS) -f docker-compose.agent.yml
+
+agent-up: build egress-up
+	$(COMPOSE_AGENT) up -d agent
+
+run-agent: agent-up
+	$(COMPOSE_AGENT) run --rm pipeline
+
+check-agent: agent-up
+	$(COMPOSE_AGENT) run --rm pipeline python3 main.py --check-config
+
+# Lockfile npm recalculé par le vrai npm (lot 16), comme le job CI npm-lock
+NODE_IMAGE ?= node:24.16.0-alpine3.22
+npm-lock-check:
+	docker run --rm -v "$(CURDIR):/src:ro" $(NODE_IMAGE) sh -c 'cp -r /src/docker/npm-tools /tmp/t && cd /tmp/t && cp package-lock.json /tmp/committed.json && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && node compare-lock.js /tmp/committed.json package-lock.json && node sync-args.js --check package-lock.json /src/Dockerfile'
+
+# Visualiseur sécurisé : service indépendant, pas de .env du pipeline dans le conteneur.
+COMPOSE_LOGS = docker compose -f docker-compose.logs.yml
+logs-up:
+	$(COMPOSE_LOGS) up -d logs
+
+logs-down:
+	$(COMPOSE_LOGS) down
+
+# Tests JS locaux (pytest seul ne les lance pas), Node 22+ sur Linux.
+viewer-test:
+	node --check log-viewer.js
+	node --test tests/test_*.cjs
+
+# Version de publication (lot 85, PKG-01 ; fichier VERSION au lot 87, PKG-04) :
+# source unique = pyproject.toml. `make version` affiche la version ET régénère
+# le fichier VERSION (dérivé, jamais édité à la main) ; `make version-check`
+# vérifie EN LECTURE SEULE la cohérence pyproject ↔ CHANGELOG (première entrée
+# [x.y.z]) ↔ VERSION — il ne régénère plus le fichier qu'il contrôle : un
+# contrôle qui corrige ne détecte rien. Le tag git v<version> est posé à la
+# main sur le commit de publication (voir GUIDE_EXPLOITATION.md,
+# « Publier une version »).
+version:
+	@python3 -c "import tomllib; v = tomllib.load(open('pyproject.toml', 'rb'))['project']['version']; open('VERSION', 'w', encoding='utf-8').write(v + '\n'); print(v)"
+
+version-check:
+	@v=$$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"); \
+	c=$$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -1); \
+	if [ "$$v" != "$$c" ]; then echo "INCOHERENCE : pyproject=$$v CHANGELOG=$$c" >&2; exit 1; fi; \
+	if [ ! -f VERSION ]; then echo "INCOHERENCE : fichier VERSION absent (régénérez-le : make version)" >&2; exit 1; fi; \
+	f=$$(cat VERSION); \
+	if [ "$$v" != "$$f" ]; then echo "INCOHERENCE : pyproject=$$v VERSION=$$f (régénérez-le : make version)" >&2; exit 1; fi; \
+	echo "version $$v cohérente avec CHANGELOG et VERSION"

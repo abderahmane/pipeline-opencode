@@ -1,0 +1,69 @@
+# --- Secrets : ne DOIVENT jamais atteindre le contexte de build --------
+# Défense en profondeur : le Dockerfile actuel ne fait pas `COPY . .` (il
+# copie des fichiers précis), donc ce n'est pas exploitable aujourd'hui — mais
+# si quelqu'un simplifie un jour le Dockerfile avec un `COPY . .`, ça évite
+# qu'un secret parte silencieusement dans une image (donc potentiellement dans
+# un registre Docker, lisible par quiconque a accès à l'image).
+# Lot 81 : .npmrc (jetons de registre), clés SSH nommées et keystores Java
+# étaient laissés passer ; le build npm n'a jamais besoin d'un .npmrc local.
+.env
+.env.*
+!.env.example
+.npmrc
+id_ed25519
+id_ecdsa
+id_rsa
+*.pem
+*.key
+*.p12
+*.jks
+
+# --- Contrôle de version -------------------------------------------------
+.git/
+.gitignore
+.gitlab-ci.yml
+
+# --- Tests, qualité de code : inutiles dans l'image de prod --------------
+tests/
+pytest.ini
+mypy.ini
+requirements-dev.txt
+.pytest_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# --- Python : artefacts qui ne doivent jamais être copiés ----------------
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+venv/
+.venv/
+
+# --- Éditeurs / OS ---------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+
+# --- Documentation : pas nécessaire à l'exécution -------------------------
+README.md
+tests/README.md
+
+# --- Scripts utilisés en local uniquement, pas dans l'image ---------------
+scripts/
+
+# --- Données locales éventuelles (ne devraient jamais être ici, mais) ----
+data/
+*.log
+.pipeline-logs/
+.env.agent
+AGENTS.md
+templates/
+
+# État privé du pipeline isolé depuis lot 1.
+state/
+
+requirements-dev.lock
+requirements-audit.lock
+requirements-audit.txt

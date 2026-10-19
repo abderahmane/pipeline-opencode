@@ -1,0 +1,84 @@
+# Réseau sortant filtré (lot 15) — README « Réseau sortant filtré ».
+# Le pipeline n'est relié qu'au réseau `pipeline-internal` (internal : aucune route vers Internet).
+# Il ne sort que par egress-proxy (Squid), qui n'autorise que docker/egress-proxy/allowlist.txt.
+#   make run-egress     (ou : docker compose -f docker-compose.egress.yml run --rm pipeline)
+#   make check-egress   (--check-config dans ce réseau)
+# Lot 73 : le périmètre du proxy dépend du CLIENT — pipeline (.20 : allowlist complète)
+# et agent (.30, docker-compose.agent.yml : allowlist-agent.txt SANS GitLab ni Telegram).
+# Les IP sont fixes (ipam ci-dessous) ; ajustez le sous-réseau en cas de collision.
+name: opencode-pipeline
+services:
+  egress-proxy:
+    build: ./docker/egress-proxy
+    image: opencode-egress-proxy
+    restart: unless-stopped
+    networks:
+      pipeline-internal:
+        ipv4_address: 10.213.0.10
+      egress: {}
+    volumes:
+      - ./docker/egress-proxy/allowlist.txt:/etc/squid/allowlist.txt:ro
+      # Lot 73 : périmètre propre au conteneur agent (sans GitLab ni Telegram)
+      - ./docker/egress-proxy/allowlist-agent.txt:/etc/squid/allowlist-agent.txt:ro
+    security_opt: ["no-new-privileges:true"]
+
+  pipeline:
+    image: opencode-pipeline
+    profiles: [run]
+    depends_on: [egress-proxy]
+    networks:
+      pipeline-internal:
+        ipv4_address: 10.213.0.20
+    env_file: .env
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+      EGRESS_PROXY_REQUIRED: "true"
+      # Lot 84 : racine cgroup vue par le conteneur = sous-arbre délégué (montage ci-dessous)
+      PIPELINE_CGROUP_ROOT: /sys/fs/cgroup
+    # Conteneur durci (lot 14)
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 2.5g
+    memswap_limit: 2.5g
+    shm_size: 512m
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=1g
+      - /home/node:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m
+      # Etat OpenCode accessible malgre les parents des montages imbriques.
+      - /home/node/.local/state:rw,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700,size=64m
+    # Lot 84 (bloquant sécurité n°4) : SANS service agent (opencode tournant ici), le
+    # cgroup est OBLIGATOIRE pour ses commandes. Délégation côté hôte : sous-arbre
+    # cgroup v2 rendu à l'UID du conteneur (1000), ex. :
+    #   sudo mkdir -p /sys/fs/cgroup/opencode-agent && sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
+    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent dans .env. Sans lui, les
+    # commandes de l'agent sont REFUSÉES (échec fermé) — ou PIPELINE_CGROUP_REQUIRED=false
+    # dans .env en le sachant (déconseillé). En mode agent (docker-compose.agent.yml),
+    # la délégation du service agent suffit : ce montage reste sans effet utile.
+    cgroup: host
+    volumes:
+      - ${REPOS_DIR:-./data}:/data
+      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent}:/sys/fs/cgroup:rw
+      - ${OPENCODE_AUTH_DIR:-${HOME}/.opencode-auth}:/home/node/.local/share/opencode
+      - ${OPENCODE_CONFIG_HOME:-${HOME}/.opencode-config}:/home/node/.config/opencode
+      - opencode-m2:/home/node/.m2
+      - opencode-npm:/home/node/.npm
+
+networks:
+  pipeline-internal:
+    internal: true
+    # Lot 73 : sous-réseau fixe pour que Squid distingue pipeline et agent (ACL src).
+    ipam:
+      config:
+        - subnet: 10.213.0.0/24
+  egress: {}
+
+volumes:
+  opencode-m2: {}
+  opencode-npm: {}

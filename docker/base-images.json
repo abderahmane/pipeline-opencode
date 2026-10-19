@@ -1,0 +1,42 @@
+{
+  "node": {
+    "tag": "library/node:24.16.0-alpine3.22",
+    "digest": "sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a",
+    "reference": "library/node:24.16.0-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a",
+    "media_type": "application/vnd.oci.image.index.v1+json"
+  },
+  "python": {
+    "tag": "library/python:3.12-slim",
+    "digest": "sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1",
+    "reference": "library/python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1",
+    "media_type": "application/vnd.oci.image.index.v1+json"
+  },
+  "docker": {
+    "tag": "library/docker:24",
+    "digest": "sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e",
+    "reference": "library/docker:24@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e",
+    "media_type": "application/vnd.oci.image.index.v1+json"
+  },
+  "dind": {
+    "tag": "library/docker:24-dind",
+    "digest": "sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e",
+    "reference": "library/docker:24-dind@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e",
+    "media_type": "application/vnd.oci.image.index.v1+json"
+  },
+  "trivy": {
+    "tag": "aquasec/trivy:0.69.3",
+    "digest": "sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c",
+    "reference": "aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c",
+    "media_type": "application/vnd.docker.distribution.manifest.list.v2+json"
+  },
+  "alpine": {
+    "tag": "alpine:3.22",
+    "digest": "sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8",
+    "reference": "alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8"
+  },
+  "renovate": {
+    "tag": "ghcr.io/renovatebot/renovate:44.142.1",
+    "digest": "sha256:a37ef62ea2c36a6a0d06e89b5cc0d45a12aa9c0baa57790b6b5b6c8b203546c6",
+    "reference": "ghcr.io/renovatebot/renovate:44.142.1@sha256:a37ef62ea2c36a6a0d06e89b5cc0d45a12aa9c0baa57790b6b5b6c8b203546c6"
+  }
+}

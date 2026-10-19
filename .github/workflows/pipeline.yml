@@ -1,0 +1,320 @@
+# GitHub Actions — lancement du pipeline (issues GitLab status::todo → MR testées).
+#
+# PRINCIPE : GitHub Actions ne peut pas réagir aux événements GitLab (forges
+# distinctes). Le pipeline est déjà conçu comme un poller idempotent — il
+# sélectionne les issues ouvertes portant le label `status::todo`, verrou
+# d'exécution dans DATA_DIR, traite puis met à jour les labels — donc deux
+# déclencheurs suffisent :
+#   - `schedule` : cron chaque début d'heure — 13 h, 14 h, 15 h… (UTC ;
+#     Dakar = GMT+0, pas de décalage). Une SONDE GitLab ouvre le job
+#     (quelques secondes) : s'il n'y a aucune issue status::todo à faire, le
+#     run s'arrête là — ~1 min facturée au lieu de ~15 (chaque run complet
+#     reconstruit l'image ~2,5 Go et le quota d'un dépôt privé n'est pas
+#     illimité : 2 000 min/mois en plan Free). GitHub applique les schedules
+#     en « best effort » (un retard de quelques minutes est normal, davantage
+#     à la minute pleine ; le décaler — ex. « 7 * * * * » — réduit le risque).
+#     Le verrou du pipeline rend un chevauchement sans risque ;
+#     workflow_dispatch reste là pour un lancement immédiat ;
+#   - `workflow_dispatch` : lancement manuel depuis l'onglet Actions, avec
+#     options pour cibler UNE issue (--issue N), reprendre un run (--resume)
+#     ou rester en DRY_RUN (aucune action distante mutante).
+#
+# SECRETES ET VARIABLES (dépôt > Settings > Secrets and variables > Actions) :
+#   Secrets : GITLAB_TOKEN (requis, scope api), TELEGRAM_BOT_TOKEN (optionnel),
+#             OPENCODE_AUTH_JSON (optionnel : contenu de auth.json d'opencode,
+#             produit par `opencode auth login` — requis pour appeler le
+#             fournisseur IA).
+#   Variables : TELEGRAM_CHAT_ID (requis pour les notifications Telegram du
+#             pipeline ET la notification de fin de run — VARIABLE et pas un
+#             secret : c'est la classification du pipeline lui-même, qui n'a
+#             pas besoin de cacher un chat id sans jeton de bot),
+#             GITLAB_URL (défaut https://gitlab.com), GITLAB_NAMESPACE,
+#             GITLAB_TASKS_PROJECT, GITLAB_REPOS, GIT_DEFAULT_BRANCH,
+#             ALLOWED_AUTHORS (fortement conseillé : comptes GitLab autorisés
+#             à déclencher l'IA), SECURITY_PROFILE (défaut dev).
+#   TELEGRAM_CHAT_ID posé comme SECRET plutôt que variable = notification
+#   silencieusement ignorée (contrat documenté dans README § lot 89).
+# Le .env est généré au démarrage du job (umask 077), reste dans le workspace
+# du runner et n'est JAMAIS uploadé en artifact. Aucun secret n'est imprimé
+# dans les logs : les valeurs transitent par `env:` du step, jamais par
+# interpolation directe dans le script.
+#
+# NOTIFICATION DE FIN DE RUN : un run cron qui échoue ne se voit pas sinon
+# (l'onglet Actions n'est pas une supervision) — une dernière étape
+# (if: always()) envoie au chat Telegram le résultat (succès, échec, annulé),
+# la durée et l'URL du run. Jamais bloquante (continue-on-error), silencieuse
+# sans TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID, et silencieuse aussi quand la
+# sonde a sauté le run (sinon un message « succès » chaque heure = spam).
+#
+# SÉCURITÉ : ce job exécute l'agent IA sur le runner — un dépôt PRIVÉ est
+# requis (voir README § lot 88). Les repos GitLab gérés sont clonés par le
+# pipeline lui-même dans ./data (monté sur /data) ; seul le produit du
+# pipeline (logs déjà rédigés par output_redaction + historique jsonl) est
+# archivé en artifact.
+
+name: pipeline
+
+on:
+  schedule:
+    # Chaque début d'heure : 13 h, 14 h, 15 h… (UTC ; Dakar = GMT+0 : pas de
+    # décalage). La minute pleine est la plus congestionnée chez GitHub — un
+    # retard de quelques minutes est normal et sans conséquence (le verrou du
+    # pipeline rend un chevauchement sans risque) ; si les retards gênent,
+    # décaler la minute (ex. « 7 * * * * » pour 13 h 07).
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "Numéro d'issue GitLab à traiter (vide = toutes les status::todo)"
+        required: false
+        default: ""
+        type: string
+      resume:
+        description: "Avec une issue : reprise du run précédent (branche + MR réutilisées)"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "DRY_RUN=true : aucune action distante mutante (test sans risque)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opencode-pipeline
+  # Ne JAMAIS annuler un run en cours : l'agent peut être en train de pousser
+  # une MR. Les lancements concurrents patientent (le verrou du pipeline
+  # protégerait de toute façon DATA_DIR).
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      ISSUE_INPUT: ${{ inputs.issue || '' }}
+      RESUME_INPUT: ${{ inputs.resume || '' }}
+      DRY_RUN_INPUT: ${{ inputs.dry_run == true && 'true' || '' }}
+      GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      # Variable et pas un secret (classification du pipeline —
+      # hardening.SECRET_ENV_VARS n'inclut pas le chat id).
+      TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID || '' }}
+      OPENCODE_AUTH_JSON: ${{ secrets.OPENCODE_AUTH_JSON }}
+      GITLAB_URL: ${{ vars.GITLAB_URL || 'https://gitlab.com' }}
+      GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE || '' }}
+      GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT || '' }}
+      GITLAB_REPOS: ${{ vars.GITLAB_REPOS || '' }}
+      GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || '' }}
+      ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS || '' }}
+      SECURITY_PROFILE: ${{ vars.SECURITY_PROFILE || 'dev' }}
+    steps:
+      - name: Horodatage du début du run (durée pour la notification finale)
+        # Écrit dans RUNNER_TEMP (éphémère, HORS workspace) : jamais uploadé
+        # en artifact, jamais commité. Fallback date si le fichier manque.
+        run: date +%s > "$RUNNER_TEMP/run-start"
+
+      - name: Sonde GitLab (une issue status::todo à faire ?)
+        # Lot 90 — un run complet coûte la construction de l'image (~10-15 min
+        # de runner) : à chaque début d'heure, on interroge d'abord l'API
+        # GitLab (même requête que list_todo_issues : issues ouvertes + label
+        # status::todo, filtre auteurs appliqué ici comme en aval). Pas
+        # d'issue à faire → le run s'arrête ICI (~1 min facturée au lieu de
+        # ~15). OPTIMISATION DE COÛT, pas un filtre de sécurité : le pipeline
+        # reste l'autorité (auteurs, provenance du label, verrou DATA_DIR) —
+        # au pire la sonde déclenche un run que le pipeline juge sans travail,
+        # ou saute une heure que l'heure suivante rattrape (poller). En cas
+        # d'erreur d'API : run sauté (l'heure suivante retentera) plutôt que
+        # de payer un build complet pendant une panne GitLab. Sur
+        # workflow_dispatch la sonde ne tourne PAS (le job va au bout).
+        id: sonde
+        if: ${{ github.event_name == 'schedule' }}
+        run: |
+          todo="false"
+          if [ -z "$GITLAB_TOKEN" ] || [ -z "$GITLAB_TASKS_PROJECT" ]; then
+            echo "Sonde impossible (GITLAB_TOKEN ou GITLAB_TASKS_PROJECT absent) — run sauté, l'heure suivante retentera."
+          else
+            projet=$(printf '%s' "${GITLAB_NAMESPACE:+$GITLAB_NAMESPACE/}$GITLAB_TASKS_PROJECT" | sed 's|/|%2F|g')
+            reponse=$(curl -sS --connect-timeout 5 --max-time 20 \
+              -H "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+              "${GITLAB_URL}/api/v4/projects/${projet}/issues?state=opened&labels=status::todo&per_page=100" || true)
+            todo=$(printf '%s' "$reponse" | ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'
+          import json, os, sys
+          try:
+              issues = json.load(sys.stdin)
+          except Exception:
+              sys.stderr.write("Sonde : réponse GitLab illisible (erreur d'API ?) — run sauté\n")
+              print("false")
+              raise SystemExit
+          if not isinstance(issues, list):
+              sys.stderr.write("Sonde : réponse GitLab inattendue (erreur d'API ?) — run sauté\n")
+              print("false")
+              raise SystemExit
+          auteurs = [a.strip() for a in os.environ.get("ALLOWED_AUTHORS", "").split(",") if a.strip()]
+          if auteurs:
+              issues = [i for i in issues if (i.get("author") or {}).get("username") in auteurs]
+          print("true" if issues else "false")
+          PYSONDE
+          )
+            echo "Sonde : issue(s) status::todo à faire = $todo"
+          fi
+          echo "todo=$todo" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout du dépôt du pipeline
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        uses: actions/checkout@v4
+
+      - name: Libère de l'espace disque (image ~2,5 Go — java, maven, chromium)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: |
+          rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h /
+
+      - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencode-agent)
+        # monté sur /sys/fs/cgroup en écriture ; sans lui, les commandes de
+        # l'agent sont REFUSÉES (échec fermé, PIPELINE_CGROUP_REQUIRED=true).
+        run: |
+          sudo mkdir -p /sys/fs/cgroup/opencode-agent
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
+          cat /sys/fs/cgroup/opencode-agent/cgroup.controllers || true
+
+      - name: Génère le .env depuis les secrets et variables du dépôt
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: |
+          umask 077
+          {
+            printf 'GITLAB_TOKEN=%s\n' "$GITLAB_TOKEN"
+            printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TELEGRAM_BOT_TOKEN"
+            # Lot 89 : sans lui les notifications internes du pipeline
+            # (début, MR, fin) étaient silencieusement ignorées.
+            printf 'TELEGRAM_CHAT_ID=%s\n' "$TELEGRAM_CHAT_ID"
+            printf 'GITLAB_URL=%s\n' "$GITLAB_URL"
+            printf 'GITLAB_NAMESPACE=%s\n' "$GITLAB_NAMESPACE"
+            printf 'GITLAB_TASKS_PROJECT=%s\n' "$GITLAB_TASKS_PROJECT"
+            printf 'GITLAB_REPOS=%s\n' "$GITLAB_REPOS"
+            printf 'GIT_DEFAULT_BRANCH=%s\n' "$GIT_DEFAULT_BRANCH"
+            printf 'ALLOWED_AUTHORS=%s\n' "$ALLOWED_AUTHORS"
+            printf 'SECURITY_PROFILE=%s\n' "$SECURITY_PROFILE"
+            printf 'DATA_DIR=/data\n'
+            if [ -n "$DRY_RUN_INPUT" ]; then
+              printf 'DRY_RUN=%s\n' "$DRY_RUN_INPUT"
+            fi
+          } > .env
+          chmod 600 .env
+          echo ".env écrit ($(wc -l < .env) lignes) — jamais uploadé en artifact."
+
+      - name: Auth opencode (secret OPENCODE_AUTH_JSON → auth.json)
+        # Équivaut côté runner à `opencode auth login` : opencode lit ses
+        # identifiants dans le dossier monté sur /home/node/.local/share/opencode.
+        # Secret vide = aucune écriture (autre méthode d'auth de votre côté).
+        if: ${{ steps.sonde.outputs.todo != 'false' && env.OPENCODE_AUTH_JSON != '' }}
+        run: |
+          mkdir -p "$HOME/.opencode-auth"
+          printf '%s' "$OPENCODE_AUTH_JSON" > "$HOME/.opencode-auth/auth.json"
+          chmod 600 "$HOME/.opencode-auth/auth.json"
+
+      - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: make build
+
+      - name: Démarre le proxy egress (Squid, liste blanche)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: docker compose -f docker-compose.egress.yml up -d --build egress-proxy
+
+      - name: Précontrôle (--check-config dans le réseau filtré)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: docker compose -f docker-compose.egress.yml run --rm pipeline python3 main.py --check-config
+
+      - name: Lance le pipeline (issues status::todo → MR testées)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: |
+          CMD="python3 main.py"
+          case "$ISSUE_INPUT" in
+            "") : ;;
+            *[!0-9]*)
+              echo "::error::L'input 'issue' doit être un numéro d'issue (reçu : $ISSUE_INPUT)"
+              exit 1
+              ;;
+            *)
+              CMD="python3 main.py --issue $ISSUE_INPUT"
+              if [ "$RESUME_INPUT" = "true" ]; then
+                CMD="$CMD --resume"
+              fi
+              ;;
+          esac
+          echo "Commande : $CMD"
+          docker compose -f docker-compose.egress.yml run --rm pipeline $CMD
+
+      - name: Archive les logs et l'historique du run (artifact)
+        if: ${{ always() && steps.sonde.outputs.todo != 'false' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-logs
+          path: |
+            data/.pipeline-logs/
+            data/.pipeline-history.jsonl
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Notification Telegram de fin de run
+        # Lot 89 — un run cron qui échoue ne se voit pas sinon (l'onglet
+        # Actions n'est pas une supervision) : le résultat est envoyé au chat
+        # Telegram avec l'URL du run et sa durée. JAMAIS bloquante
+        # (continue-on-error) — une panne Telegram ne doit pas transformer un
+        # pipeline vert en run rouge. Silencieuse sans jeton ou chat. Le jeton
+        # ne transite que par l'environnement (jamais imprimé) et la réponse
+        # de l'API n'est pas affichée (seul le code HTTP est tracé). Silence
+        # aussi quand la sonde a sauté le run (pas de message « succès » chaque
+        # heure — spam).
+        if: ${{ always() && steps.sonde.outputs.todo != 'false' }}
+        continue-on-error: true
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Notification Telegram ignorée (TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID absent)."
+            exit 0
+          fi
+          debut=$(cat "$RUNNER_TEMP/run-start" 2>/dev/null || date +%s)
+          duree=$(( $(date +%s) - debut ))
+          case "$JOB_STATUS" in
+            success) resultat="succès" ;;
+            failure) resultat="échec" ;;
+            cancelled) resultat="annulé" ;;
+            *) resultat="$JOB_STATUS" ;;
+          esac
+          if [ -n "$ISSUE_INPUT" ]; then
+            cible="issue #$ISSUE_INPUT"
+          else
+            cible="toutes les issues status::todo"
+          fi
+          if [ "$DRY_RUN_INPUT" = "true" ]; then
+            mode="dry run (aucune action distante)"
+          else
+            mode="réel"
+          fi
+          texte=$(printf '%s\n' \
+            "GitHub Actions — pipeline opencode" \
+            "Résultat : $resultat" \
+            "Déclencheur : $EVENT_NAME" \
+            "Cible : $cible" \
+            "Mode : $mode" \
+            "Durée : $(( duree / 60 )) min $(( duree % 60 )) s" \
+            "Logs : https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          code=$(curl -sS --connect-timeout 5 --max-time 15 \
+            -o /dev/null -w '%{http_code}' \
+            -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${texte}" || true)
+          case "$code" in
+            200) echo "Notification Telegram envoyée." ;;
+            "") echo "Notification Telegram impossible (erreur réseau) — le run n'est pas affecté." ;;
+            *) echo "Notification Telegram rejetée (HTTP $code) — le run n'est pas affecté." ;;
+          esac
+        env:
+          JOB_STATUS: ${{ job.status }}
+          EVENT_NAME: ${{ github.event_name }}

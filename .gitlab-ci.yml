@@ -1,0 +1,238 @@
+# Pipeline CI GitLab pour opencode_pipeline.
+#
+# Deux étages volontairement séparés :
+# - "test"  : rapide (~30s-1min), image Python générique, valide toute la
+#             logique métier via pytest (mocks partout sauf git, qui est réel).
+# - "smoke" : plus lent (build d'image complète), mais seul étage qui vérifie
+#             que git/opencode/npm sont bien présents dans l'image RÉELLE et
+#             que le pipeline s'importe correctement dedans. C'est ce qui
+#             aurait détecté, par exemple, le souci d'UID entre l'utilisateur
+#             'pipeline' et 'node' rencontré pendant le développement, ou un
+#             oubli de COPY dans le Dockerfile — un pytest seul ne le peut pas,
+#             puisqu'il ne construit jamais l'image.
+#
+# Le job "smoke" n'a besoin d'aucun secret : il ne touche ni à un vrai GitLab
+# (autre que celui qui héberge ce repo, via le runner), ni à un vrai Telegram,
+# ni à un vrai service IA — smoke_test.py est conçu pour tourner sans réseau.
+
+stages:
+  - test
+  - build
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+.pip_cache:
+  cache:
+    key:
+      files:
+        - requirements-dev.lock
+    paths:
+      - .cache/pip
+
+test:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  extends: .pip_cache
+  before_script:
+    # git est nécessaire : tests/test_git_ops.py utilise de vrais dépôts git
+    # locaux (pas de mock) plutôt que de simuler le comportement de git.
+    - apt-get update -qq && apt-get install -y -qq git > /dev/null
+    - git config --global user.email "ci@example.com"
+    - git config --global user.name "CI"
+    - pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+  script:
+    - python -m py_compile opencode_pipeline/*.py main.py debug_task.py watchdog.py smoke_test.py
+    - pytest --tb=short -v
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+typecheck:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  extends: .pip_cache
+  before_script:
+    - pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+  script:
+    - mypy
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []  # tourne en parallèle de "test", indépendant
+
+lint:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  extends: .pip_cache
+  before_script:
+    - pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+  script:
+    - ruff check --output-format=full .
+  # Bloquant depuis le lot 26 : Ruff validé dans l'image de test.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+# Lot 37 : dérive code ↔ .env.example — chaque variable consommée par le code doit être
+# documentée dans .env.example (ou listée comme technique), et réciproquement. Job séparé
+# et rapide : l'écart est visible sans attendre la suite complète ; le même test tourne
+# aussi dans le job "test" (pytest complet).
+env-drift:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  extends: .pip_cache
+  before_script:
+    - pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+  script:
+    - pytest tests/test_env_drift.py -v
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+# Lot 46 : cohérence statique des dépendances et des images épinglées — versions
+# du Dockerfile ↔ lockfile npm ↔ package.json, empreintes sha512, images de base
+# ↔ CI ↔ Makefile, sources des COPY, pins Python ↔ locks. Sans docker ni réseau :
+# complète le job npm-lock (qui a besoin du vrai npm) et check-lock.js (qui
+# vérifie au build ce qui est réellement installé dans l'image).
+deps-coherence:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  script:
+    - python3 scripts/check_docker_coherence.py
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+smoke:
+  stage: build
+  image: docker:24@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e
+  services:
+    - docker:24-dind@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker build -t opencode-pipeline:ci .
+    # smoke en conteneur durci (lot 14) : l'image doit marcher en lecture seule, sans capacité
+    - docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=1024 --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --tmpfs /home/node:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=512m opencode-pipeline:ci python3 smoke_test.py
+    # pytest && mypy DANS l'image réelle (Dockerfile.test)
+    - DOCKER_BUILDKIT=1 docker build -f Dockerfile.test --build-arg BASE_IMAGE=opencode-pipeline:ci -t opencode-pipeline:ci-test .
+    - docker run --rm opencode-pipeline:ci-test
+    - docker build -t opencode-egress:ci docker/egress-proxy
+    - docker save opencode-pipeline:ci -o pipeline-image.tar
+    - docker save opencode-egress:ci -o egress-image.tar
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - pipeline-image.tar
+      - egress-image.tar
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []  # tourne en parallèle de "test", pas besoin d'attendre
+
+# Lot 16 : le lockfile des outils npm est recalculé par le VRAI npm (il avait été généré hors npm au
+# lot 14). Bloquant : un lockfile différent de celui de npm, ou des ARG du Dockerfile qui ne lui
+# correspondent plus, fait échouer la MR. Le lockfile recalculé est fourni en artefact.
+npm-lock:
+  stage: test
+  image: node:24.16.0-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a
+  script:
+    - cd docker/npm-tools
+    - cp package-lock.json /tmp/package-lock.committed.json
+    - npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+    - node compare-lock.js /tmp/package-lock.committed.json package-lock.json
+    - npm ci --ignore-scripts --no-audit --no-fund
+    - npm audit signatures
+    - node sync-args.js --check package-lock.json ../../Dockerfile
+  artifacts:
+    when: on_failure
+    expire_in: 7 days
+    paths:
+      - docker/npm-tools/package-lock.json
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+# Lot 16 : Renovate auto-hébergé, sur un pipeline programmé (CI/CD → Schedules) avec une variable
+# masquée RENOVATE_TOKEN (token de projet, scopes api + write_repository). Config : renovate.json.
+renovate:
+  stage: test
+  image: ghcr.io/renovatebot/renovate:44.142.1@sha256:a37ef62ea2c36a6a0d06e89b5cc0d45a12aa9c0baa57790b6b5b6c8b203546c6
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: $CI_API_V4_URL
+    RENOVATE_REPOSITORIES: $CI_PROJECT_PATH
+    # autorise seulement le postUpgradeTask de renovate.json (nom de l'option selon la version)
+    RENOVATE_ALLOWED_COMMANDS: '["^node docker/npm-tools/sync-args\\.js "]'
+    RENOVATE_ALLOWED_POST_UPGRADE_COMMANDS: '["^node docker/npm-tools/sync-args\\.js "]'
+    LOG_LEVEL: info
+  script:
+    - renovate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE_TOKEN
+  needs: []
+
+# Visualiseur : régressions HTTP, confinement des fichiers, auth et rendu HTML.
+log-viewer-test:
+  stage: test
+  image: node:24.16.0-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a
+  script:
+    - node --check log-viewer.js
+    - node --test tests/test_*.cjs
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+
+# Audit sans résolution implicite : versions/hashlocks verrouillés, pas d'ignore CVE.
+python-vulnerability-audit:
+  stage: test
+  image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+  before_script:
+    - pip install --require-hashes --only-binary=:all: -r requirements-audit.lock
+  script:
+    - pip-audit --disable-pip --no-deps -r requirements.lock --format json --output audit-runtime.json
+    - pip-audit --disable-pip --no-deps -r requirements-dev.lock --format json --output audit-dev.json
+    - pip-audit --disable-pip --no-deps -r requirements-audit.lock --format json --output audit-tool.json
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - audit-*.json
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+# Scan de l'image réellement construite (OS + bibliothèques), pas seulement Dockerfile.
+# DB indisponible / scanner en échec / HIGH-CRITICAL : job bloquant, aucun ignore-unfixed.
+image-vulnerability-audit:
+  stage: build
+  image:
+    name: aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c
+    entrypoint: [""]
+  variables:
+    TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/trivy"
+  script:
+    - trivy image --input pipeline-image.tar --scanners vuln --severity HIGH,CRITICAL --format json --output audit-image.json --exit-code 0
+    - trivy image --input pipeline-image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+    - trivy image --input egress-image.tar --scanners vuln --severity HIGH,CRITICAL --format json --output audit-egress.json --exit-code 0
+    - trivy image --input egress-image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - audit-image.json
+      - audit-egress.json
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs:
+    - job: smoke
+      artifacts: true

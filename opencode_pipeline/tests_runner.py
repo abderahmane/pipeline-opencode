@@ -1,0 +1,213 @@
+"""Détermine et exécute la commande de test adaptée au type de repo."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+
+from . import agent_runner
+from .egress import maven_proxy_args
+from .git_ops import CmdResult, redact_text
+from .git_ops import run as _local_run
+from .hardening import untrusted_env
+from .output_redaction import redact_known
+
+logger = logging.getLogger(__name__)
+
+# Types pour lesquels une commande de test est définie (« docs » : aucun test, succès voulu).
+KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "docs")
+
+
+def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
+        env: Mapping[str, str] | None = None) -> CmdResult:
+    """Lot 16 : npm/mvn (code du repo) dans le service agent si AGENT_RUNNER_URL est posé."""
+    def clean(text: str) -> str:
+        return redact_text(redact_known(text, env or {}))
+
+    if not agent_runner.agent_url():
+        result = _local_run(cmd, cwd=cwd, timeout=timeout, may_fail=may_fail, env=env)
+        return CmdResult(result.exit_code, clean(result.stdout or ""), clean(result.stderr or ""))
+    try:
+        proc = agent_runner.run_remote(cmd, cwd=cwd, timeout=timeout, env=env, capture_output=True, text=True)
+        return CmdResult(proc.returncode, clean(proc.stdout or ""), clean(proc.stderr or ""))
+    except subprocess.TimeoutExpired as exc:
+        return CmdResult(124, clean(str(exc.output or "")), clean(str(exc.stderr or "")) + "\n[timeout dépassé]")
+    except FileNotFoundError as exc:
+        return CmdResult(127, "", clean(str(exc)))
+    except (OSError, ValueError) as exc:
+        logger.error("[tests] service agent en échec : %s", exc)
+        return CmdResult(1, "", clean(f"service agent : {exc}"))
+
+
+# Lot 46 : `.npmrc` du repo (registre, proxy, tag de version...) fait partie des
+# entrées réelles d'une installation npm — son changement doit invalider la
+# dernière installation réussie, comme un changement de manifeste ou de lockfile
+# (le marqueur d'empreinte ne sert à rien s'il ignore un fichier pertinent).
+_DEPS_MANIFESTS = (".npmrc", "package.json", "package-lock.json", "npm-shrinkwrap.json")
+_DEPS_MARKER = "opencode-pipeline-npm-deps"
+_MAX_MANIFEST_BYTES = 50 * 1024 * 1024
+
+
+def _npm_install_command(repo_dir: Path) -> list[str]:
+    """npm ci (reproductible, échoue si le lockfile ne correspond pas) dès qu'un lockfile existe."""
+    if (repo_dir / "package-lock.json").is_file() or (repo_dir / "npm-shrinkwrap.json").is_file():
+        return ["npm", "ci"]
+    return ["npm", "install"]
+
+
+def _deps_fingerprint(repo_dir: Path) -> str | None:
+    """Empreinte des manifestes npm, du .npmrc du repo et de la commande ;
+    None : impossible, réinstaller."""
+    digest = hashlib.sha256(" ".join(_npm_install_command(repo_dir)).encode())
+    for name in _DEPS_MANIFESTS:
+        path = repo_dir / name
+        digest.update(b"\0" + name.encode() + b"\0")
+        if not path.is_file():
+            digest.update(b"<absent>")
+            continue
+        try:
+            if path.stat().st_size > _MAX_MANIFEST_BYTES:
+                return None
+            digest.update(path.read_bytes())
+        except OSError:
+            return None
+    return digest.hexdigest()
+
+
+def _deps_marker(repo_dir: Path) -> Path | None:
+    """Marqueur de la dernière installation réussie, dans .git (jamais commité)."""
+    git_dir = repo_dir / ".git"
+    return git_dir / _DEPS_MARKER if git_dir.is_dir() and not git_dir.is_symlink() else None
+
+
+def _npm_install_if_needed(repo_dir: Path) -> CmdResult | None:
+    """Installe les dépendances si besoin. Retourne le résultat en ÉCHEC, ou None si tout va bien.
+
+    Réinstalle si node_modules manque ou si package.json / lockfile ont changé depuis la
+    dernière installation réussie (empreinte de contenu, plus de comparaison de mtime)."""
+    marker = _deps_marker(repo_dir)
+    fingerprint = _deps_fingerprint(repo_dir)
+    try:
+        installed = marker.read_text(encoding="utf-8").strip() if marker and marker.is_file() else None
+    except OSError:
+        installed = None
+    if (repo_dir / "node_modules").is_dir() and fingerprint is not None and installed == fingerprint:
+        logger.debug("[tests] dépendances npm déjà à jour sur %s", repo_dir.name)
+        return None
+    command = _npm_install_command(repo_dir)
+    logger.info("[tests] %s nécessaire sur %s", " ".join(command), repo_dir.name)
+    # Les scripts d'installation des dépendances sont du code non fiable : pas de secrets.
+    result = run(command, cwd=repo_dir, timeout=600, env=untrusted_env())
+    if not result.ok:
+        logger.error("[tests] %s a échoué sur %s : %s", " ".join(command), repo_dir.name, result.stderr[:300])
+        return result
+    if marker is not None and fingerprint is not None:
+        try:
+            marker.write_text(fingerprint + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.warning("[tests] marqueur de dépendances non écrit sur %s : %s", repo_dir.name, exc)
+    return None
+
+
+def _install_failure(result: CmdResult) -> CmdResult:
+    return CmdResult(
+        result.exit_code or 1, result.stdout,
+        "installation des dépendances npm en échec — tests NON lancés :\n" + result.stderr[-3000:],
+    )
+
+
+_BROWSER_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.,-]*")   # commence par une lettre : jamais une option
+
+
+def angular_test_browser() -> str:
+    """Navigateur Karma passé à `ng test` (ANGULAR_TEST_BROWSER, défaut ChromeHeadless).
+
+    ChromeHeadless seul échoue dans le conteneur durci (« No usable sandbox ») : un repo qui définit un
+    launcher personnalisé avec --no-sandbox (ex. ChromeHeadlessCI dans karma.conf.js) le nomme ici, sans que
+    l'IA ait à toucher la configuration de test. Valeur restreinte aux caractères d'un nom de launcher."""
+    value = os.environ.get("ANGULAR_TEST_BROWSER", "").strip() or "ChromeHeadless"
+    if not _BROWSER_RE.fullmatch(value):
+        logger.warning("[tests] ANGULAR_TEST_BROWSER=%r invalide : ChromeHeadless utilisé", value)
+        return "ChromeHeadless"
+    return value
+
+
+# Auto-réparation des dépendances : le marqueur d'installation (.git/opencode-pipeline-npm-deps) dit « npm ci a réussi »,
+# pas « node_modules est intact ». Une installation interrompue, un `npm install` lancé ensuite (par l'IA ou un test) ou un
+# disque plein peuvent laisser node_modules incomplet ; le pipeline sautait alors npm ci à chaque run (empreinte inchangée) et
+# les tests échouaient pour toujours sur « Cannot find module ». Sur CE symptôme, on réinstalle proprement une fois.
+_MISSING_MODULE_RE = re.compile(r"Cannot find module|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND")
+_HEALED: set[str] = set()   # repos déjà réparés dans CE processus (un run) : une seule réparation par repo
+
+
+def _node_test_command(repo_type: str) -> list[str]:
+    if repo_type == "angular":
+        return ["npm", "test", "--", "--watch=false", f"--browsers={angular_test_browser()}"]
+    return ["npm", "test"]
+
+
+def _heal_dependencies(repo_dir: Path) -> CmdResult | None:
+    """Oublie le marqueur puis relance l'installation (npm ci supprime node_modules avant de réinstaller)."""
+    marker = _deps_marker(repo_dir)
+    try:
+        if marker is not None:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return _npm_install_if_needed(repo_dir)
+
+
+def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
+    logger.info("[tests] Lancement des tests sur %s (type=%s, timeout=%ss)", repo_dir.name, repo_type, timeout)
+
+    if repo_type in ("angular", "node"):
+        failure = _npm_install_if_needed(repo_dir)
+        if failure is not None:
+            result = _install_failure(failure)
+        else:
+            command = _node_test_command(repo_type)
+            result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
+            key = str(repo_dir.resolve())
+            if not result.ok and key not in _HEALED and _MISSING_MODULE_RE.search(f"{result.stdout}\n{result.stderr}"):
+                _HEALED.add(key)
+                logger.warning(
+                    "[tests] module introuvable sur %s : node_modules probablement incomplet — réinstallation propre, "
+                    "puis nouvel essai (une seule fois)", repo_dir.name,
+                )
+                failure = _heal_dependencies(repo_dir)
+                if failure is not None:
+                    result = _install_failure(failure)
+                else:
+                    result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    elif repo_type == "spring":
+        # Lot 73 (constat opérateur, « déduit, non testé dans Docker ») : en mode agent,
+        # mvn tourne dans le conteneur agent — un fichier de settings écrit dans le /tmp
+        # du pipeline n'y existe pas et tout test Spring échouerait (« user settings file
+        # does not exist »). Le fichier est donc écrit dans le dossier des repos, partagé
+        # par les deux conteneurs au même chemin (/data), hors du repo lui-même.
+        # Mode local (même conteneur) : /tmp du pipeline, comportement inchangé.
+        settings_dir = repo_dir.parent if agent_runner.agent_url() else None
+        result = run(["mvn", "-B", "-q", *maven_proxy_args(directory=settings_dir), "test"],
+                     cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    elif repo_type == "docs":
+        logger.info("[tests] Type 'docs' : aucun test requis, succès forcé")
+        result = CmdResult(0, "aucun test requis pour un repo de type docs", "")
+    else:
+        # Autrefois : succès forcé. Une faute de frappe dans le type (« nodejs », « Spring ») ou un
+        # repo absent de la config faisait alors partir en MR du code JAMAIS testé.
+        logger.error("[tests] Type de repo inconnu %r sur %s : aucune commande de test", repo_type, repo_dir.name)
+        result = CmdResult(
+            2, "",
+            f"type de repo inconnu ({repo_type!r}) : aucune commande de test définie — types reconnus : "
+            f"{', '.join(KNOWN_REPO_TYPES)}. Corrige la config des repos (voir --check-config).",
+        )
+
+    if result.ok:
+        logger.info("[tests] %s : SUCCÈS", repo_dir.name)
+    else:
+        logger.error("[tests] %s : ÉCHEC (exit_code=%s)", repo_dir.name, result.exit_code)
+    return result

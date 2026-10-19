@@ -1,0 +1,82 @@
+# Image de TEST : l'image de prod + les tests, pour lancer `pytest && mypy` et les tests Node du viewer dans
+# l'environnement réel (Alpine, git, node, mvn, java, opencode, ECC, AgentShield).
+# Elle n'est jamais déployée.
+#
+#   make test        (ou, à la main :)
+#   docker build -t opencode-pipeline .
+#   docker build -f Dockerfile.test --build-arg BASE_IMAGE=opencode-pipeline -t opencode-pipeline-test .
+#   docker run --rm opencode-pipeline-test
+#
+# Le contexte de build suit Dockerfile.test.dockerignore (BuildKit), qui garde tests/,
+# pytest.ini, mypy.ini, requirements-dev.txt, les trois exemples .env*.example, la
+# matrice des menaces, les vérificateurs de scripts/ chargés par la suite pytest à
+# la collecte et — depuis le lot 93 — tout scripts/ plus trois racines (.gitignore,
+# AGENTS.md, GUIDE_EXPLOITATION.md). Le .dockerignore de prod reste inchangé.
+ARG BASE_IMAGE=opencode-pipeline:latest
+FROM ${BASE_IMAGE}
+
+USER root
+# Lot 93 : make est requis dans l'image de test par les recettes version /
+# version-check (tests lot 85, dont la docstring assume make « présent dans
+# l'image de test » — sautés en image faute de make jusqu'ici) et par le repro
+# lot 87 (constats PKG-04b/04c complets au lieu de « constat limité »).
+# L'image de PROD reste sans make (périmètre minimal, contrat lot 52).
+RUN apk add --no-cache make
+COPY requirements-dev.lock pytest.ini mypy.ini ruff.toml ./
+RUN pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: -r requirements-dev.lock
+COPY requirements*.txt requirements*.lock ./
+COPY tests/ ./tests/
+# Les tests lisent aussi les fichiers Docker, Compose, CI et les lockfiles.
+# Copies explicites dans l'image de TEST seulement ; aucun COPY . . ni fichier .env.
+COPY Dockerfile Dockerfile.test Dockerfile.test.dockerignore .dockerignore Makefile .gitlab-ci.yml renovate.json docker-compose.agent.yml docker-compose.egress.yml docker-compose.logs.yml ./
+COPY docker/ ./docker/
+# Fichiers racine lus par la suite pytest depuis /app : les trois exemples .env
+# (boucle _EXAMPLES de test_env_drift, catalogue check_env lot 34, famille 10 du
+# lot 50 — valeurs factices, aucun secret) et la matrice des menaces (lot 44).
+# Sans eux : 8 FileNotFoundError (reproduit hors docker, image prod + COPY test).
+# Contrat : tests/test_lot54_image_test_fichiers_racine.py.
+COPY .env.example .env.agent.example .env.logs.example SECURITE_ADVERSARIALE.md ./
+# Lot 65 : LOTS.md est lu à la racine par test_lot65_cloudbuild_json.py — le
+# garde anti-dérive du lot 54 exige alors sa copie dans l'image de test (ligne
+# dédiée : le lot 54 verrouille la ligne COPY précédente mot pour mot).
+COPY LOTS.md ./
+# Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
+# (exemples ECC_MODEL* du §Lot 31) — copie dédiée, même raisonnement lot 54,
+# exclusion du dockerignore de test levée en parallèle.
+COPY README.md ./
+# Lot 87 : les fichiers de release sont lus à la racine par la suite pytest
+# (test_lot87 lit LICENSE et VERSION ; `make version` lit pyproject.toml, qui
+# n'était pas copié non plus — même angle mort pour CHANGELOG.md depuis le
+# lot 85). Ligne dédiée, même raisonnement lot 54.
+COPY pyproject.toml CHANGELOG.md LICENSE VERSION ./
+# Lot 88 : les workflows GitHub Actions sont lus à la racine par
+# tests/test_lot88_github_actions.py — même raisonnement lot 54, copie
+# dédiée (aucun secret : fichiers YAML versionnés, le .env reste exclu par
+# le dockerignore de test).
+COPY .github/workflows/ ./.github/workflows/
+# Vérificateurs chargés par la suite pytest À LA COLLECTE (tests lot 34/46) ;
+# ligne historique lot 52, verrouillée mot pour mot par son test.
+COPY scripts/check_env.py scripts/check_docker_coherence.py ./scripts/
+# Lot 93 : trois racines de plus lues par la suite pytest depuis /app —
+# .gitignore (test_lot81 : couverture des secrets annoncés), AGENTS.md et
+# GUIDE_EXPLOITATION.md (test_lot85 : garde PKG-02 « tout script cité existe »,
+# balayant les cinq docs, et DOC « guide présent et exact »). Même raisonnement
+# lot 54 : ligne dédiée ; les justifications « jamais lu à la racine » du
+# gardien lot 54 sont retirées (devenues fausses) et les fichiers rejoignent
+# _REQUIS.
+COPY .gitignore AGENTS.md GUIDE_EXPLOITATION.md ./
+# Lot 93 (suite) : la garde PKG-02 exige que tout scripts/<fichier> cité par
+# les cinq docs existe DANS L'IMAGE aussi (la suite y tourne via make test),
+# et les repros 84/85/87 s'y exécutent depuis /app. L'inventaire au cas par
+# cas (deux vérificateurs, lot 52) a laissé 12 tests rouges dans make test :
+# tout scripts/ entre donc dans l'image de test — l'exclusion scripts/* du
+# dockerignore de test est levée en parallèle. L'image de PROD garde son
+# périmètre minimal : .dockerignore exclut toujours scripts/ en entier
+# (contrat lot 52).
+COPY scripts/ ./scripts/
+RUN chown -R node:node /app
+USER node
+# Identité git pour les tests qui créent de vrais dépôts (image de test seulement).
+RUN git config --global user.email "ci@example.com" && git config --global user.name "CI"
+
+CMD ["sh", "-c", "python3 -m pytest --tb=short -q && python3 -m mypy && node --check log-viewer.js && node --test tests/test_*.cjs"]

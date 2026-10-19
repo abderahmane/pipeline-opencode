@@ -1,0 +1,46 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "description": "Lot 16 — README « Lockfile npm et Renovate ».",
+  "timezone": "Africa/Nouakchott",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "prConcurrentLimit": 3,
+  "rangeStrategy": "pin",
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "packageRules": [
+    {
+      "description": "Outils npm de l'image : une seule MR, ARG du Dockerfile réalignés sur le lockfile",
+      "matchFileNames": ["docker/npm-tools/**"],
+      "groupName": "outils npm de l'image (opencode, ECC, AgentShield)",
+      "postUpgradeTasks": {
+        "commands": ["node docker/npm-tools/sync-args.js docker/npm-tools/package-lock.json Dockerfile"],
+        "fileFilters": ["Dockerfile"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Image de base : rester sur Node 24",
+      "matchManagers": ["dockerfile", "gitlabci"],
+      "matchPackageNames": ["node"],
+      "allowedVersions": "/^24\\./"
+    },
+    {
+      "description": "Ruff et outils de dev Python : groupés",
+      "matchManagers": ["pip_requirements"],
+      "groupName": "outils Python"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "gitleaks (Dockerfile) — le sha256 doit être mis à jour à la main dans la MR",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG GITLEAKS_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "gitleaks/gitleaks",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ]
+}

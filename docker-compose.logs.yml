@@ -1,0 +1,43 @@
+# Visualiseur seul — ne pas fusionner avec les compose pipeline/agent.
+# docker compose -f docker-compose.logs.yml up -d logs
+# .env : uniquement interpolation des chemins/port. .env.logs : identifiants viewer.
+name: opencode-pipeline-logs
+services:
+  logs:
+    image: opencode-pipeline
+    command: ["node", "log-viewer.js"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:7000/healthz',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    env_file: .env.logs
+    environment:
+      DATA_DIR: /data
+      STATE_DIR: /state
+      LOG_DIR: /data/.pipeline-logs
+      HISTORY_FILE: ${LOG_HISTORY_FILE:-/state/.pipeline-history.jsonl}
+      LOG_VIEWER_HOST: 0.0.0.0
+      LOG_VIEWER_PORT: "7000"
+    ports:
+      - "127.0.0.1:${LOG_VIEWER_PUBLISH_PORT:-7000}:7000"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [logs-private]
+    volumes:
+      - ${REPOS_DIR:-./data}:/data:ro
+      - ${STATE_HOST_DIR:-./state}:/state:ro
+networks:
+  # Bridge standard, PAS « internal » : Docker ne publie pas les ports d'un
+  # conteneur attaché uniquement à un réseau internal (`docker compose config`
+  # affiche pourtant le mapping) — d'où une colonne PORTS vide dans
+  # `docker compose ps` et une connexion refusée sur 127.0.0.1. L'exposition
+  # reste bornée au loopback par le host_ip du mapping ; le réseau reste
+  # propre à ce projet compose (jamais partagé avec le pipeline/agent).
+  logs-private: {}

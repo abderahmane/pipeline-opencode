@@ -1,0 +1,10 @@
+{
+  "name": "opencode-pipeline-npm-tools",
+  "private": true,
+  "description": "Outils npm de l'image (opencode, ECC, AgentShield), figés par package-lock.json (lot 14).",
+  "dependencies": {
+    "ecc-agentshield": "1.6.0",
+    "ecc-universal": "2.2.3",
+    "opencode-ai": "1.18.34"
+  }
+}

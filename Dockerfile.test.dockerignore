@@ -1,0 +1,75 @@
+# Contexte de build de Dockerfile.test (BuildKit) : comme .dockerignore, mais les tests,
+# pytest.ini, mypy.ini et requirements-dev.txt sont gardés. Les secrets restent exclus.
+# --- Secrets : ne DOIVENT jamais atteindre le contexte de build --------
+# Défense en profondeur : le Dockerfile actuel ne fait pas `COPY . .` (il
+# copie des fichiers précis), donc ce n'est pas exploitable aujourd'hui — mais
+# si quelqu'un simplifie un jour le Dockerfile avec un `COPY . .`, ça évite
+# qu'un secret parte silencieusement dans une image (donc potentiellement dans
+# un registre Docker, lisible par quiconque a accès à l'image).
+# Les trois `.env*.example` sont ré-inclus : valeurs factices (jamais de secret
+# réel — contrat test_lot54), lus par la suite pytest depuis /app. Le vrai
+# `.env` et `.env.agent` restent exclus.
+# Lot 81 : .npmrc (jetons de registre), clés SSH nommées et keystores Java
+# étaient laissés passer — même périmètre que le .dockerignore de prod.
+.env
+.env.*
+!.env.example
+!.env.agent.example
+!.env.logs.example
+.npmrc
+id_ed25519
+id_ecdsa
+id_rsa
+*.pem
+*.key
+*.p12
+*.jks
+
+# --- Contrôle de version -------------------------------------------------
+.git/
+# Lot 93 : .gitignore n'est plus exclu — test_lot81 le lit à la racine de /app
+# (couverture des secrets annoncés) ; il est copié par Dockerfile.test (ligne
+# dédiée lot 93, catalogue _REQUIS du gardien lot 54 mis à jour). Le fichier
+# ne contient que des motifs (scan anti-secret lot 54) ; .git/ reste exclu.
+
+# --- Tests, qualité de code : inutiles dans l'image de prod --------------
+.pytest_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# --- Python : artefacts qui ne doivent jamais être copiés ----------------
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+venv/
+.venv/
+
+# --- Éditeurs / OS ---------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+
+# --- Documentation ----------------------------------------------------------
+# Lot 66 : README.md n'est plus exclu — la suite pytest le lit à la racine
+# (test_lot66_readme_ecc_examples.py, exemples ECC_MODEL* du §Lot 31) ; le
+# garde anti-dérive du lot 54 exige donc qu'il entre dans le contexte de build
+# de l'image de test et soit copié par Dockerfile.test (ligne dédiée lot 66).
+
+# --- Scripts : tout scripts/ entre dans l'image de test (lot 93) ----------
+# La garde PKG-02 (test_lot85) balaye les cinq docs et exige que tout
+# scripts/<fichier> cité existe DANS L'IMAGE (la suite y tourne via make
+# test) ; les repros 84/85/87 s'y exécutent depuis /app. L'inventaire au cas
+# par cas (deux vérificateurs ré-inclus, lots 52→92) a laissé 12 tests rouges
+# dans make test : plus aucun motif scripts/ n'est nécessaire ici. La forme
+# « scripts/ » nue reste interdite par le contrat lot 52 (aucun motif du tout
+# la satisfait) ; l'image de PROD garde scripts/ exclu en entier.
+
+# --- Données locales éventuelles (ne devraient jamais être ici, mais) ----
+data/
+*.log
+.pipeline-logs/
+
+# État privé du pipeline isolé depuis lot 1.
+state/

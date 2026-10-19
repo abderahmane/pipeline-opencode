@@ -1,0 +1,24 @@
+# Ruff : lint seulement, aucun formatage imposé (lot 13).
+# Lot 13 : règles par défaut de Ruff (E4/E7/E9 + pyflakes : erreurs de syntaxe,
+# imports, comparaisons douteuses, variables inutilisées, noms non définis).
+# Lot 83 (CHN-04) : durcissement réel — quatre familles ajoutées :
+#   "B"  bugbear     : pièges de bug réels (late-binding des boucles dans les
+#                      fermetures, raise sans « from », zip sans strict, appels
+#                      dans les défauts d'argument) — 6 B023 latents corrigés
+#                      dans pipeline.py lors de l'activation ;
+#   "UP" pyupgrade   : modernisation mécanique sans changement de comportement
+#                      (datetime.UTC, collections.abc, annotations) ;
+#   "I"  isort       : tri des imports (auto-fixé, aucun effet à l'exécution) ;
+#   "W"  pycodestyle : espaces/fins de fichier (auto-fixé).
+# Familles écartées EN CONNAISSANCE DE CAUSE (mesuré sur ce dépôt, lot 83) :
+#   ARG/PLR (553+442+428 violations) : bruitants avec les doubles de test et
+#     les magic values assumées du domaine (codes HTTP, plafonds) ;
+#   SIM/RET/C4 : restructurations cosmétiques (with imbriqués, suppressibles)
+#     sans détection de bug — churn non justifié ;
+#   tout le reste de pycodestyle (E1-E3, E5-E6, E8 hors E9) : style pur, le
+#     formatage n'est pas imposé (décision lot 13 conservée).
+target-version = "py311"
+extend-exclude = ["data", ".pipeline-logs"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B", "UP", "I", "W"]
