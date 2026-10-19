@@ -18,6 +18,14 @@ Prouve les 3 manques du workflow GitHub livré au lot 88 :
 Exécution : python3 scripts/repro_lot89_cron_telegram.py [racine]
             (défaut : la racine du dépôt contenant ce script, ou REPRO_ROOT)
 Sortie :    N/3 défauts prouvés — attendu 3/3 AVANT correctif, 0/3 APRÈS.
+
+Lot 99 — garde réalignée sur l'état lot 90 (l'oubli de ce réalignement au
+lot 90 rendait la garde faussement rouge) : CRON-30 accepte la cadence
+horaire `0 * * * *` (le lot 90 a remplacé `17 */2` en ajoutant la sonde
+GitLab — l'important, l'abandon des */30, reste la preuve), et TELE-FIN
+recherche `always()` (la condition réelle est
+`if: ${{ always() && steps.sonde.outputs.todo != 'false' }}`, le motif
+littéral `if: always()` du lot 89 ne peut plus être trouvé).
 """
 from __future__ import annotations
 
@@ -59,6 +67,16 @@ def repro_cron30() -> None:
         )
     elif re.search(r'cron:\s*"17 \*/2 \* \* \*"', texte):
         constat("CRON-30", False, "cron ajusté toutes les 2 heures à minute 17")
+    elif re.search(r'cron:\s*"0 \* \* \* \*"', texte):
+        # lot 90 : cadence horaire assumée avec sonde GitLab (le run ne
+        # construit rien si aucune issue status::todo) — même cadence lot 89,
+        # l'important est l'abandon des */30 (lot 99 : garde réalignée)
+        constat(
+            "CRON-30",
+            False,
+            "cron chaque début d'heure avec sonde GitLab (lot 90) : plus de "
+            "*/30, le build lourd ne tourne que s'il y a du travail",
+        )
     else:
         constat("CRON-30", True, "cron présent mais sans cadence attendue (17 */2)")
 
@@ -82,7 +100,7 @@ def repro_tele_fin() -> None:
         manques = [
             nom
             for nom, motif in (
-                ("if: always()", "if: always()"),
+                ("always()", "always()"),
                 ("continue-on-error", "continue-on-error: true"),
             )
             if motif not in bloc

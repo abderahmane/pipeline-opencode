@@ -2,6 +2,11 @@
 lot 84 ne relevait aucun défaut bloquant de code, mais trois manques de mise en
 publication, corrigés ici et reproduits par scripts/repro_lot85_publication.py).
 
+Lot 99 : la constante VERSION suit la version courante (promotion 1.0.0) — la
+garde reste celle du lot 85, pointée sur la version à publier (comme la garde
+sha256 du lot 15 suit la release officielle) ; le nom du fichier reste celui
+du lot qui a écrit la garde.
+
 1. PKG-01 — source unique de version : pyproject.toml ([project].version),
    CHANGELOG.md cohérent (première entrée = version), recettes make version /
    version-check exécutables (garde make -n : chaque recette reste parseable —
@@ -31,7 +36,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-VERSION = "1.0.0-rc.1"
+VERSION = "1.0.0"  # lot 99 : suit la version courante (garde lot 85, promotion)
 
 # --------------------------------------------------------------------- PKG-01
 

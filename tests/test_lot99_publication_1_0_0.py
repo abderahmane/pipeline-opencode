@@ -1,0 +1,172 @@
+"""Lot 99 — publication 1.0.0 : la rc est promue après la validation de bout
+en bout, et le re-run du CI devient un geste documenté.
+
+Constat : la règle posée au lot 88 (« tag 1.0.0 après validation sur vraies
+issues ») est remplie — le run opérateur en mode agent est allé au bout du
+traitement tests/commit/push/MR (rendu possible par les lots 97-98 : filet
+cgroup vérifié avant le premier run, raison du service agent rendue au log,
+résolution des commandes rétablie). Le job Actions `smoke` (build+test) a ses
+trois causes historiques corrigées (lots 91-93) mais son re-run n'était
+documenté nulle part.
+
+Gardes tenues ici :
+  - la promotion suit GUIDE § 8 à la lettre : pyproject (source unique) =
+    1.0.0, entrée [1.0.0] en tête de CHANGELOG (l'entrée [1.0.0-rc.1] reste
+    derrière : l'historique est append-only), fichier VERSION dérivé,
+    make version-check vert ;
+  - l'intro du CHANGELOG ne cite plus un compte de lots qui vieillit
+    (« 86 lignes ») ;
+  - la garde du lot 85 suit la version courante (VERSION = "1.0.0", note
+    lot 99 dans son docstring) — adaptation assumée, garde effective ;
+  - GUIDE § 7 décrit le re-run du job Actions smoke : causes corrigées,
+    vérifications locales préalables sans docker, commandes gh exactes,
+    rappel « un re-run ne répare rien » ;
+  - GUIDE § 8 généralise l'exemple de tag (v<version>) ;
+  - les tags annotés v1.0.0 ET v1.0.0-rc.1 sont présents (sauté sur un arbre
+    sans .git — le tag vit dans le dépôt de développement).
+
+Les tests n'appellent JAMAIS le réseau ni GitHub : tout est lu dans l'arbre
+et, pour les recettes make, exécuté localement (make présent dans l'image de
+test, sauté sinon).
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+RACINE = Path(__file__).resolve().parent.parent
+PYPROJECT = (RACINE / "pyproject.toml").read_text(encoding="utf-8")
+CHANGELOG = (RACINE / "CHANGELOG.md").read_text(encoding="utf-8")
+GUIDE = (RACINE / "GUIDE_EXPLOITATION.md").read_text(encoding="utf-8")
+README = (RACINE / "README.md").read_text(encoding="utf-8")
+GARDE85 = (RACINE / "tests" / "test_lot85_publication_1_0_0_rc1.py").read_text(
+    encoding="utf-8"
+)
+
+VERSION = "1.0.0"
+
+
+# ------------------------------------------------------------ source de version
+
+
+def test_pyproject_porte_1_0_0() -> None:
+    """pyproject.toml (source unique) porte 1.0.0 — plus aucun 1.0.0-rc.1."""
+    ligne = [x for x in PYPROJECT.splitlines() if x.startswith("version = ")]
+    assert ligne == ["version = \"1.0.0\""], ligne
+    assert "1.0.0-rc.1" not in PYPROJECT
+
+
+def test_changelog_1_0_0_en_tete_et_rc_conservee() -> None:
+    """L'entrée [1.0.0] est en tête, l'entrée [1.0.0-rc.1] reste derrière :
+    l'historique du CHANGELOG est append-only."""
+    entrees = [x.strip() for x in CHANGELOG.splitlines() if x.startswith("## [")]
+    assert entrees[0].startswith("## [1.0.0] - 2026-10-20"), entrees[0]
+    assert entrees[1].startswith("## [1.0.0-rc.1] - 2026-10-19"), entrees[1]
+    # la promotion dit la condition de publication et renvoie au journal
+    bloc = CHANGELOG.split("## [1.0.0] - 2026-10-20", 1)[1].split("## [1.0.0-rc.1]", 1)[0]
+    assert "tests/commit/push/MR" in bloc
+    assert "LOTS.md" in bloc
+    # familles de lots livrées depuis la rc
+    assert "(87-98)" in bloc
+
+
+def test_changelog_intro_generique() -> None:
+    """L'intro ne cite plus un compte de lignes périmé (« 86 lignes »)."""
+    intro = CHANGELOG.split("## [1.0.0]", 1)[0]
+    assert "86 lignes" not in intro
+    assert "verdicts et preuves" in intro
+
+
+def test_version_fichier_derive_1_0_0() -> None:
+    """Le fichier VERSION (dérivé, jamais édité à la main) porte 1.0.0."""
+    assert (RACINE / "VERSION").read_text("utf-8").strip() == VERSION
+
+
+def test_make_version_et_version_check_verts() -> None:
+    """Les recettes make restent vertes après la promotion."""
+    if shutil.which("make") is None:
+        pytest.skip("make absent de l'environnement (présent dans l'image de test)")
+    proc = subprocess.run(["make", "-s", "version"], cwd=RACINE, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == VERSION
+    check = subprocess.run(["make", "-s", "version-check"], cwd=RACINE, capture_output=True, text=True)
+    assert check.returncode == 0, check.stderr
+    assert "cohérente" in check.stdout
+
+
+# ------------------------------------------------------------------- garde 85
+
+
+def test_garde_lot85_suit_la_version_courante() -> None:
+    """La garde du lot 85 est pointée sur 1.0.0 (adaptation assumée lot 99,
+    note dans son docstring — le nom du fichier reste celui du lot 85)."""
+    assert 'VERSION = "1.0.0"' in GARDE85
+    assert 'VERSION = "1.0.0-rc.1"' not in GARDE85
+    assert "Lot 99" in GARDE85
+
+
+# ---------------------------------------------------------------- GUIDE 7 / 8
+
+
+def test_guide_rerun_documente() -> None:
+    """GUIDE § 7 décrit le re-run du job Actions smoke : causes corrigées,
+    vérifications préalables sans docker, commandes gh, rappel honnête."""
+    entree = GUIDE.split("Le job Actions `smoke` (build+test) reste rouge", 1)[1].split("## 8.", 1)[0]
+    # les trois causes historiques corrigées dans la lignée
+    assert "lot 91" in entree and "lot 92" in entree and "lot 93" in entree
+    # vérifications préalables exécutables sans docker
+    assert "python -m pytest" in entree
+    assert "py_compile" in entree
+    assert "check_docker_coherence.py" in entree
+    # commandes exactes de re-déclenchement
+    assert "gh run list --workflow ci --limit 5" in entree
+    assert "gh run rerun" in entree and "--failed" in entree
+    assert "Re-run failed" in entree
+    # un re-run ne répare rien
+    assert "ne répare rien" in entree
+
+
+def test_guide_procedure_tag_generique() -> None:
+    """GUIDE § 8 généralise l'exemple de tag (v<version>) : la procédure ne
+    vieillit plus, l'exemple daté rc.1 est parti du § 8."""
+    section8 = GUIDE.split("## 8. Publier une version", 1)[1]
+    assert "git tag -a v<version>" in section8
+    assert "1.0.0-rc.1" not in section8
+
+
+# --------------------------------------------------------------------- README
+
+
+def test_readme_section_lot99_et_mecanique_a_jour() -> None:
+    """Le README documente la promotion (section dédiée) et sa mécanique de
+    version cite 1.0.0, les deux entrées CHANGELOG et les deux tags."""
+    assert "## Publication 1.0.0 : la rc est promue après validation de bout en bout (lot 99)" in README
+    assert "(actuellement `1.0.0`)" in README
+    assert "entrées\n`[1.0.0]` puis `[1.0.0-rc.1]` en tête" in README
+    assert "`v1.0.0-rc.1` puis\n`v1.0.0` sont posés sur leurs commits de publication" in README
+    assert "scripts/repro_lot99_publication_1_0_0.py" in README
+
+
+# ----------------------------------------------------------------------- tags
+
+
+def _git(*args: str) -> str:
+    proc = subprocess.run(["git", *args], cwd=RACINE, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+def test_tags_1_0_0_et_rc1_presents_annotes() -> None:
+    """Les deux tags annotés existent dans le dépôt de développement : le
+    nouveau v1.0.0 ET l'ancien v1.0.0-rc.1 (append-only). Sauté sur un arbre
+    livré sans .git (zip décompressé, état appliqué)."""
+    if not (RACINE / ".git").exists():
+        pytest.skip("arbre sans .git (état appliqué / zip) : les tags vivent dans le dépôt de développement")
+    tags = _git("tag", "-l").split()
+    assert "v1.0.0" in tags
+    assert "v1.0.0-rc.1" in tags
+    assert _git("cat-file", "-t", "v1.0.0") == "tag"  # annoté, pas léger
+    assert _git("cat-file", "-t", "v1.0.0-rc.1") == "tag"

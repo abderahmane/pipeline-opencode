@@ -6,8 +6,51 @@ et le versionnement suit [SemVer 2.0.0](https://semver.org/lang/fr/).
 
 La source unique du numéro de version est `pyproject.toml` (lue par
 `make version`) ; chaque version est portée par un tag git annoté `v<version>`
-posé sur le commit de publication. Le détail lot par lot (86 lignes, verdicts
-et preuves) vit dans `LOTS.md` ; cet historique n'est pas répété ici.
+posé sur le commit de publication. Le détail lot par lot (verdicts et preuves)
+vit dans `LOTS.md` ; cet historique n'est pas répété ici.
+
+## [1.0.0] - 2026-10-20
+
+Première version stable. La promotion suit la règle posée à la rc : le tag
+1.0.0 n'est posé qu'après une validation de bout en bout sur une vraie issue —
+elle est faite : en mode agent (`AGENT_RUNNER_URL`), le run opérateur est allé
+au bout du traitement tests/commit/push/MR, rendu possible par les lots 97-98
+(filet cgroup vérifié AVANT le premier run, raison du service agent rendue au
+log de la tâche, résolution des commandes rétablie). Douze lots supplémentaires
+(87-98) sont livrés depuis la rc.1, tous détaillés avec leurs preuves dans
+`LOTS.md` : fichiers de release (87), automatisation GitHub Actions et cadence
+sous garde de quota avec sonde GitLab (88-90), fiabilité du build et de la
+fumée — warmup opencode, téléchargement gitleaks résilient au DNS, image de
+test complète (91-93), observabilité du mode agent — tmpfs du warm home,
+`.gitignore` de config opencode, état Compose obsolète, message du service
+agent, filet cgroup et 127 latent, hôte sans cgroup v2 nommé (94-98). Le job
+CI `smoke` (build+test) dont l'échec était connu a ses trois causes corrigées
+dans la lignée ; son re-run est décrit au `GUIDE_EXPLOITATION.md` § 7.
+
+### Ajouté
+- Fichiers de release : `LICENSE` (MIT, texte canonique), fichier `VERSION`
+  dérivé régénéré par `make version`, `make version-check` en lecture seule
+  (lot 87).
+- Automatisation GitHub Actions : `.github/workflows/pipeline.yml` (cron +
+  dispatch avec inputs, cadence ajustée chaque début d'heure, sonde GitLab,
+  garde de quota, notifications Telegram de fin de run) (lots 88-90).
+- Exploitation : `make cgroup-setup` (le geste hôte devient une commande),
+  contrat `/health` v3 du service agent (état du filet cgroup),
+  `PIPELINE_CGROUP_ROOT`/`CGROUP_DELEGUE` honorés par le code et la recette,
+  sortie de secours `PIPELINE_CGROUP_REQUIRED=false` documentée (lots 97-98).
+
+### Corrigé
+- Build et fumée : échauffement de opencode masqué par le tmpfs `/home/node`
+  (94), `.gitignore` de config maintenu par opencode en conteneur durci (95),
+  état Docker Compose obsolète réseau/conteneur (96), téléchargement de
+  gitleaks résilient aux pannes DNS du builder (92), image de test complète —
+  `make test` vert de bout en bout (93).
+- Mode agent : le message du service agent (raison d'un refus) n'est plus
+  perdu — il atteint le log, l'extrait console et le viewer (97) ; le filet
+  cgroup est vérifié AVANT le premier run : l'issue n'est plus brûlée sur un
+  échec annoncé (97) ; le 127 latent derrière le 126 est fermé (PATH/HOME du
+  service, jamais injectables) (97) ; un hôte sans cgroup v2 est NOMMÉ avec
+  sa sortie de secours au lieu d'un renvoi à la doc (98).
 
 ## [1.0.0-rc.1] - 2026-10-19
 

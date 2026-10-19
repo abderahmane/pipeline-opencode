@@ -15,6 +15,6 @@
 # ruff.toml, mypy lit mypy.ini (fichiers dédiés, prioritaires par convention).
 [project]
 name = "opencode-pipeline"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 description = "Pipeline GitLab : issues transformees en merge requests testees via l'agent opencode (git durci, gitleaks, Telegram, viewer de logs)"
 requires-python = ">=3.11"

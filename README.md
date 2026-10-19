@@ -1927,14 +1927,16 @@ TOUTES les cibles par `make -n` (les livrables zip/git étaient déjà tabulés 
 le patch n'ajoute au Makefile livré que les recettes `version`/`version-check`).
 
 **Source unique de version (PKG-01)** : `pyproject.toml` porte
-`[project].version` (actuellement `1.0.0-rc.1`) et rien d'autre de fonctionnel
+`[project].version` (actuellement `1.0.0`) et rien d'autre de fonctionnel
 — pas d'installation pip (le déploiement est l'image Docker), aucune section
 `[tool.*]` (pytest.ini, ruff.toml et mypy.ini restent prioritaires et le test
-lot 85 le garantit). `CHANGELOG.md` suit Keep a Changelog : entrée
-`[1.0.0-rc.1]` en tête, résumé condensé de l'historique 0.x. Recettes
+lot 85 le garantit). `CHANGELOG.md` suit Keep a Changelog : entrées
+`[1.0.0]` puis `[1.0.0-rc.1]` en tête, résumé condensé de l'historique 0.x.
+Recettes
 `make version` (affiche la version) et `make version-check` (cohérence
-pyproject ↔ CHANGELOG, échoue sinon). Le tag annoté `v1.0.0-rc.1` est posé sur
-le commit de publication ; `GUIDE_EXPLOITATION.md` § « Publier une version »
+pyproject ↔ CHANGELOG, échoue sinon). Les tags annotés `v1.0.0-rc.1` puis
+`v1.0.0` sont posés sur leurs commits de publication (promotion lot 99) ;
+`GUIDE_EXPLOITATION.md` § « Publier une version »
 décrit le geste. `LOTS.md` reste le journal lot par lot.
 
 **Tout script cité existe (PKG-02)** : les repros opérateur cités par la
@@ -2748,6 +2750,61 @@ sudo ni docker) : 5/5 défauts AVANT sur l'état lot 97 (racine système ignoré
 — PIPELINE_CGROUP_ROOT absent de la recette, v1 non détecté, opt-out absent
 du message, sortie de secours absente de `.env.agent.example` et du GUIDE),
 0/5 APRÈS.
+
+## Publication 1.0.0 : la rc est promue après validation de bout en bout (lot 99)
+
+**Le constat.** La règle posée au lot 88 — « tag 1.0.0 après validation sur
+vraies issues » — est désormais remplie : le run opérateur en mode agent
+(`AGENT_RUNNER_URL` posé, `make run-agent`) est allé au bout du traitement
+tests/commit/push/MR sur une vraie issue. Ce passage est rendu possible par
+les lots 97-98 : le filet cgroup est vérifié AVANT le premier run (l'issue
+n'est plus brûlée sur un échec annoncé), la raison d'un refus du service
+agent atteint le log de la tâche, et la résolution des commandes est rétablie.
+Par ailleurs, le job Actions `smoke` (build+test) dont l'échec était connu
+depuis le lot 90 a ses trois causes corrigées dans la lignée (lots 91-93) —
+mais le geste qui le prouvera, le re-run, n'était documenté nulle part :
+aucune commande, aucune condition préalable vérifiable localement.
+
+**La promotion suit la procédure du projet lui-même (GUIDE § 8).** La source
+unique de version passe à `1.0.0` (`pyproject.toml`), le `CHANGELOG.md` gagne
+l'entrée `[1.0.0] - 2026-10-20` (résumé des familles de lots 87-98, renvoi au
+journal détaillé, mention de la validation de bout en bout), `make version`
+régénère le fichier `VERSION` dérivé et `make version-check` reste vert
+(pyproject ↔ CHANGELOG ↔ VERSION). Le tag annoté `v1.0.0` est posé sur le
+commit du lot ; `v1.0.0-rc.1` reste en place, intouché — l'historique des
+tags est append-only, comme le CHANGELOG. L'intro du CHANGELOG ne cite plus
+un compte de lots (« 86 lignes ») qui vieillissait à chaque lot.
+
+**Adaptation assumée de la garde lot 85.** La garde de version
+(`tests/test_lot85_publication_1_0_0_rc1.py`) suit la version courante :
+`VERSION = "1.0.0"` — la garde reste celle du lot 85, pointée sur la version
+à publier, comme la garde sha256 du lot 15 suit la release officielle ; le
+nom du fichier reste celui du lot qui a écrit la garde.
+
+**Le re-run du CI devient un geste documenté (GUIDE § 7).** L'entrée « job
+Actions smoke reste rouge » nomme les trois causes historiques corrigées
+(91-93), les vérifications locales PRÉALABLES — toutes exécutables sans
+docker : pytest, ruff, mypy, `py_compile`, cohérence Docker statique — puis
+les commandes exactes (`gh run list --workflow ci --limit 5`, `gh run rerun
+<id> --failed`, ou l'interface GitHub) et le rappel qui vaut pour tout
+re-run : un re-run ne répare rien, si une cause est de retour le dépannage
+précède. GUIDE § 8 généralise au passage son exemple de tag
+(`git tag -a v<version>`) pour ne plus vieillir.
+
+Tests : `tests/test_lot99_publication_1_0_0.py` (10). Reproduction :
+`scripts/repro_lot99_publication_1_0_0.py` — 5 constats en lecture seule
+(SOURCE, CHANGELOG, VERSION, GARDE, RERUN) : 5/5 AVANT sur prev_lot99 =
+état lot 98, 0/5 APRÈS.
+
+**Incidence vécue pendant la validation** : la non-régression a révélé le
+repro 89 faussement rouge (2/3) sur l'état courant — le lot 90 avait réaligné
+le test de sa garde (`test_lot89_cron_telegram.py`) mais oublié le repro :
+la cadence `0 * * * *` était « sans cadence attendue » et le motif `if:
+always()` du lot 89 ne peut plus être trouvé depuis que la condition est
+`if: ${{ always() && … }}`. Garde réalignée au lot 99 : CRON-30 accepte la
+cadence horaire avec sonde (l'abandon des `*/30` reste la preuve), TELE-FIN
+recherche `always()` — 0/3 sur merged et prev_lot99, la preuve AVANT reste
+intacte sur un arbre d'avant lot 89.
 
 ## Différences par rapport à la version n8n d'origine
 
