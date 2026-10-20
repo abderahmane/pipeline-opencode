@@ -2840,6 +2840,147 @@ Reproduction : `scripts/repro_lot100_test_127_hermetique.py` — 5 constats en
 lecture seule (TEST-PATH, TEST-NOMME, TEST-DOC, LOTS, README) : 5/5 AVANT
 sur prev_lot100 = état lot 99, 0/5 APRÈS.
 
+## Les paramètres du pipeline atteignent le workflow Actions (lot 101)
+
+**Le constat (défaut 3, bloquant).** Le job `pipeline` de
+`.github/workflows/pipeline.yml` n'exposait que les identifiants et le
+projet (GITLAB_*, TELEGRAM_*, ALLOWED_AUTHORS, SECURITY_PROFILE,
+GIT_DEFAULT_BRANCH, OPENCODE_AUTH_JSON). Sans `MODEL_DEV` / `MODEL_BRANCHE`
+/ `MODEL_FIX`, le pipeline serait retombé sur le littéral
+« glm-flash/glm-5.3-flash » de `config.py` — le fournisseur local de
+l'opérateur, absent du runner — et chaque tâche serait partie en
+`status::error`, sans que `--check-config` le voie (`MODEL_PROBE_ENABLED`
+vaut false par défaut). De plus `RUN_BUDGET_TOTAL_SEC` valait 0 alors que
+le job porte `timeout-minutes: 240` : GitHub aurait tué le runner en pleine
+tâche, l'issue laissée en in_progress.
+
+**La transmission.** Les paramètres se posent désormais en VARIABLES de
+dépôt (`${{ vars.X || 'défaut' }}`) — JAMAIS des secrets, jamais une clé
+d'API (les clés fournisseur restent dans `OPENCODE_AUTH_JSON`). Les replis
+sont les défauts du code (config.py / .env.example) SAUF deux choix
+explicites de CE workflow : `MODEL_PROBE_ENABLED=true` (échec tôt si le
+modèle est inconnu) et `RUN_BUDGET_TOTAL_SEC=12000` — 200 min, sous les
+240 min du runner : l'arrêt est propre, l'issue rendue, le log complet.
+Les modèles sont à défaut VIDE (`MODEL_FIX` hérite de `MODEL_DEV`) ;
+ECC_* et divers (`TASK_E2E_ENABLED`, `MR_DRAFT`, `PUBLISH_TEST_CHANGE_MODE`,
+`LOG_LEVEL`) aux défauts du code. L'étape « Génère le .env » n'écrit une
+ligne QUE si la valeur est non vide (fonction `ecrire()`) : une chaîne vide
+écraserait des défauts du code (`int("")` lève une exception sur les
+budgets ; `env_bool` sur vide rend le défaut au lieu du choix). Les
+invariants de sécurité ne sont PAS exposés (STATE_DIR, TASKS_DIR,
+LOG_BASE_URL, ALLOW_UNPROTECTED_PROC, SECRET_SCAN_*, ISSUE_PROVENANCE_CHECK,
+EGRESS_*, PIPELINE_CGROUP_* — défauts sûrs inchangés).
+
+**Le gardien.** `ALLOWED_AUTHORS` devient OBLIGATOIRE : le job lance du
+code d'IA sur un runner — sans liste d'auteurs autorisés, toute issue
+`status::todo` d'un compte quelconque déclencherait l'agent. Son absence
+échoue au premier pas du job avec un `::error::` explicite ; le lancement
+manuel avec `dry_run=true` reste permis (aucune action distante mutante).
+Et **`MODEL_DEV` est obligatoire en pratique** : la règle est documentée
+dans l'en-tête du workflow et dans le GUIDE (§ 4, « Variables de dépôt du
+workflow pipeline »).
+
+Tests : `tests/test_lot101_workflow_pipeline_env.py` (10 — garde de dérive :
+toute variable de `env:` est documentée dans `.env.example` ET lue par le
+code ; exécution réelle de l'étape extraite du YAML ; gardien exécuté ;
+budget sous le timeout du runner ; invariants non exposés ; ordre des étapes). Les gardes de position des lots 89-90 sont réalignées (gardien → horodatage → sonde — l'intention intacte). Reproduction :
+`scripts/repro_lot101_workflow_pipeline_env.py` — 5 constats (MODELES,
+BUDGET, ECRITURE, GARDIEN, DOC) : 5/5 AVANT sur prev_lot101 = état lot 100,
+0/5 APRÈS.
+
+## La suite lit les workflows sans dépendance YAML tierce (lot 102)
+
+**Le constat.** `make test` sur l'image de test (`docker run --rm
+opencode-pipeline-test`) mourait À LA COLLECTE : « ImportError while
+importing test module tests/test_lot101_workflow_pipeline_env.py —
+ModuleNotFoundError: No module named 'yaml' » — 1 error, la suite entière
+interrompue avant le premier test (mypy et node jamais atteints). Le lot
+101 avait fait importer PyYAML à son test : un module tiers ABSENT de
+requirements*.txt/lock (l'installation de l'image est épinglée
+`--require-hashes`, aucun paquet yaml au contrat). L'atelier ne voyait
+rien parce que son interpréteur avait PyYAML « par hasard » — la famille
+exacte du défaut lot 100, en miroir : un test ne présuppose ni l'ABSENCE
+d'un binaire que le projet installe (lot 100), ni la PRÉSENCE d'un module
+que le projet n'installe pas (lot 102).
+
+**Le correctif.** Le test lot 101 lit désormais le workflow avec un
+lecteur minimal du sous-ensemble YAML employé, embarqué dans le module :
+mappings, séquences d'items multi-clés, blocs scalaires `|` (lignes
+internes verbatim — leurs `#` sont du shell, pas des commentaires YAML),
+commentaires pleine ligne, scalaires nus ou quotés. Tout scalaire est
+rendu en `str` — aucun piège YAML 1.1 (`on:` reste "on", `false` reste
+"false") — et la conversion est explicite au point d'usage
+(`int(job["timeout-minutes"])`). Toute construction hors sous-ensemble
+(flux `[..]`/`{..}`, ancre/alias, tabulation, `clé:` sans valeur ni bloc,
+indicateur autre que `|`, échappement quoté) lève : une dérive de
+structure du workflow ne peut pas passer inaperçue. AUCUNE dépendance
+n'est ajoutée — le « correctif par ajout de dépendance » est lui-même
+bloqué par garde.
+
+**Les gardes.** `tests/test_lot102_yaml_sans_dependance.py` (8) : aucun
+`import yaml` dans tests/ (import/from/__import__, à toute profondeur) ;
+PyYAML (tout paquet yaml*) interdit dans les manifests et lockfiles ;
+tout module tiers importé par tests/ doit être déclaré dans requirements*
+(pytest, requests — stdlib, fichiers projet et modules test_* admis) :
+un import qui ne passe que par le hasard de l'atelier ne peut plus se
+cacher ; refus bruyant du lecteur hors sous-ensemble (10 cas paramétrés) ;
+cas couvert complet ; lecture du vrai workflow. Reproduction :
+`scripts/repro_lot102_yaml_sans_dependance.py` — 5 constats (IMPORT-YAML,
+IMPORT-ORPHELIN, PARSER-TIERS, LOTS, README) : 5/5 AVANT sur prev_lot102
+= état lot 101, 0/5 APRÈS.
+
+## La sonde GitLab lit la réponse de l'API (lot 103)
+
+**Le constat (bloquant).** L'exécution de l'étape « Sonde GitLab »
+(`id: sonde` de `.github/workflows/pipeline.yml`) avec un faux curl
+renvoyant `[{"author":{"username":"bob"}}]` donnait `todo=false` — et ce
+POUR TOUTE réponse. L'étape alimentait son filtre python par LE TUBE ET LE
+HEREDOC À LA FOIS : `printf '%s' "$reponse" | … python3 - << 'PYSONDE'`.
+Les deux visent l'entrée standard de python3 et le HEREDOC GAGNE (il porte
+le script) : `json.load(sys.stdin)` relisait une entrée déjà consommée
+(EOF immédiat) → « réponse GitLab illisible » → `todo=false` TOUJOURS.
+Le cron horaire ne lançait donc JAMAIS le pipeline — ~1 min facturée par
+heure, zéro issue traitée : exactement le scénario que la sonde devait
+éviter. Le test du lot 90 ne vérifiait que le TEXTE de l'étape (chaînes
+présentes dans le `run`), d'où un défaut passé inaperçu à chaque
+validation.
+
+**Le correctif (deux lignes, rien d'autre).** La réponse passe par
+l'ENVIRONNEMENT du filtre — `todo=$(REPONSE="$reponse"
+ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'` — et le filtre
+lit `json.loads(os.environ.get("REPONSE", ""))`. Le jeton reste en en-tête
+`PRIVATE-TOKEN`, jamais dans l'URL ni dans un argument.
+
+**La preuve, en exécutant l'étape.** `tests/test_lot103_sonde_gitlab_stdin.py`
+(9) extrait le `run` de l'étape par `id: sonde` avec le lecteur du lot 102
+(`_lire_workflow`), pose un faux curl en tête de PATH (il journalise ses
+arguments et sert le corps depuis un fichier — aucun réseau), exécute le
+script avec `bash -e` et les variables du job (GITLAB_TOKEN,
+GITLAB_TASKS_PROJECT, GITLAB_NAMESPACE, GITLAB_URL, ALLOWED_AUTHORS,
+GITHUB_OUTPUT temporaire), puis compare la ligne `todo=` écrite dans
+GITHUB_OUTPUT à l'attendu : auteur autorisé → `true` (LE cas que le défaut
+tuait), auteur étranger → `false`, ALLOWED_AUTHORS vide → `true` (pas de
+filtre : le pipeline reste l'autorité), liste `[]` → `false`,
+`{"message":"401 Unauthorized"}` → `false`, corps illisible → `false`,
+corps vide → `false`. Le jeton ne transite QUE par l'en-tête
+`PRIVATE-TOKEN` — vérifié contre le JOURNAL des arguments du faux curl,
+pas contre le texte de l'étape. Reproduction :
+`scripts/repro_lot103_sonde_gitlab_stdin.py` — les 8 mêmes cas exécutés
+pour de vrai sur l'arbre sondé (lecteur de l'arbre) : 2/8 AVANT sur
+prev_lot103 = état lot 102 (les deux cas « true attendu » répondent
+`false`), 0/8 APRÈS.
+
+**Deux gardes rendues sincères sur le uid.** `test_replique_absorbe_
+eaccs_comme_au_build` (lot 95) et `test_readiness_ecriture_refusee_nomme_
+le_chown` (lot 97) dépendaient d'un `chmod 0o555` que ROOT contourne
+(CAP_DAC_OVERRIDE) : le job `test` de `.github/workflows/ci.yml` tourne
+dans le conteneur `python:3.12-slim` EN ROOT — les refus d'écriture
+attendus n'ont pas lieu et la CI GitHub échouait (`make test` n'est pas
+concerné : l'image de test tourne en node). Garde appliquée aux deux
+tests — `@pytest.mark.skipif(os.geteuid() == 0, ...)` — même mécanique que
+`tests/test_hardening.py` : le test reste intégral en utilisateur normal
+et devient sans objet en root au lieu de mentir.
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

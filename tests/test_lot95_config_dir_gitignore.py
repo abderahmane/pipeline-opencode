@@ -123,6 +123,7 @@ def test_contenu_canonique_gitignore():
 # --- Le mécanisme opencode, répliqué et exécuté pour de vrai ------------------------------
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root contourne chmod 555 : test sans objet (lancer en utilisateur normal)")
 def test_replique_absorbe_eaccs_comme_au_build(tmp_path: Path):
     """CAS BUILD : dossier root-like non inscriptible, sans .gitignore. L'écriture
     échoue EACCES — avalée (PermissionDenied) : opencode survit. C'est pourquoi le

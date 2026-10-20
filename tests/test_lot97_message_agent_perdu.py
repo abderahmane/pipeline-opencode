@@ -24,6 +24,7 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -176,6 +177,7 @@ def test_readiness_racine_absente_nomme_le_geste(tmp_path):
     assert "PIPELINE_CGROUP_REQUIRED=false" in detail
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root contourne chmod 555 : test sans objet (lancer en utilisateur normal)")
 def test_readiness_ecriture_refusee_nomme_le_chown(tmp_path):
     racine = tmp_path / "delegue"
     racine.mkdir()

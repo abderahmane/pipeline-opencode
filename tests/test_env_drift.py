@@ -70,6 +70,7 @@ _TECHNICAL_VARS = {
     "FAUX_MODE": "mode du démon simulé (stale / residu / sain) par le faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
     "FAUX_ETAT": "dossier d'état (compteurs, purges, déconnexions) du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
     "FAUX_JOURNAL": "journal des invocations du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
+    "REPONSE": "corps de la réponse GitLab transmis EN ENVIRONNEMENT au filtre python de l'étape sonde (.github/workflows/pipeline.yml, lot 103 — cité par le repro lot 103) ; jamais un réglage opérateur",
 }
 
 _PY_SOURCES = ["main.py", "debug_task.py", "watchdog.py", "smoke_test.py"]

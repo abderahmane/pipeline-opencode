@@ -147,11 +147,15 @@ def test_notification_contient_resultat_cible_duree_et_url() -> None:
 
 
 def test_horodatage_premiere_etape_dans_runner_temp() -> None:
-    """La prise de temps ouvre le job, dans RUNNER_TEMP (jamais en artifact)."""
+    """La prise de temps ouvre le travail mesuré du job, dans RUNNER_TEMP
+    (jamais en artifact). Lot 101 : le gardien ALLOWED_AUTHORS précède
+    l'horodatage (échec avant TOUT travail, ~0 s — la mesure reste la
+    première chose faite une fois l'entrée validée)."""
     texte = _lire(WORKFLOW_PIPELINE)
-    assert re.search(r"steps:\s*\n\s*- name: Horodatage du début du run", texte), (
-        "l'horodatage doit être la PREMIÈRE étape du job"
-    )
+    assert re.search(
+        r"steps:\s*\n\s*- name: Exige ALLOWED_AUTHORS.*?- name: Horodatage du début du run",
+        texte, re.S,
+    ), "l'horodatage doit suivre le gardien lot 101 (2e étape du job)"
     assert 'date +%s > "$RUNNER_TEMP/run-start"' in texte
     bloc_artifact = re.search(r"upload-artifact@v4.*?if-no-files-found", texte, re.S)
     assert bloc_artifact and "run-start" not in bloc_artifact.group(0), (
@@ -211,7 +215,9 @@ def test_env_genere_passe_le_chat_id_au_pipeline() -> None:
     """Correctif : le .env généré contient TELEGRAM_CHAT_ID (sinon notifications
     internes du pipeline silencieusement ignorées par telegram_client)."""
     texte = _lire(WORKFLOW_PIPELINE)
-    assert "printf 'TELEGRAM_CHAT_ID=%s\\n'" in texte, (
+    # Lot 101 : l'écriture passe par ecrire() (une valeur vide n'écrit plus
+    # de ligne — le chat id absent reste silencieux, comme avant).
+    assert 'ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"' in texte, (
         "le .env généré doit porter TELEGRAM_CHAT_ID"
     )
 

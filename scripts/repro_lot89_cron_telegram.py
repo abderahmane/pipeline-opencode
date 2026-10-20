@@ -122,7 +122,9 @@ def repro_tele_chat() -> None:
         constat("TELE-CHAT", True, "workflow absent : pas de .env généré du tout")
         return
     texte = workflow.read_text("utf-8")
-    if "printf 'TELEGRAM_CHAT_ID=%s\\n'" in texte:
+    # Lot 101 : l'écriture passe par ecrire() (une valeur vide n'écrit plus de
+    # ligne) — le contrat reste « TELEGRAM_CHAT_ID atteint le .env ».
+    if 'ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"' in texte:
         constat(
             "TELE-CHAT",
             False,

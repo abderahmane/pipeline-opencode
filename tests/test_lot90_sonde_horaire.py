@@ -74,10 +74,12 @@ def test_dispatch_conserve_et_dry_run_par_defaut() -> None:
 def test_sonde_en_deuxieme_position_sur_schedule_seulement() -> None:
     """La sonde ouvre le job (après l'horodatage) et ne tourne qu'en schedule."""
     texte = _lire(WORKFLOW_PIPELINE)
+    # Lot 101 : le gardien ALLOWED_AUTHORS ouvre le job (~0 s) — la sonde
+    # reste AVANT tout travail coûteux (checkout, build, image).
     assert re.search(
-        r"steps:\s*\n\s*- name: Horodatage.*?- name: Sonde GitLab.*?id: sonde",
+        r"steps:\s*\n\s*- name: Exige ALLOWED_AUTHORS.*?- name: Horodatage.*?- name: Sonde GitLab.*?id: sonde",
         texte, re.S,
-    ), "la sonde doit être la 2e étape du job (id: sonde)"
+    ), "la sonde doit suivre horodatage (3e étape, après le gardien lot 101)"
     bloc = _bloc_sonde(texte)
     assert "github.event_name == 'schedule'" in bloc, (
         "la sonde ne doit tourner QUE sur schedule (un dispatch va au bout)"
@@ -199,7 +201,8 @@ def test_garde_fous_des_lots_88_et_89_intacts() -> None:
     assert re.search(r"cancel-in-progress:\s*false", texte)
     assert re.search(r"permissions:\s*\n\s*contents:\s*read", texte, re.MULTILINE)
     assert re.search(r"umask\s+077", texte) and re.search(r"chmod\s+600\s+\.env", texte)
-    assert "printf 'TELEGRAM_CHAT_ID=%s\\n'" in texte
+    # Lot 101 : écriture par ecrire() (valeurs vides ignorées) — même contrat.
+    assert 'ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"' in texte
 
 
 def test_quota_documente_dans_le_workflow() -> None:
