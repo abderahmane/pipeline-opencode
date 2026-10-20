@@ -58,7 +58,43 @@ jobs:
         run: |
           rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h /
+      - name: Prépare le builder buildx (lot 106 — le cache GHA exige le driver docker-container)
+        # Lot 106 (chantier lot 90) : le runner Actions ne garde AUCUN cache de
+        # couches Docker — chaque run reconstruisait l'image ~2,5 Go (~10-15
+        # min) en rejaouant TOUS les téléchargements froids (apk, npm ci des 81
+        # archives, pip, ECC, gitleaks) : un accident réseau d'une seconde
+        # rendait le job rouge (classe exacte fermée côté local par le lot 92),
+        # et le re-run repartait de zéro. Le driver docker par défaut ne sait
+        # NI lire NI exporter le cache type=gha : le builder dédié en driver
+        # docker-container le peut. Runner éphémère : create suffit ; le repli
+        # inspect nomme l'état si le builder existe déjà (runner tiède).
+        run: docker buildx create --name opencode-ci --driver docker-container 2>/dev/null || docker buildx inspect --builder opencode-ci
       - name: Build + smoke_test.py dans le conteneur durci
         # make smoke = build de l'image puis docker run durci
         # (--read-only --cap-drop=ALL --no-new-privileges, Makefile).
-        run: make smoke
+        # Lot 106 : le build passe par BUILD_COMMAND (variable du Makefile —
+        # DÉFAUT LOCAL INCHANGÉ, la recette ajoute toujours BUILD_ARGS et -t) :
+        # builder buildx + cache GitHub Actions. Premier run après le lot :
+        # froid, il ÉCRIT le cache ; les suivis rejouent les couches (~2-4 min
+        # au lieu de ~10-15). --load : l'image construite DANS le builder
+        # conteneur doit rejoindre le démon pour le docker run durci.
+        # ignore-error=true : un incident d'écriture du cache (quota, éviction)
+        # ne doit pas rendre un build réussi rouge — l'image construite et le
+        # smoke test restent l'autorité.
+        run: make smoke BUILD_COMMAND="docker buildx build --builder opencode-ci --load --progress=plain --cache-from type=gha --cache-to type=gha,mode=max,ignore-error=true"
+      - name: Diagnostic final (toujours — nomme la cause d'un échec)
+        # Lot 106 : un job smoke rouge ne disait RIEN de sa cause (espace
+        # disque ? builder ? réseau ?). Cette étape s'exécute même en échec et
+        # affiche l'état du disque (le classique « no space left on device »
+        # se lit ici), ce que pèsent images/couches/volumes, et le builder
+        # utilisé. Chaque ligne est tolérante (|| true) pour ne JAMAIS rendre
+        # rouge un run vert — aucun masquage : le job reste rouge, le
+        # diagnostic s'ajoute.
+        if: always()
+        run: |
+          echo "=== df -h / (le classique « no space left on device » se lit ici) ==="
+          df -h / || true
+          echo "=== docker system df (images / conteneurs / volumes / cache) ==="
+          docker system df || true
+          echo "=== docker buildx ls (builders et drivers) ==="
+          docker buildx ls || true

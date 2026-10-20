@@ -3041,6 +3041,101 @@ normal (+3 skips assumés), 2658 en root simulé mécaniquement (6 skips,
 PyYAML absent), ruff All checks passed, mypy 0 erreur (54 fichiers),
 node 194/194, repros 81 à 104 verts.
 
+## make smoke sur machine lente : la sonde de permissions échauffe jusqu'à quatre tentatives (lot 105)
+
+**Constat opérateur réel** : `make smoke` échoue sur une machine hôte lente —
+la sonde « refus appliqués par opencode (repo sans config) » dépasse 90 s deux
+fois (« ⏳ … (tentative 1/2) », puis « ❌ … non vérifiable — (tentative 2/2) —
+le réessai après échauffement a aussi expiré : opencode ne répond pas dans les
+délais ») et condamne le smoke, ALORS QUE la sonde suivante (« refus maintenus
+malgré un opencode.json hostile ») répond. Un opencode sain mais froid au
+point de dépasser 2 × 90 s était condamné « non vérifiable » : le réchauffement
+effectif finit par aboutir (chaque appel expiré écrit déjà une partie de
+l'initialisation sur disque — dossier de données, plugin ECC), il avait
+simplement besoin de plus de deux délais. Le lot 91 n'avait prévu qu'un
+réessai (deux tentatives, calibrées sur un runner Actions) et le lot 94 ne
+couvre que le froid persisté (tmpfs /home/node), pas la lenteur brute du
+premier lancement sur une machine chargée. (De cause à effet, l'opérateur a retrouvé un `.env`
+manquant côté build et le smoke repasse avec lui — mais l'effet observé, un
+opencode qui finit par répondre condamné après deux délais, est une faiblesse
+propre de la sonde : quelle que soit la cause de la lenteur, elle ne doit pas
+condamner un réchauffement en cours.)
+
+**Correctif** : `agent_permissions._probe` boucle désormais
+`range(1, _ESSAIS_SONDE + 1)` avec `_ESSAIS_SONDE = 4` — les trois premières
+tentatives échauffent, la quatrième mesure. Chaque appel expiré avant le
+dernier imprime son échauffement (« tentative k/4 — le premier lancement
+complet d'opencode sert d'échauffement, nouvel essai ») : l'opérateur voit le
+réchauffement avancer au lieu d'un silence de plusieurs minutes. Le diagnostic
+final nomme le contrat (« opencode ne répond pas dans les délais (4 tentatives
+de 90 s : chaque appel expiré a servi d'échauffement au suivant, le dernier
+mesure) »). La nature du verdict NE CHANGE PAS : un opencode muet après
+4 × 90 s reste « non vérifiable » (échec fermé lot 81) et un échec rapide
+(code != 0) reste immédiat — un seul appel par sonde, aucune boucle dessus.
+
+**Preuves** : tests/test_lot105_sonde_echauffement_etendu.py (6 tests, faux
+opencode réimporté du lot 91 : chaud au 3e appel = le constat opérateur exact
+avec les DEUX sondes passantes et 4 appels au total ; chaud au 4e appel =
+borne du contrat ; muet après 4 tentatives = échec fermé maintenu avec le
+nouveau diagnostic ; chaque échauffement imprimé ; échec code 1 immédiat ;
+verrous structurels `_ESSAIS_SONDE == 4`, délai par défaut 90 s, boucle). La
+garde du lot 91 est réalignée (tentative 4/4, huit appels, DODO 1 s) et
+continue de verrouiller. scripts/repro_lot105_sonde_echauffement.py (5
+constats : CHAUD-3E-APPEL, CHAUD-4E-APPEL, TENTATIVES-CITEES,
+DUREE-ANNONCEE, ECHAUFF-MSG-ETENDU) — 5/5 AVANT sur prev_lot105 = état lot
+104 (git archive 927d6fd : le message « tentative 2/2 — le réessai après
+échauffement a aussi expiré » de l'opérateur reproduit à l'identique), 0/5
+APRÈS. Validation : pytest 2667 passés (+3 skips assumés), ruff All checks
+passed, mypy 0 erreur (54 fichiers), node 194/194, repros 81 à 105 verts.
+
+## CI GitHub : le job smoke construit avec le cache GHA et nomme ses échecs (lot 106)
+
+**Constat (chantier ouvert depuis les lots 90-99)** : le runner Actions ne
+garde AUCUN cache de couches Docker — le job `smoke` de `.github/workflows/ci.yml`
+reconstruisait l'image ~2,5 Go à CHAQUE push/PR (~10-15 min), en rejaouant
+TOUS les téléchargements froids (apk, npm ci des 81 archives, pip, ECC,
+gitleaks) : un accident réseau d'une seconde rendait le job rouge (la classe
+exacte que le lot 92 a fermée côté local pour gitleaks), et le re-run
+repartait de zéro. Et quand le job tombait, il ne disait RIEN de sa cause
+(espace disque ? builder ? réseau ?) — le classique « no space left on
+device » ne se lisait nulle part.
+
+**Correctif (deux mécanismes, aucun masquage)** :
+
+- **Le build passe par le cache GitHub Actions** (chantier du lot 90
+  exécuté) : le Makefile paramétrise la COMMANDE de build (`BUILD_COMMAND`,
+  défaut INCHANGÉ — `DOCKER_BUILDKIT=1 docker build --progress=plain`, tout
+  l'usage local se comporte exactement comme avant) et le job smoke y branche
+  un builder buildx en driver docker-container (`opencode-ci` — le driver
+  docker par défaut ne sait NI lire NI exporter le cache `type=gha`) avec
+  `--cache-from type=gha`, `--cache-to type=gha,mode=max,ignore-error=true`
+  puis `--load` (l'image construite DANS le builder conteneur doit rejoindre
+  le démon pour le docker run durci). `BUILD_ARGS` et `-t` restent ajoutés
+  par la recette `build:` elle-même : l'appelant CI ne réécrit que la
+  commande, pas le mécanisme. Premier run après le lot : froid, il ÉCRIT le
+  cache ; les suivis rejouent les couches (~2-4 min au lieu de ~10-15). Un
+  incident d'écriture du cache (quota, éviction) ne rend pas un build réussi
+  rouge (`ignore-error`) — l'image construite et le smoke test restent
+  l'autorité. Le job `pipeline` (pipeline.yml) garde son build froid : la
+  sonde horaire du lot 90 évite déjà l'essentiel des constructions et ce
+  chemin de production ne doit pas dépendre du service de cache.
+- **Une étape finale `if: always()` nomme l'état** : `df -h /` (« no space
+  left on device » se lit ici), `docker system df`, `docker buildx ls` —
+  chaque ligne tolérante (`|| true`) pour ne jamais rendre rouge un run
+  vert, aucun masquage : le job reste rouge, le diagnostic s'ajoute.
+
+**Geste opérateur** : pousser main — le PREMIER run après ce lot est froid
+et écrit le cache, les suivants sont rapides. Rappel GUIDE § 7 : un re-run
+(`gh run rerun --failed`) rejoue le COMMIT du run d'origine — re-runer un
+vieux run ne porte jamais les lots publiés depuis.
+
+**Preuves** : tests/test_lot106_actions_smoke_cache.py (10 tests, motifs de
+texte — pas d'import yaml, pattern lot 88 ; `make -n` prouve que la
+BUILD_COMMAND du CI traverse le prérequis `build:` avec `BUILD_ARGS` et `-t`
+ajoutés par la recette). scripts/repro_lot106_actions_smoke_cache.py (5
+constats : BUILD-FIGE, CI-SANS-CACHE, CI-SANS-BUILDER, CI-SANS-DIAGNOSTIC,
+GESTE-RERUN-MUET) — 5/5 AVANT sur l'état lot 105, 0/5 APRÈS.
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

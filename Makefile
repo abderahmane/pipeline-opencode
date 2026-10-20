@@ -17,8 +17,23 @@ BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMIS
 
 .PHONY: build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent npm-lock-check logs-up logs-down viewer-test version version-check
 
+# Lot 106 : la COMMANDE de build elle-même est paramétrable. DÉFAUT INCHANGÉ
+# (build classique) : tout usage local — make build, make smoke, make test,
+# compose, Dockerfile.test — se comporte exactement comme avant. Le job CI
+# smoke (.github/workflows/ci.yml) y branche le builder buildx « opencode-ci »
+# (driver docker-container — le driver docker par défaut ne sait NI lire NI
+# exporter le cache type=gha) avec le cache GitHub Actions : le runner ne
+# garde AUCUN cache de couches Docker, chaque run reconstruisait l'image
+# ~2,5 Go et rejaouait tous les téléchargements froids (chantier lot 90).
+#   make smoke BUILD_COMMAND="docker buildx build --builder opencode-ci \
+#     --load --progress=plain --cache-from type=gha \
+#     --cache-to type=gha,mode=max,ignore-error=true"
+# BUILD_ARGS et -t restent ajoutés ICI (autorité unique du mécanisme) :
+# l'appelant CI ne réécrit que la commande, pas la recette.
+BUILD_COMMAND ?= DOCKER_BUILDKIT=1 docker build --progress=plain
+
 build:
-	DOCKER_BUILDKIT=1 docker build --progress=plain $(BUILD_ARGS) -t $(IMAGE) .
+	$(BUILD_COMMAND) $(BUILD_ARGS) -t $(IMAGE) .
 
 test-image: build
 	DOCKER_BUILDKIT=1 docker build -f Dockerfile.test --build-arg BASE_IMAGE=$(IMAGE) -t $(IMAGE)-test .

@@ -292,6 +292,17 @@ def check_rules(rules: Mapping[str, str], environ: Mapping[str, str] | None = No
     return problems
 
 
+# Lot 105 : nombre total d'appels `opencode debug config` que la sonde accepte
+# de payer avant de condamner (les N-1 premiers échauffent, le dernier mesure).
+# Le constat opérateur (`make smoke` sur machine hôte lente : la sonde « repo
+# sans config » a expiré 2 × 90 s et a été condamnée « non vérifiable », alors
+# que la sonde suivante — opencode.json hostile — répondait) montre que le
+# réchauffement effectif peut dépasser deux délais ; quatre couvrent le cas
+# observé avec marge, sans jamais faire passer un opencode défaillant (échec
+# fermé lot 81 : muet au dernier appel = « non vérifiable »).
+_ESSAIS_SONDE = 4
+
+
 def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tuple[bool | None, str]:
     with tempfile.TemporaryDirectory(prefix="perm-probe-") as tmp:
         try:
@@ -316,14 +327,26 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tup
             # chargement du plugin ECC…) a dépassé les 90 s du délai en build réel
             # (« timed out after 90 seconds », build échoué) alors que l'appel suivant,
             # réchauffé par le travail déjà écrit sur disque, passait en quelques
-            # secondes. On réessaie donc une fois : le premier appel sert d'échauffement,
-            # le second mesure vraiment. Si les DEUX expirent, opencode est réellement
-            # défaillant (échec fermé du lot 81 maintenu).
+            # secondes. On réessaie donc : le premier appel sert d'échauffement, le
+            # dernier mesure vraiment. Si TOUTES les tentatives expirent, opencode
+            # est réellement défaillant (échec fermé du lot 81 maintenu).
+            # Lot 105 : DEUX tentatives ne suffisent plus — constat opérateur réel
+            # (`make smoke`, machine hôte lente) : la sonde « repo sans config » a
+            # expiré deux fois (2 × 90 s) et a été condamnée « non vérifiable »,
+            # alors que la sonde suivante (opencode.json hostile) RÉPOND : le
+            # réchauffement effectif finit par aboutir, il a simplement dépassé
+            # 2 × 90 s. Chaque appel expiré a déjà écrit une partie de
+            # l'initialisation sur disque : chaque tentative supplémentaire est un
+            # échauffement. La boucle porte _ESSAIS_SONDE tentatives — les N-1
+            # premières échauffent, la dernière mesure. La nature du verdict ne
+            # change pas : un opencode muet après _ESSAIS_SONDE × timeout s reste
+            # « non vérifiable » (échec fermé lot 81) et un échec rapide (code != 0)
+            # reste immédiat (aucune boucle dessus).
             proc: subprocess.CompletedProcess[str] | None = None
             stdout = ""
             stderr_text = ""
             detail_timeout = ""
-            for tentative in range(1, 3):
+            for tentative in range(1, _ESSAIS_SONDE + 1):
                 try:
                     with open(out_path, "w", encoding="utf-8") as out, \
                             open(err_path, "w", encoding="utf-8") as err_out:
@@ -337,16 +360,17 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tup
                 except subprocess.TimeoutExpired:
                     err = err_path.read_text(encoding="utf-8", errors="replace").strip()
                     detail_timeout = (f"`opencode debug config` a dépassé {timeout} s "
-                                      f"(tentative {tentative}/2)"
+                                      f"(tentative {tentative}/{_ESSAIS_SONDE})"
                                       + (f" — stderr : {err[:300]}" if err else ""))
-                    if tentative < 2:
+                    if tentative < _ESSAIS_SONDE:
                         print(f"⏳ {detail_timeout} — le premier lancement complet d'opencode "
                               "sert d'échauffement, nouvel essai")
                 except (OSError, subprocess.SubprocessError) as exc:
                     return None, f"`opencode debug config` impossible : {exc}"
             if proc is None:
-                return None, (f"{detail_timeout} — le réessai après échauffement a aussi expiré : "
-                              "opencode ne répond pas dans les délais")
+                return None, (f"{detail_timeout} — opencode ne répond pas dans les délais "
+                              f"({_ESSAIS_SONDE} tentatives de {timeout} s : chaque appel "
+                              "expiré a servi d'échauffement au suivant, le dernier mesure)")
         finally:
             shutil.rmtree(out_dir, ignore_errors=True)
         if proc.returncode != 0:

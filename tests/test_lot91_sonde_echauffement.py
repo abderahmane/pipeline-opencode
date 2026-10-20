@@ -5,9 +5,11 @@ premier `opencode debug config` d'une image fraîche a dépassé les 90 s du dé
 de la sonde (« timed out after 90 seconds ») et le build a échoué « non
 vérifiable », alors que la sonde suivante passait en quelques secondes — le
 premier appel avait déjà écrit l'initialisation sur disque (dossier de données
-de opencode, chargement du plugin ECC). Correctifs du lot : réessai unique après
-timeout dans _probe (le premier appel sert d'échauffement) et étape
-d'échauffement sans délai dans le Dockerfile avant la sonde strict.
+de opencode, chargement du plugin ECC). Correctifs du lot : réessais après
+timeout dans _probe (le premier appel sert d'échauffement — deux tentatives
+au lot 91, étendues à quatre au lot 105 : chaque appel expiré échauffe le
+suivant, le dernier mesure) et étape d'échauffement sans délai dans le
+Dockerfile avant la sonde strict.
 
 Les tests n'appellent JAMAIS le vrai opencode : un faux binaire exécutable
 (scripts Python temporaires) simule le premier appel lent via un compteur
@@ -31,7 +33,10 @@ from opencode_pipeline.agent_permissions import (
     verify_with_opencode,
 )
 
-DODO = 3  # secondes : plus long que le timeout des tests (0,5 s)
+# Lot 105 : 1 s au lieu de 3 s — la boucle porte désormais quatre tentatives par
+# sonde, le test « toujours lent » dormirait 24 s avec l'ancienne valeur. Toujours
+# plus long que le timeout des tests (0,5 s) : le rapport de force est intact.
+DODO = 1
 
 FAUX_OPENCODE = "\n".join([
     "#!/usr/bin/env python3",
@@ -87,18 +92,19 @@ def test_premier_appel_lent_reussi_apres_reessai(faux_opencode, monkeypatch):
 
 
 def test_timeout_permanent_echec_ferme_avec_diagnostic(faux_opencode):
-    """Les DEUX tentatives expirées restent un échec (lot 81 maintenu), avec un
-    diagnostic qui dit l'échauffement et le nombre de tentatives."""
+    """TOUTES les tentatives expirées restent un échec (lot 81 maintenu), avec un
+    diagnostic qui dit l'échauffement et le nombre de tentatives — quatre
+    depuis le lot 105 (garde réalignée : elle continue de verrouiller)."""
     fabrique, compteur = faux_opencode
-    script = fabrique({1, 2, 3, 4, 5})  # tous les appels sont lents (2 sondes × 2 tentatives)
+    script = fabrique({1, 2, 3, 4, 5, 6, 7, 8})  # tous les appels lents (2 sondes × 4 tentatives, lot 105)
     resultats = verify_with_opencode(opencode_bin=str(script), timeout=0.5)
     assert len(resultats) == 2
     for label, ok, detail in resultats:
         assert ok is None, label
-        assert "tentative 2/2" in detail
+        assert "tentative 4/4" in detail
         assert "échauffement" in detail
         assert "timed out after" not in detail  # plus le brut subprocess
-    assert _compteur(compteur) == 4  # 2 tentatives par sonde
+    assert _compteur(compteur) == 8  # 4 tentatives par sonde (lot 105)
 
 
 def test_stderr_du_blocage_present_dans_le_diagnostic(faux_opencode):
