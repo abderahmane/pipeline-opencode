@@ -357,14 +357,32 @@ def test_child_environment_sans_path_du_service_enfant_sans_path():
     assert "PATH" not in enfant and "HOME" not in enfant
 
 
-def test_service_127_nomme_le_path_de_lenfant(http_agent):
-    """Bout en bout : `opencode` n'existe pas sur le PATH de l'environnement de
-    test — le service répond 127 en nommant le PATH de l'enfant (avant le lot :
-    « No such file or directory » brut, sans piste)."""
+def test_service_127_nomme_le_path_de_lenfant(http_agent, monkeypatch):
+    """Bout en bout : `opencode` n'existe pas sur le PATH DE L'ENFANT — le service
+    répond 127 en nommant le PATH de l'enfant (avant le lot : « No such file or
+    directory » brut, sans piste).
+
+    Lot 100 : la rédaction initiale présumait « opencode absent du PATH de
+    l'environnement de test » — faux sur l'image de test, qui installe opencode
+    dans /usr/local/bin (le lot 97 lui-même rend ce PATH atteignable par
+    l'enfant). Constat réel (make test sur l'image) : le service trouvait le
+    VRAI binaire et le lançait (timeout 5 s côté service) pendant que le client
+    mourait à 3 s — TimeoutError, suite rouge sur la machine même que le lot 97
+    réparait. Le test contrôle désormais le PATH du service : un répertoire
+    VIDE garantit l'absence du nom sur TOUTE machine (le 127 reste instantané,
+    qu'opencode existe ou non ailleurs sur l'hôte), et l'assertion renforcée
+    nomme EXACTEMENT ce PATH — le contrat « le 127 nomme le PATH de l'enfant »
+    est vérifié à la lettre, pas seulement par son marqueur."""
     httpd, root = http_agent
     (root / "repo").mkdir()
+    bin_vide = root / "bin-vide"   # PATH du service contrôlé : aucun binaire dedans
+    bin_vide.mkdir()
+    monkeypatch.setenv("PATH", str(bin_vide))
     status, _h, body = appel(httpd, "/run", {"cmd": ["opencode", "run"],
                                              "cwd": str(root / "repo"), "timeout": 5,
                                              "env": {}, "merge_stderr": True})
     assert status == 200 and body["returncode"] == 127 and body["not_found"] is True
     assert "PATH de l'enfant" in body["stderr"]
+    # Lot 100 : le 127 nomme le PATH contrôlé — la preuve que le message porte le
+    # PATH de l'ENFANT (hérité du service), ni os.defpath ni un autre PATH.
+    assert str(bin_vide) in body["stderr"]

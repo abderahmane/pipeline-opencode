@@ -2806,6 +2806,40 @@ cadence horaire avec sonde (l'abandon des `*/30` reste la preuve), TELE-FIN
 recherche `always()` — 0/3 sur merged et prev_lot99, la preuve AVANT reste
 intacte sur un arbre d'avant lot 89.
 
+## Le test 127 du lot 97 devient hermétique (lot 100)
+
+**Le constat.** `make test` sur l'image échoue : 1 failed, 2620 passed —
+`test_service_127_nomme_le_path_de_lenfant` (lot 97) meurt en `TimeoutError`.
+Le log du service dit tout : `[agent] opencode (cwd=…, timeout=5.0)` — la
+commande a été LANCÉE, alors que le test repartait d'une prémisse :
+« opencode n'existe pas sur le PATH de l'environnement de test ». Prémisse
+fausse précisément sur les machines que le lot 97 réparait : l'image de test
+installe opencode dans `/usr/local/bin`, et le lot 97 fait atteindre ce PATH
+par l'enfant (c'est sa fonction). Le service trouvait donc le VRAI binaire
+et le lançait (timeout 5 s côté service) pendant que le client du test
+n'attend que 3 s — la suite tournait au rouge sur toute machine où opencode
+existe, y compris l'image officielle, sur la première vraie exécution de
+`make test` après la publication 1.0.0.
+
+**La règle.** Un test bout en bout ne présume jamais l'ABSENCE d'un binaire
+que le projet installe lui-même. Le filet cgroup — seule autre dépendance
+environnementale de ce chemin — était déjà simulé par le conftest ; le PATH
+du service restait le maillon non contrôlé. Le test contrôle désormais ce
+PATH (un répertoire vide posé par `monkeypatch.setenv`) : l'absence du nom
+est garantie sur toute machine, le 127 reste instantané, et l'assertion
+renforcée vérifie que le message nomme EXACTEMENT ce PATH — le contrat
+« le 127 nomme le PATH de l'enfant » est vérifié à la lettre. Aucun code
+runtime touché : le comportement du service était correct (trouver et
+lancer opencode sur le PATH de l'enfant EST le lot 97) ; seul le test
+mentait sur son environnement.
+
+Validation : l'échec a été reproduit AVANT correctif (un opencode dormeur
+posé sur le PATH → même `TimeoutError` en 3,6 s) puis levé APRÈS (test vert
+en 0,54 s avec opencode présent sur le PATH). Tests : lot 97 réaligné (19).
+Reproduction : `scripts/repro_lot100_test_127_hermetique.py` — 5 constats en
+lecture seule (TEST-PATH, TEST-NOMME, TEST-DOC, LOTS, README) : 5/5 AVANT
+sur prev_lot100 = état lot 99, 0/5 APRÈS.
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.
