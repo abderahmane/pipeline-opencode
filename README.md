@@ -2981,6 +2981,66 @@ tests — `@pytest.mark.skipif(os.geteuid() == 0, ...)` — même mécanique que
 `tests/test_hardening.py` : le test reste intégral en utilisateur normal
 et devient sans objet en root au lieu de mentir.
 
+## make test sur l'image : bash est installé par Dockerfile.test (lot 104)
+
+**Le constat.** `make test` sur l'image de test (`docker run --rm
+opencode-pipeline-test`) échouait sur 12 tests : « FileNotFoundError:
+[Errno 2] No such file or directory: 'bash' » (12 failed, 2645 passed,
+2 skipped, `make: *** [test] Error 1`) — les 4 tests d'exécution du lot 101
+et les 8 de la sonde du lot 103. L'image de test est Alpine
+(node:24.16.0-alpine3.22, via l'image de prod) et Dockerfile.test
+n'installait que make ; or les tests exécutent les vraies étapes du workflow
+avec `bash -e` — GitHub les exécute avec bash, un autre shell ne serait pas
+fidèle — et Alpine n'embarque que busybox sh. Même famille que les lots 100
+et 102 : un test ne présuppose pas son environnement — ni l'ABSENCE d'un
+binaire que le projet installe (lot 100), ni la PRÉSENCE d'un module que le
+projet n'installe pas (lot 102), ni — nouveau — la DISPONIBILITÉ d'un
+binaire que le contrat d'image n'assure pas.
+
+**Pourquoi un lot séparé.** Le correctif du défaut 3 avait d'abord été
+publié en queue du lot 103, APRÈS une première livraison du lot 103 portant
+les défauts 1 et 2 — sous le MÊME nom de patch. L'opérateur qui avait
+appliqué la première mouture voyait encore l'échec. Règle tirée de
+l'incident : un artefact de livraison ne se remplace jamais sous le même
+nom ; le lot 104 re-publie le correctif en lot propre, avec un patch nommé
+distinctement (`lot104_image_test_bash.patch`) qui s'applique sur l'état
+lot 103 (défauts 1+2).
+
+**Le correctif, trois couches.** (1) Dockerfile.test :
+`RUN apk add --no-cache make bash` — image de TEST uniquement ; l'image de
+prod garde sa ligne apk EXACTE (la garde lot 93, réalignée, verrouille
+toujours la ligne mot pour mot). (2) Le helper `_execute` du lot 101
+échoue BRUYAMMENT si bash manque :
+`pytest.fail("bash requis par ce test (apk add bash dans Dockerfile.test)")`
+— PAS de skip silencieux, PAS de FileNotFoundError muet ; la sonde du
+lot 103 réutilise ce même helper (une seule garde). (3) La garde de dérive
+`tests/test_lot104_image_test_bash.py` (5) balaye `tests/*.py` en AST,
+relève les binaires passés en premier élément d'une liste à
+subprocess.run/Popen/check_output/call/check_call et exige chacun fourni
+par l'image de test : base (node/npm/npx/sh et applets busybox) ∪
+`apk add` des DEUX Dockerfiles (table paquet→binaires ; un paquet inconnu
+de la table lève — la table s'étend consciemment, jamais silencieusement)
+∪ outils npm (docker/npm-tools). Message de dérive :
+« tests/X.py appelle <binaire> absent de l'image de test (leçon lots
+100/102/104) ».
+
+**La preuve, sans docker.** `scripts/repro_lot104_image_test_bash.py`
+(5 constats, sans réseau ni sudo ni docker) : 3 structurels (IMAGE-BASH,
+GARDE-EXECUTE, GARDE-DERIVE) et 2 preuves d'exécution réelle — pytest
+ciblé sur les 12 tests du constat (lot 101 + sonde), dans un banc
+hermétique dont le PATH est fidèle AU CONTRAT de l'arbre sondé (tous les
+binaires de l'hôte SAUF bash si Dockerfile.test ne l'annonce pas ; avec
+sinon — le bash vient du contrat, jamais du hasard de l'hôte) et dont le
+repli `os.defpath` EST le banc (mini-plugin pytest embarqué : les tests
+passent leur env SANS PATH, le fils retomberait sinon sur le
+`:/bin:/usr/bin` de l'hôte, où bash existe). 5/5 AVANT sur prev_lot104 =
+état lot 103 (12 failed FileNotFoundError muets — la traceback exacte de
+l'opérateur), 0/5 APRÈS. Validation complète : pytest 2661 en utilisateur
+normal (+3 skips assumés), 2658 en root simulé mécaniquement (6 skips,
+0 échec), 2661 dans un venv neuf conforme au contrat (`--require-hashes`,
+PyYAML absent), ruff All checks passed, mypy 0 erreur (54 fichiers),
+node 194/194, repros 81 à 104 verts.
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

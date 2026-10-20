@@ -21,7 +21,13 @@ USER root
 # l'image de test » — sautés en image faute de make jusqu'ici) et par le repro
 # lot 87 (constats PKG-04b/04c complets au lieu de « constat limité »).
 # L'image de PROD reste sans make (périmètre minimal, contrat lot 52).
-RUN apk add --no-cache make
+# Lot 104 : bash est requis par la même image de test —
+# les tests exécutent les vraies étapes du workflow avec `bash -e` (GitHub les
+# exécute avec bash : un autre shell ne serait pas fidèle) et Alpine n'embarque
+# que busybox sh ; sans bash, make test mourait sur FileNotFoundError: 'bash'
+# (garde lot 104 : tests/test_lot104_image_test_bash.py). L'image de PROD ne
+# l'installe pas (périmètre inchangé).
+RUN apk add --no-cache make bash
 COPY requirements-dev.lock pytest.ini mypy.ini ruff.toml ./
 RUN pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: -r requirements-dev.lock
 COPY requirements*.txt requirements*.lock ./

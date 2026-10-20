@@ -35,6 +35,7 @@ du YAML, et échec bruyant sur toute construction hors sous-ensemble.
 """
 from __future__ import annotations
 
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -263,6 +264,12 @@ def step_par_nom(workflow: dict, prefixe: str) -> dict:
 
 
 def _execute(script: str, dossier: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    # Lot 104 : ces tests exécutent les VRAIES étapes du workflow —
+    # GitHub les exécute avec bash, un autre shell ne serait pas fidèle. Sans
+    # bash, l'échec doit nommer le remède (pas de FileNotFoundError muet, pas
+    # de skip silencieux) — la garde est réutilisée par la sonde lot 103.
+    if shutil.which("bash") is None:
+        pytest.fail("bash requis par ce test (apk add bash dans Dockerfile.test)")
     chemin = dossier / "step.sh"
     chemin.write_text(script, encoding="utf-8")
     return subprocess.run(

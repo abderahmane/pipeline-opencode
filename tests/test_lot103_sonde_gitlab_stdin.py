@@ -22,6 +22,12 @@ bash -e exécute le script extrait du YAML avec le lecteur lot 102
 (`_lire_workflow`), et la ligne `todo=` écrite dans GITHUB_OUTPUT est
 comparée à l'attendu pour les sept cas du contrat.
 
+Lot 104 : l'exécution passe par le helper _execute du lot 101,
+qui échoue BRUYAMMENT si bash manque (pytest.fail nommant le remède « apk
+add bash dans Dockerfile.test » — l'image de test Alpine ne l'embarquait
+pas ; GitHub exécute les étapes avec bash, un autre shell ne serait pas
+fidèle). Garde complète : tests/test_lot104_image_test_bash.py.
+
 Correctif (deux lignes, rien d'autre) : la réponse passe par
 l'ENVIRONNEMENT du filtre — `todo=$(REPONSE="$reponse"
 ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'` — et le filtre
@@ -42,11 +48,10 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
-from test_lot101_workflow_pipeline_env import _lire_workflow
+from test_lot101_workflow_pipeline_env import _execute, _lire_workflow
 
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO / ".github" / "workflows" / "pipeline.yml"
@@ -86,7 +91,8 @@ def run_sonde() -> str:
 
 def _executer_etape(tmp_path: Path, run: str, corps: str, allowed: str) -> tuple[str, list[str]]:
     """Exécute POUR DE VRAI le script de l'étape sonde : faux curl en tête de
-    PATH (journal des arguments + corps servi depuis un fichier), bash -e,
+    PATH (journal des arguments + corps servi depuis un fichier), bash -e via
+    le helper _execute du lot 101 (garde lot 104 sur bash absent),
     GITHUB_OUTPUT temporaire. Rend (ligne todo=, arguments vus par curl)."""
     fakebin = tmp_path / "bin"
     fakebin.mkdir(exist_ok=True)
@@ -114,12 +120,7 @@ def _executer_etape(tmp_path: Path, run: str, corps: str, allowed: str) -> tuple
         "FAUX_CURL_JOURNAL": str(journal),
         "FAUX_CURL_CORPS": str(corps_fichier),
     }
-    script = tmp_path / "step.sh"
-    script.write_text(run, encoding="utf-8")
-    proc = subprocess.run(
-        ["bash", "-e", str(script)], cwd=tmp_path, env=env,
-        capture_output=True, text=True, timeout=30,
-    )
+    proc = _execute(run, tmp_path, env)
     assert proc.returncode == 0, proc.stderr
     todo = ""
     for ligne in sortie.read_text(encoding="utf-8").splitlines():

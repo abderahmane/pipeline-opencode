@@ -71,6 +71,7 @@ _TECHNICAL_VARS = {
     "FAUX_ETAT": "dossier d'état (compteurs, purges, déconnexions) du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
     "FAUX_JOURNAL": "journal des invocations du faux docker du repro opérateur scripts/repro_lot96_egress_stale.py (commité au lot 96)",
     "REPONSE": "corps de la réponse GitLab transmis EN ENVIRONNEMENT au filtre python de l'étape sonde (.github/workflows/pipeline.yml, lot 103 — cité par le repro lot 103) ; jamais un réglage opérateur",
+    "REPRO_VERBEUX": "interrupteur du repro lot 104 image de test (REPRO_VERBEUX=1 : ajoute la sortie pytest des preuves d'exécution, scripts/repro_lot104_image_test_bash.py) ; jamais un réglage opérateur",
 }
 
 _PY_SOURCES = ["main.py", "debug_task.py", "watchdog.py", "smoke_test.py"]

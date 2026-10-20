@@ -67,7 +67,12 @@ _REQUIS_LOT93 = (
 )
 _LIGNE_RACINES_LOT93 = "COPY .gitignore AGENTS.md GUIDE_EXPLOITATION.md ./"
 _LIGNE_SCRIPTS_LOT93 = "COPY scripts/ ./scripts/"
-_LIGNE_APK_MAKE = "RUN apk add --no-cache make"
+# Lot 104 : bash rejoint make dans la même instruction apk de
+# l'image de TEST — les tests exécutent les vraies étapes du workflow avec
+# `bash -e` (GitHub les exécute avec bash) et Alpine n'embarque que busybox
+# sh. La garde continue de verrouiller la ligne MOT POUR MOT (réalignée) ;
+# l'image de PROD reste intouchée (contrat lot 52 inchangé).
+_LIGNE_APK_MAKE = "RUN apk add --no-cache make bash"
 _LIGNE_APK_PROD = (
     "RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven chromium ripgrep"
 )
@@ -180,12 +185,13 @@ def test_dockerignore_test_plus_d_exclusion_arbre_secrets_toujours_dehors() -> N
 
 
 def test_make_dans_image_test_absent_de_prod() -> None:
-    """make est installé dans l'image de test (recettes version/version-check
-    des tests lot 85 et repro lot 87 complets) avant le passage en USER node ;
-    l'image de prod garde sa ligne apk EXACTE — sans make (périmètre minimal,
-    contrat lot 52 inchangé)."""
+    """make et bash sont installés dans l'image de test (recettes version/
+    version-check des tests lot 85, repro lot 87 complets — lot 93 ; bash
+    pour les exécutions réelles des étapes du workflow, lot 104)
+    avant le passage en USER node ; l'image de prod garde sa ligne apk
+    EXACTE — sans make ni bash (périmètre minimal, contrat lot 52 inchangé)."""
     text_test = _DOCKERFILE_TEST.read_text(encoding="utf-8")
-    assert _LIGNE_APK_MAKE in text_test, "ligne apk add make requise dans Dockerfile.test"
+    assert _LIGNE_APK_MAKE in text_test, "ligne apk add make bash requise dans Dockerfile.test"
     assert text_test.index(_LIGNE_APK_MAKE) < text_test.index("USER node")
     text_prod = _DOCKERFILE_PROD.read_text(encoding="utf-8")
     assert _LIGNE_APK_PROD in text_prod, "la ligne apk de prod a dérivé (make ajouté ?)"
