@@ -136,7 +136,18 @@ def test_fichiers_release_non_vides(nom: str) -> None:
 
 
 def test_repro_lot87_vert_sur_etat_courant() -> None:
-    """Le repro lot 87 confirme 0/3 défaut sur l'état livré."""
+    """Le repro lot 87 confirme 0/3 défaut sur l'état livré.
+
+    Lot 107 — la garde `_make_disponible()`, même contrat que les trois tests
+    ci-dessus (pattern lot 85) : le job CI « pytest (logique métier) » tourne
+    dans python:3.12-slim SANS make (seul git y est installé) et le repro
+    fail-close volontairement sur make absent (pour un audit, « invérifiable »
+    n'est pas un blanc d'excuse : PKG-04c y compte comme défaut prouvé). Sans
+    la garde, le test tombait rouge sur le CI (« 1/3 défauts prouvés :
+    PKG-04c ») ; la suite COMPLÈTE, make compris, tourne dans l'image de test
+    (lots 93/104) que le job smoke exécute — c'est là que cette garde tourne
+    pour de vrai."""
+    _make_disponible()
     proc = _run([sys.executable, "scripts/repro_lot87_fichiers_release.py", str(RACINE)], RACINE)
     assert proc.returncode == 0, proc.stderr[-500:]
     assert "0/3" in proc.stdout

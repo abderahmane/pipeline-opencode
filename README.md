@@ -3136,6 +3136,46 @@ ajoutés par la recette). scripts/repro_lot106_actions_smoke_cache.py (5
 constats : BUILD-FIGE, CI-SANS-CACHE, CI-SANS-BUILDER, CI-SANS-DIAGNOSTIC,
 GESTE-RERUN-MUET) — 5/5 AVANT sur l'état lot 105, 0/5 APRÈS.
 
+## CI GitHub : le job pytest saute sans make — l'audit lot 87 reste fail-closed (lot 107)
+
+**Constat (run GitHub Actions, capture opérateur)** : le job « pytest (logique
+métier) » tombait rouge sur UN test —
+`tests/test_lot87_fichiers_release.py::test_repro_lot87_vert_sur_etat_courant`
+(`assert "0/3" in proc.stdout` raté, « DÉFAUT PKG-04c : make indisponible :
+divergence VERSION invérifiable », « 1/3 défauts prouvés : PKG-04c ») —
+alors que le job « smoke (image réelle durcie) » était vert. Cause : le job
+test tourne dans `python:3.12-slim` (digest pinné) où SEUL `git` est
+installé — PAS `make`, par doctrine (le job test valide la logique métier
+avec mocks ; `make` est garanti dans l'image de test, lots 93/104, que le
+job smoke exécute). Les trois tests make-dépendants du module lot 87
+appelaient la garde `_make_disponible()` (skip documenté, pattern lot 85) ;
+le quatrième — qui dépend de make INDIRECTEMENT (le repro qu'il lance
+fail-close sans make) — l'avait oubliée. Le défaut dormait depuis le lot 87
+et n'a éclaté qu'au premier run réellement sans make.
+
+**Correctif (le TEST, jamais l'OUTIL)** : le test repro appelle désormais
+`_make_disponible()` en tête — même garde, même message que ses trois sœurs
+(« make absent de l'environnement (présent dans l'image de test) »). Sur le
+job slim il SAUTE ; dans l'image de test (job smoke) il tourne POUR DE VRAI,
+make compris, comme toute la suite. Le repro lot 87 reste LUI INTACT : pour
+un audit, « invérifiable » n'est pas un blanc d'excuse — sans make, PKG-04c
+compte toujours comme défaut prouvé (échec fermé, moule lot 81) ; cette
+sémantique est désormais VERROUILLÉE par un test de comportement pour
+interdire toute « réparation » fail-open. Un balayage AST du module lot 87
+interdit la récidive : tout test dépendant de make — directement ou via un
+sous-processus fail-close — doit porter la garde en première instruction.
+
+**Preuves** : tests/test_lot107_garde_make_job_ci.py (4 tests : structure de
+la garde, balayage anti-récidive, verrou fail-closed sur un PATH hermétique
+sans make, skip comportemental reproduisant le job slim).
+scripts/repro_lot107_garde_make_job_ci.py (5 constats : GARDE-REPRO-ABSENTE,
+CI-REPRODUIT, BALAYAGE-CLASSE, VERROU-FAILCLOSE, DOC-MUETTE) — 5/5 AVANT sur
+l'état lot 106, 0/5 APRÈS.
+
+**Geste opérateur** : aucun — pousser main, le job « pytest (logique
+métier) » repasse (le test bascule de « failed » à « skipped », comme ses
+trois sœurs depuis le lot 85).
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.
