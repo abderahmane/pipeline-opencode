@@ -210,7 +210,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
         run: |
           if [ -z "$ALLOWED_AUTHORS" ]; then
-            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement manuel en dry_run=true reste autorisé."
+            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement manuel en dry_run=true est exempté."
             exit 1
           fi
           echo "ALLOWED_AUTHORS posé — filtre d'auteurs actif."
@@ -380,8 +380,8 @@ jobs:
           sudo systemctl start opencodeagent.slice 2>/dev/null || true
           sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           echo "pilote cgroup de docker : $(docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}')"
-          echo "cgroup-parent du démon : $(python3 -c "import json; print(json.load(open('/etc/docker/daemon.json')).get('cgroup-parent'))" 2>/dev/null)"
-          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.contr[...]
+          echo "cgroup-parent du démon : $(python3 -c 'import json; print(json.load(open("/etc/docker/daemon.json", encoding="utf-8")).get("cgroup-parent",""))' 2>/dev/null)"
+          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null || true) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null || true)"
           echo "montage cgroup : $(mount | grep cgroup | head -20 || true)"
 
       - name: Génère le .env depuis les secrets et variables du dépôt
@@ -544,7 +544,7 @@ jobs:
             fi
             echo "Clone de '$nom' dans data/$nom…"
             if ! PIPELINE_GIT_TOKEN="$GITLAB_TOKEN" git clone --quiet "$base/$nom.git" "data/$nom"; then
-              echo "::error::Clone impossible pour '$nom' ($base/$nom.git) — vérifiez GITLAB_REPOS, GITLAB_NAMESPACE, GITLAB_URL et le scope du GITLAB_TOKEN. Le détail git est dans le log : l'issue peut rester en échec car le dépôt apparié lui-même n'est pas disponible."
+              echo "::error::Clone impossible pour '$nom' ($base/$nom.git) — vérifiez GITLAB_REPOS, GITLAB_NAMESPACE, GITLAB_URL et le scope du GITLAB_TOKEN. Le détail git est dans le log : l'URL et le token ne s'impriment pas."
               echec=1
             fi
           done <<REPOS
@@ -647,7 +647,7 @@ jobs:
           services = cfg.get('services') or {}
           if 'pipeline' not in services:
               vus = ', '.join(sorted(services)) or 'aucun'
-              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve app[...]
+              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve app[...]", file=sys.stderr)
               raise SystemExit(2)
           svc = services['pipeline']
           vols = svc.get('volumes') or []
@@ -656,7 +656,7 @@ jobs:
           print(mont[0] if mont else '')
           PYCONFIG
           ); then
-            echo "::error::Preuve interrompue AVANT tout diagnostic — lecture de la config résolue impossible (détail nommé au-dessus : JSON invalide ou service 'pipeline' absent des services vus)."
+            echo "::error::Preuve interrompue AVANT tout diagnostic — lecture de la config résolue impossible (détail nommé au-dessus : JSON invalide ou service 'pipeline' absent des services résolus)."
             exit 1
           fi
           rm -f "$CFG"
@@ -664,7 +664,7 @@ jobs:
           MONTAGE=$(echo "$LUS" | sed -n 2p)
           echo "cgroup_parent résolu : $PARENT — montage CGROUP_DELEGUE résolu : $MONTAGE"
           if [ -z "$PARENT" ] || [ -z "$MONTAGE" ] || [ "$MONTAGE" != "/sys/fs/cgroup/$PARENT" ]; then
-            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach cgroup est invalid[...]
+            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach cgroup est hors du bon sous-arbre ; la preuve est refusée avant la suite."
             exit 1
           fi
           if ! docker compose -f docker-compose.egress.yml run --rm --no-deps -T \
@@ -706,7 +706,7 @@ jobs:
           print(f"profil LSM : {lire('/proc/self/attr/current')}")
           placement_ok = f'/{attendu}/' in f'/{chemin}/'
           if not placement_ok:
-              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : solution = vérifier daemon.json, cgroup_parent du service et le montage de /sys/fs/cgroup pour le conteneur.')
+              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : ancêtre commun racine -> EACCES.')
           try:
               from opencode_pipeline import cgroups
               pret, detail = cgroups.readiness()
@@ -718,7 +718,7 @@ jobs:
           PYPREUVE
           then
             diagnostics_hote
-            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur… ») est affiché juste au-dessus."
+            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail est affiché ci-dessus et permet le correctif."
             exit 1
           fi
 
