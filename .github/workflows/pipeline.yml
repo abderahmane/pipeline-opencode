@@ -568,17 +568,43 @@ jobs:
         # CGROUP_DELEGUE désignent le MÊME sous-arbre (make cgroup-setup côté
         # hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer
         # .../opencode-agent.slice/...
+        # Lot 114 (constat du premier run réel lot 113 : « KeyError: 'pipeline' »
+        # à la ligne 3 du bloc Python, 0 s — la preuve mourait AVANT tout
+        # diagnostic) : le service pipeline est déclaré sous profiles: [run]
+        # dans docker-compose.egress.yml (pour que « up » ne démarre que le
+        # proxy) et « docker compose config » n'inclut PAS les services à
+        # profiles tant que le profil n'est pas activé — contrairement à
+        # « run », qui active automatiquement le profil du service ciblé (les
+        # run --rm pipeline réels des lots 110-112 atteignaient bien la sonde) :
+        # la config résolue ne contenait donc que egress-proxy. Le profil est
+        # maintenant activé EXPLICITEMENT pour la résolution (--profile run) et
+        # le bloc Python nomme ses échecs sur stderr (JSON invalide ou service
+        # absent, avec la liste des services vus et le remède) au lieu d'un
+        # KeyError brut.
         run: |
           CFG=$(mktemp)
-          docker compose -f docker-compose.egress.yml config --format json > "$CFG"
-          LUS=$(python3 -c "
+          docker compose -f docker-compose.egress.yml --profile run config --format json > "$CFG"
+          if ! LUS=$(python3 -c "
           import json, sys
-          svc = json.load(open(sys.argv[1]))['services']['pipeline']
+          try:
+              cfg = json.load(open(sys.argv[1]))
+          except json.JSONDecodeError as err:
+              print(f\"::error::docker compose config n'a pas produit de JSON lisible ({err}) — l'alignement cgroup_parent/CGROUP_DELEGUE ne peut pas être lu\", file=sys.stderr)
+              raise SystemExit(2)
+          services = cfg.get('services') or {}
+          if 'pipeline' not in services:
+              vus = ', '.join(sorted(services)) or 'aucun'
+              print(\"::error::service 'pipeline' ABSENT de la config résolue (services vus : \" + vus + \") — le service est déclaré sous profiles: [run] dans docker-compose.egress.yml et « docker compose config » n'active PAS les profils tout seul (contrairement à « run », qui active le profil du service ciblé) : la preuve appelle désormais config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé\", file=sys.stderr)
+              raise SystemExit(2)
+          svc = services['pipeline']
           vols = svc.get('volumes') or []
           mont = [v.get('source', '') for v in vols if isinstance(v, dict) and v.get('target') == '/sys/fs/cgroup']
           print(svc.get('cgroup_parent', ''))
           print(mont[0] if mont else '')
-          " "$CFG")
+          " "$CFG"); then
+            echo "::error::Preuve interrompue AVANT tout diagnostic — lecture de la config résolue impossible (détail nommé au-dessus : JSON invalide ou service 'pipeline' absent des services résolus)."
+            exit 1
+          fi
           rm -f "$CFG"
           PARENT=$(echo "$LUS" | sed -n 1p)
           MONTAGE=$(echo "$LUS" | sed -n 2p)
@@ -601,7 +627,7 @@ jobs:
           print(f'cgroup du conteneur : 0::{chemin} (attendu : 0::/{attendu}/...)')
           print(f'propriété du montage : /sys/fs/cgroup uid={st.st_uid}, cgroup.procs uid={stp.st_uid} (attendu : 1000)')
           if f'/{attendu}/' not in f'/{chemin}/':
-              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format \"{{{{.CgroupDriver}}}} {{.CgroupVersion}}\") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation, lot 113)')
+              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format \"{{{{.CgroupDriver}}}} {{{{.CgroupVersion}}}}\") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation, lot 113)')
               raise SystemExit(3)
           from opencode_pipeline import cgroups
           pret, detail = cgroups.readiness()

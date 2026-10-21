@@ -25,7 +25,7 @@ répertoire temporaire, AUCUNE dépendance à root, docker, sudo ni cgroup réel
   2. le workflow place le DÉMON lui-même (daemon.json cgroup-parent + restart),
      matérialise la slice (systemctl start) PUIS re-chowne, et la preuve
      VERROUILLE trois maillons : alignement résolu par compose (docker compose
-     config --format json, stdlib), placement RÉEL (/proc/self/cgroup, uid du
+     config --profile run --format json, stdlib), placement RÉEL (/proc/self/cgroup, uid du
      montage, ECHEC PLACEMENT exit 3 AVANT la sonde), puis cgroups.readiness()
      — diagnostics du constat conservés, opt-out toujours interdit ;
   3. les compose gardent le contrat lot 112 (cgroup: host + cgroup_parent des
@@ -184,10 +184,12 @@ def test_workflow_materialisation_puis_rechown_dans_le_bon_ordre():
 
 def test_workflow_prouve_l_alignement_resolu_avant_la_sonde():
     """Maillon 1 : cgroup_parent et montage CGROUP_DELEGUE RÉSOLUS par compose
-    (docker compose config --format json, stdlib) sont comparés AVANT de lancer
-    le conteneur de sonde — une divergence est refusée avec les deux valeurs."""
+    (docker compose --profile run config --format json, stdlib — le profil est
+    activé depuis le lot 114, cf. tests/test_lot114_preuve_profile_run.py)
+    sont comparés AVANT de lancer le conteneur de sonde — une divergence est
+    refusée avec les deux valeurs."""
     texte = WORKFLOW.read_text(encoding="utf-8")
-    alignement = texte.index("docker compose -f docker-compose.egress.yml config --format json")
+    alignement = texte.index("docker compose -f docker-compose.egress.yml --profile run config --format json")
     sonde = texte.index("run --rm --no-deps pipeline")
     assert alignement < sonde, "l'alignement résolu doit être vérifié AVANT le conteneur de sonde"
     assert "ne désignent PAS le MÊME sous-arbre" in texte

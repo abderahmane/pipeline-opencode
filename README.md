@@ -3559,6 +3559,55 @@ placement) ; si vous aviez un `/etc/docker/daemon.json`, la clé
 Vérification : `make check-agent` doit afficher « attach vérifié ... filet
 opérationnel ».
 
+## La preuve de l'attach lit la config résolue avec le profil activé (lot 114)
+
+Constat (runner GitHub, premier cycle réel du lot 113) : l'étape « Preuve de
+l'attach cgroup réel » ferme le run en 0 s — « Traceback (most recent call
+last): File "<string>", line 3, in <module> KeyError: 'pipeline' » — AVANT
+tout diagnostic. Le maillon d'alignement (lot 113) lisait
+`json.load(...)['services']['pipeline']` sur une config résolue qui ne
+contenait pas le service.
+
+- **Cause racine** : le service `pipeline` est déclaré sous `profiles: [run]`
+  dans `docker-compose.egress.yml` (pour que `docker compose up` ne démarre
+  que le proxy), et « docker compose config » n'inclut PAS les services à
+  profiles tant que le profil n'est pas activé — contrairement à « run »,
+  qui active automatiquement le profil du service ciblé (les
+  `run --rm pipeline` réels des lots 110-112 atteignaient bien la sonde :
+  la preuve par l'exécution). La config résolue ne contenait donc que
+  `egress-proxy` : KeyError brut, muet sur sa cause, sans remède.
+- **Profil activé explicitement** : la preuve résout désormais
+  `docker compose -f docker-compose.egress.yml --profile run config --format
+  json` — le même modèle que les étapes `run --rm pipeline` d'aval, qui
+  activent le profil du service ciblé sans le dire.
+- **Échecs nommés, jamais un KeyError brut** : le bloc Python du maillon 1
+  écrit ses diagnostics sur STDERR (stdout est capturé par `LUS=$(...)` : tout
+  message y serait avalé — le traceback du constat était visible précisément
+  parce que python écrit ses exceptions sur stderr). JSON invalide → « n'a pas
+  produit de JSON lisible » ; service absent → « service 'pipeline' ABSENT de
+  la config résolue (services vus : …) » avec le remède `--profile run` ; le
+  shell nomme l'interruption (« Preuve interrompue AVANT tout diagnostic »).
+- **Remède imprimable exact** : le message « ECHEC PLACEMENT » du maillon 2
+  imprime maintenant la commande à copier telle quelle — le lot 113 en
+  tronquait la moitié (`{.CgroupVersion}` au lieu de `{{.CgroupVersion}}`,
+  règle d'échappement `{{` → `{` des f-strings).
+- **Tests** : `tests/test_lot114_preuve_profile_run.py` (10 hermétiques — le
+  bloc Python EMBARQUÉ est extrait POUR DE VRAI du YAML, déséchappé comme le
+  ferait bash dans la chaîne double-quotée de `python3 -c "..."`, dédenté,
+  puis EXÉCUTÉ sur des config résolues représentatives : service absent →
+  erreur nommée sans traceback et stdout vide, JSON invalide → erreur nommée,
+  config alignée → les deux valeurs lues ; rendu du remède f-string vérifié
+  exact ; gardes statiques : `--profile run` obligatoire sur toute résolution,
+  plus aucun accès direct `['services']['pipeline']`, diagnostics sur stderr,
+  contrats lot 112/113 intacts, opt-out interdit). Repro opérateur :
+  `scripts/repro_lot114_preuve_profile_run.py` (3 constats —
+  CONFIG-SANS-PROFIL / KEYERROR-BRUT / REMÈDE-TRONQUÉ — 3/3 sur l'état lot
+  113, avec le traceback de ligne 3 IDENTIQUE au constat, 0/3 après).
+
+**Geste opérateur** : rien à faire sur le runner — le correctif est dans le
+workflow, pousser main et observer le prochain run réel (la preuve doit
+désormais atteindre l'alignement, puis le placement, puis la sonde).
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.
