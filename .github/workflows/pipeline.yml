@@ -581,27 +581,58 @@ jobs:
         # le bloc Python nomme ses échecs sur stderr (JSON invalide ou service
         # absent, avec la liste des services vus et le remède) au lieu d'un
         # KeyError brut.
+        # Correctif ultérieur (troisième run réel : preuve rouge, détail tronqué
+        # dans l'annotation GitHub — la CAUSE n'était lisible nulle part) :
+        #   - le script exécuté DANS le conteneur passe par un heredoc (stdin,
+        #     `-T`) au lieu d'un `python3 -c "…"` en double guillemets : plus
+        #     aucun échappement shell/f-string fragile, la valeur attendue
+        #     passe par l'environnement (PARENT_ATTENDU) ;
+        #   - il ne s'arrête plus au premier constat : placement, propriété du
+        #     montage, contenu du sous-arbre, montages cgroup, profil LSM et
+        #     sonde d'attach sont TOUS imprimés avant le verdict (exit 3 =
+        #     placement, exit 1 = attach), et un os.stat qui échoue est
+        #     imprimé au lieu de tuer le script par un traceback ;
+        #   - l'état du sous-arbre est réaffirmé JUSTE avant la preuve
+        #     (idempotent : mkdir -p, contrôleurs, chown) ;
+        #   - en cas d'échec, les diagnostics HÔTE (pilote, daemon.json,
+        #     propriété du sous-arbre, état de la slice systemd, montages
+        #     cgroup2) sont imprimés dans le log, avant l'annotation d'erreur.
         run: |
+          sudo mkdir -p /sys/fs/cgroup/opencode-agent.slice
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice
+          diagnostics_hote() {
+            echo "::group::Diagnostics hôte (cgroup)"
+            docker info --format 'pilote={{.CgroupDriver}} version={{.CgroupVersion}}' || true
+            echo "daemon.json :"; sudo cat /etc/docker/daemon.json || true
+            ls -ldn /sys/fs/cgroup/opencode-agent.slice || true
+            ls -ln /sys/fs/cgroup/opencode-agent.slice | head -40 || true
+            stat -c '%n uid=%u mode=%a' /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/opencode-agent.slice/cgroup.procs || true
+            systemctl status opencode-agent.slice --no-pager 2>&1 | head -15 || true
+            grep cgroup2 /proc/mounts || true
+            echo "::endgroup::"
+          }
           CFG=$(mktemp)
           docker compose -f docker-compose.egress.yml --profile run config --format json > "$CFG"
-          if ! LUS=$(python3 -c "
+          if ! LUS=$(python3 - "$CFG" << 'PYCONFIG'
           import json, sys
           try:
               cfg = json.load(open(sys.argv[1]))
           except json.JSONDecodeError as err:
-              print(f\"::error::docker compose config n'a pas produit de JSON lisible ({err}) — l'alignement cgroup_parent/CGROUP_DELEGUE ne peut pas être lu\", file=sys.stderr)
+              print(f"::error::docker compose config n'a pas produit de JSON lisible ({err}) — l'alignement cgroup_parent/CGROUP_DELEGUE ne peut pas être lu", file=sys.stderr)
               raise SystemExit(2)
           services = cfg.get('services') or {}
           if 'pipeline' not in services:
               vus = ', '.join(sorted(services)) or 'aucun'
-              print(\"::error::service 'pipeline' ABSENT de la config résolue (services vus : \" + vus + \") — le service est déclaré sous profiles: [run] dans docker-compose.egress.yml et « docker compose config » n'active PAS les profils tout seul (contrairement à « run », qui active le profil du service ciblé) : la preuve appelle désormais config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé\", file=sys.stderr)
+              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve appelle config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé", file=sys.stderr)
               raise SystemExit(2)
           svc = services['pipeline']
           vols = svc.get('volumes') or []
           mont = [v.get('source', '') for v in vols if isinstance(v, dict) and v.get('target') == '/sys/fs/cgroup']
           print(svc.get('cgroup_parent', ''))
           print(mont[0] if mont else '')
-          " "$CFG"); then
+          PYCONFIG
+          ); then
             echo "::error::Preuve interrompue AVANT tout diagnostic — lecture de la config résolue impossible (détail nommé au-dessus : JSON invalide ou service 'pipeline' absent des services résolus)."
             exit 1
           fi
@@ -613,27 +644,58 @@ jobs:
             echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (défauts compose : opencode-agent.slice) ou corrigez .env."
             exit 1
           fi
-          if ! docker compose -f docker-compose.egress.yml run --rm --no-deps pipeline \
-              python3 -c "
-          from pathlib import Path
+          if ! docker compose -f docker-compose.egress.yml run --rm --no-deps -T \
+              -e PARENT_ATTENDU="$PARENT" pipeline python3 - << 'PYPREUVE'
           import os
-          attendu = '$PARENT'
+          import sys
+          from pathlib import Path
+
+          attendu = os.environ.get('PARENT_ATTENDU', '')
+
+          def lire(chemin):
+              try:
+                  return Path(chemin).read_text().strip()
+              except OSError as err:
+                  return f'<illisible : {err}>'
+
+          def propriete(chemin):
+              try:
+                  st = os.stat(chemin)
+                  return f'{chemin} uid={st.st_uid} gid={st.st_gid} mode={oct(st.st_mode & 0o777)}'
+              except OSError as err:
+                  return f'{chemin} : {err}'
+
+          print(f'processus : uid={os.getuid()} gid={os.getgid()}')
+          brut = lire('/proc/self/cgroup')
+          print(f'/proc/self/cgroup : {brut}')
           chemin = ''
-          for ligne in Path('/proc/self/cgroup').read_text().splitlines():
+          for ligne in brut.splitlines():
               if ligne.startswith('0::'):
                   chemin = ligne[3:].strip()
-          st = os.stat('/sys/fs/cgroup')
-          stp = os.stat('/sys/fs/cgroup/cgroup.procs')
           print(f'cgroup du conteneur : 0::{chemin} (attendu : 0::/{attendu}/...)')
-          print(f'propriété du montage : /sys/fs/cgroup uid={st.st_uid}, cgroup.procs uid={stp.st_uid} (attendu : 1000)')
-          if f'/{attendu}/' not in f'/{chemin}/':
-              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format \"{{{{.CgroupDriver}}}} {{{{.CgroupVersion}}}}\") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation, lot 113)')
-              raise SystemExit(3)
-          from opencode_pipeline import cgroups
-          pret, detail = cgroups.readiness()
+          for fichier in ('/sys/fs/cgroup', '/sys/fs/cgroup/cgroup.procs', '/sys/fs/cgroup/cgroup.subtree_control'):
+              print('propriété : ' + propriete(fichier))
+          try:
+              print('contenu du montage : ' + ', '.join(sorted(os.listdir('/sys/fs/cgroup'))[:40]))
+          except OSError as err:
+              print(f'contenu du montage illisible : {err}')
+          print('montages cgroup : ' + ' | '.join(l for l in lire('/proc/self/mountinfo').splitlines() if 'cgroup' in l))
+          print(f"profil LSM : {lire('/proc/self/attr/current')}")
+          placement_ok = f'/{attendu}/' in f'/{chemin}/'
+          if not placement_ok:
+              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format "{{{{.CgroupDriver}}}} {{{{.CgroupVersion}}}}") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation)')
+          try:
+              from opencode_pipeline import cgroups
+              pret, detail = cgroups.readiness()
+          except Exception as err:
+              pret, detail = False, f'readiness() a levé {type(err).__name__}: {err}'
           print(detail)
-          raise SystemExit(0 if pret else 1)"; then
-            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Détail au-dessus (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... »). Diagnostics : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; vérifier que cgroup_parent du service et CGROUP_DELEGUE désignent le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencode-agent.slice/..."
+          sys.stdout.flush()
+          raise SystemExit(0 if (pret and placement_ok) else (3 if not placement_ok else 1))
+          PYPREUVE
+          then
+            diagnostics_hote
+            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... ») et les diagnostics hôte sont DANS le log de cette étape, au-dessus de cette annotation. Pistes : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; cgroup_parent du service et CGROUP_DELEGUE sur le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencode-agent.slice/..."
             exit 1
           fi
 
