@@ -3485,6 +3485,80 @@ alignez-le sur `/sys/fs/cgroup/opencode-agent.slice` (ou `CGROUP_PARENT`).
 Vérification : `make check-agent` doit afficher « attach vérifié ... filet
 opérationnel ».
 
+## Le placement du conteneur dans le sous-arbre est prouvé, pas présumé (lot 113)
+
+**Constat (runner GitHub, deuxième cycle réel)** : l'étape de preuve du lot 112
+a fait EXACTEMENT son métier — elle a fermé le run AVANT de toucher à une issue
+— mais sur un défaut différent du premier : « attach refusé sous
+/sys/fs/cgroup (PermissionError: [Errno 13] Permission denied) : créer le
+sous-groupe réussit mais le noyau refuse d'y déplacer un pid ». Or le montage
+pointait le bon sous-arbre chowné 1000 (le mkdir le prouvait) et
+`cgroup_parent: opencode-agent.slice` était déclaré. Doc noyau (cgroup-v2,
+« Delegation Containment ») : pour migrer un pid, l'écrivain doit avoir
+l'écriture sur `cgroup.procs` de la DESTINATION et de l'ANCIÊTRE COMMUN
+source/destination ; une restriction d'espace de noms donne ENOENT (et
+`cgroup: host` était appliqué — preuve par l'errno). Conclusion : l'ancêtre
+commun vu par le noyau était ENCORE la racine root — le scope du conteneur de
+sonde n'était PAS dans le sous-arbre : `cgroup_parent` n'avait pas pris effet
+pour ce conteneur, et rien dans le lot 112 ne le VÉRIFIAIT (ni l'alignement
+résolu par compose, ni le placement réel, ni un filet si le moteur ignore la
+déclaration).
+
+**Correctif (l'invariant est intact : confinement obligatoire, échec fermé,
+`PIPELINE_CGROUP_REQUIRED=true` par défaut, aucun opt-out silencieux)** :
+- **Le démon place lui-même les conteneurs** : l'étape de préparation écrit
+  `cgroup-parent: opencode-agent.slice` dans `/etc/docker/daemon.json` (fusion
+  JSON stdlib, sans écraser les clés existantes) puis redémarre docker — TOUS
+  les conteneurs (sonde, run réel, agent, proxy) naissent DANS le sous-arbre
+  délégué, indépendamment du support de `cgroup_parent` par compose ; l'état
+  cgroup (slice, contrôleurs, chown) survit au redémarrage, et ce pas du job
+  n'a encore ni conteneur ni image en cours.
+- **Matérialisation puis re-chown** : `systemctl start opencode-agent.slice`
+  matérialise la slice AVANT le chown final — si systemd retouche la slice au
+  premier scope créé dedans, l'état vu par l'attach reste garanti 1000:1000.
+  `make cgroup-setup` fait le même geste côté hôte déployé.
+- **Preuve à trois maillons** (étape « Preuve de l'attach cgroup réel »,
+  après build, avant run) : 1) ALIGNEMENT — `docker compose config` (json,
+  stdlib) résout `cgroup_parent` et le montage `CGROUP_DELEGUE` : s'ils ne
+  désignent pas le MÊME sous-arbre, ::error:: avec les deux valeurs ; 2)
+  PLACEMENT — le conteneur affiche `/proc/self/cgroup` (doit montrer
+  `0::/opencode-agent.slice/...`) et la propriété uid du montage, et refuse en
+  « ECHEC PLACEMENT » (exit 3) avec le remède AVANT la sonde ; 3) la sonde
+  `cgroups.readiness()` fait le VRAI attach. Les trois diagnostics du constat
+  restent dans le message d'erreur (docker info ; cgroup_parent/CGROUP_DELEGUE
+  MÊME sous-arbre ; cat /proc/1/cgroup).
+- **Messages vérifiables** : `attach()` (WARNING) et le détail de
+  `readiness()` portent désormais la résidence LUE (`cgroup_soi()` :
+  `/proc/self/cgroup`, ligne `0::`) à côté de la résidence attendue
+  (`.../opencode-agent.slice/...`), nomment `cgroup_parent non appliqué` et le
+  remède (`cgroup-parent` dans `/etc/docker/daemon.json`) ; idem pour
+  `CgroupRequiredError` — plus jamais un débat d'hypothèse : le placement se
+  VÉRIFIE.
+- **Tests** : hermétiques (racine cgroup factice) — `cgroup_soi()` (parsing
+  `0::`, injectable), détail d'échec portant la résidence lue + le remède
+  daemon.json, message `CgroupRequiredError` avec la vérification de
+  résidence, gardes statiques du workflow (daemon.json + matérialisation +
+  re-chown ordonnés, alignement résolu avant la sonde, placement prouvé avant
+  `readiness()`, diagnostics du constat conservés, opt-out interdit), gardes
+  compose (lot 112 intact : `cgroup: host` + `cgroup_parent` des deux
+  services) et Makefile (matérialisation + re-chown + echo placement). Repro
+  opérateur : `scripts/repro_lot113_placement_cgroup.py` (5 constats —
+  SONDE-SANS-PLACEMENT / ALIGNEMENT-INVÉRIFIABLE / PLACEMENT-NON-GARANTI /
+  CHOWN-AVANT-MATÉRIALISATION / REMÈDE-SANS-GESTE — 5/5 sur l'état lot 112,
+  0/5 après).
+
+**Geste opérateur** : appliquer le patch ou le zip — sur le runner GitHub il
+ne reste RIEN à faire (l'étape de préparation pose daemon.json + matérialise
+la slice + re-chowne ; la preuve verrouille alignement, placement et attach
+avant le run). Sur une machine hôte déjà déployée : relancer `make
+cgroup-setup` (matérialise la slice, re-chowne, affiche la vérification de
+placement) ; si vous aviez un `/etc/docker/daemon.json`, la clé
+`cgroup-parent` y est ajoutée sans toucher aux autres — redémarrez docker
+(`sudo systemctl restart docker`) puis vérifiez DANS un conteneur :
+`cat /proc/self/cgroup` doit montrer `.../opencode-agent.slice/...`.
+Vérification : `make check-agent` doit afficher « attach vérifié ... filet
+opérationnel ».
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

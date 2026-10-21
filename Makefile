@@ -69,6 +69,15 @@ check-env:
 # et le conteneur doit VIVRE dans le sous-arbre : cgroup_parent des compose
 # (CGROUP_PARENT, même valeur que CGROUP_DELEGUE) — les deux variables
 # doivent désigner le MÊME sous-arbre.
+# doivent désigner le MÊME sous-arbre. Lot 113 (constat du deuxième run réel :
+# EACCES à l'attach malgré le sous-arbre chowné et le montage bon — le scope du
+# conteneur n'était PAS dedans, cgroup_parent non appliqué au conteneur) : deux
+# ceintures supplémentaires — (1) cgroup-parent dans /etc/docker/daemon.json : le
+# DÉMON place lui-même tous les conteneurs dans le sous-arbre (indépendant du
+# support de cgroup_parent par compose) ; (2) matérialisation de la slice
+# (systemctl start) PUIS re-chown : si systemd retouche la slice au premier scope
+# créé dedans, l'état vu par l'attach reste 1000:1000. Vérification de résidence :
+# cat /proc/self/cgroup dans le conteneur doit montrer .../<slice>/...
 # Nécessite sudo (la racine cgroup appartient à root) ; idempotent (mkdir -p +
 # chown -R). Aucune exécution DANS le conteneur ne peut faire ce geste : le
 # montage et le chown sont des opérations de l'hôte. Vérification ensuite :
@@ -98,9 +107,11 @@ cgroup-setup:
 	sudo mkdir -p "$$delegue"; \
 	echo "+cpu +memory +pids" | sudo tee "$$root/cgroup.subtree_control" > /dev/null || true; \
 	echo "+cpu +memory +pids" | sudo tee "$$delegue/cgroup.subtree_control" > /dev/null || true; \
+	sudo systemctl start "$$(basename "$$delegue")" 2>/dev/null || true; \
 	sudo chown -R 1000:1000 "$$delegue"; \
 	echo "contrôleurs racine : $$(cat $$root/cgroup.subtree_control 2>/dev/null) — sous-arbre : $$(cat $$delegue/cgroup.subtree_control 2>/dev/null)"; \
 	echo "alignement compose : cgroup_parent=$${CGROUP_PARENT:-opencode-agent.slice} et CGROUP_DELEGUE=$$delegue doivent désigner le MÊME sous-arbre (lot 112 : le conteneur vit DANS le sous-arbre, l'ancêtre commun d'un attach est chowné 1000)"; \
+	echo "placement (lot 113) : dans le conteneur, cat /proc/self/cgroup doit montrer .../$$(basename "$$delegue")/... — sinon cgroup_parent n'est pas appliqué au conteneur : docker info pour le pilote, cgroup-parent=$$(basename "$$delegue") dans /etc/docker/daemon.json (redémarrer docker)"; \
 	echo "prêt — vérification : make check-agent (attendu : « cgroup : attach vérifié … filet opérationnel »)"
 
 # lint Ruff dans l'image de test (lot 13)

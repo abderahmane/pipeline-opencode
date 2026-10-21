@@ -94,7 +94,11 @@ class CgroupRequiredError(OSError):
     porte en plus la cause noyau (errno/strerror, p. ex. « Permission denied » —
     EACCES sur l'ancêtre commun source/destination, hors du sous-arbre délégué)
     et la remédiation (le processus du pipeline doit résider DANS le sous-arbre :
-    cgroup_parent des compose + make cgroup-setup)."""
+    cgroup_parent des compose + make cgroup-setup). Lot 113 : le message nomme
+    AUSSI la vérification de résidence (cat /proc/self/cgroup doit montrer
+    .../opencode-agent.slice/...) et le remède d'infrastructure quand
+    cgroup_parent n'est pas appliqué au conteneur (docker info pour le pilote,
+    cgroup-parent dans /etc/docker/daemon.json)."""
 
 
 def run_in_process_group(
@@ -187,13 +191,22 @@ def run_in_process_group(
                 # source/destination était la racine cgroup, hors du sous-arbre
                 # délégué chowné) ET la remédiation structurelle : le processus du
                 # pipeline doit RÉSIDER dans le sous-arbre délégué.
+                # Lot 113 : la remédiation nomme la VÉRIFICATION de résidence
+                # (cat /proc/self/cgroup → .../opencode-agent.slice/...) et le
+                # remède d'infrastructure (cgroup-parent dans daemon.json) — le
+                # constat du deuxième run réel (EACCES malgré le sous-arbre
+                # chowné et le montage bon) désignait un cgroup_parent non
+                # appliqué au conteneur, plus jamais un débat d'hypothèse.
                 cause = cgroup.attach_error or "cause noyau inconnue"
                 raise CgroupRequiredError(
                     f"attach cgroup impossible ({cause}) : la commande de l'agent a été tuée avant exécution "
                     "(aucun processus ne court sans filet — bloquant sécurité n°4) — le processus du pipeline "
                     "doit RÉSIDER dans le sous-arbre cgroup délégué (cgroup_parent: opencode-agent.slice des "
                     "docker-compose + montage CGROUP_DELEGUE du MÊME sous-arbre, make cgroup-setup fait le "
-                    "geste) ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
+                    "geste) ; vérifiez la résidence : cat /proc/self/cgroup doit montrer "
+                    ".../opencode-agent.slice/... (sinon cgroup_parent n'est pas appliqué au conteneur : "
+                    "docker info pour le pilote, cgroup-parent dans /etc/docker/daemon.json — lot 113) "
+                    "ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
                 )
             cgroup = None
     except BaseException:

@@ -47,6 +47,18 @@ statut d'une issue. La remédiation structurelle : faire vivre le conteneur DANS
 sous-arbre délégué (`cgroup_parent: opencode-agent.slice` des deux compose + montage
 CGROUP_DELEGUE du même sous-arbre, cf. make cgroup-setup) — l'ancêtre commun devient
 le sous-arbre chowné 1000.
+
+Lot 113 (constat du deuxième run réel : la preuve lot 112 a fermé le run — mkdir OK,
+EACCES à l'écriture du pid — ALORS que le montage pointait le bon sous-arbre chowné) :
+doc noyau, l'EACCES désigne l'écriture refusée sur cgroup.procs de la DESTINATION ou de
+l'ANCIÊTRE COMMUN ; la destination était à nous, donc l'ancêtre commun vu par le noyau
+était ENCORE la racine root — le scope du conteneur n'était PAS dans le sous-arbre
+malgré cgroup_parent (un défaut de PORTÉE de cgroup namespace donnerait ENOENT :
+cgroupns=host était donc bien appliqué). Le diagnostic devient vérifiable : cgroup_soi()
+lit /proc/self/cgroup (0::/…), les messages d'échec l'affichent avec la résidence
+attendue (.../opencode-agent.slice/...) et nomment le remède d'infrastructure
+(cgroup-parent dans /etc/docker/daemon.json — le démon place LUI-MÊME tous les
+conteneurs dans le sous-arbre, indépendamment du support de cgroup_parent par compose).
 """
 from __future__ import annotations
 
@@ -118,6 +130,26 @@ def create_run_cgroup(environ: dict[str, str] | None = None) -> RunCgroup | None
             )
         return None
     return RunCgroup(path)
+
+
+def cgroup_soi(texte: str | None = None) -> str:
+    """Lot 113 : le cgroup du processus courant, lu dans /proc/self/cgroup (ligne
+    « 0::/… », la vue cgroup v2 unifiée) — LA preuve de résidence. Dans le sous-arbre
+    délégué (.../opencode-agent.slice/...), l'ancêtre commun d'un attach est chowné
+    1000 et la migration est permise ; hors du sous-arbre, cet ancêtre est la racine
+    (root) et le noyau refuse (EACCES). Affiché dans le WARNING d'attach() et dans le
+    détail d'échec de readiness() : l'opérateur VÉRIFIE le placement au lieu de
+    débattre d'une hypothèse. `texte` injectable pour les tests (contenu de
+    /proc/self/cgroup) ; illisible/introuvable : « (illisible) » jamais muet."""
+    if texte is None:
+        try:
+            texte = Path("/proc/self/cgroup").read_text(encoding="ascii", errors="replace")
+        except OSError:
+            return "(illisible)"
+    for ligne in texte.splitlines():
+        if ligne.startswith("0::"):
+            return ligne[3:].strip() or "/"
+    return "(illisible)"
 
 
 def readiness(environ: dict[str, str] | None = None) -> tuple[bool, str]:
@@ -193,10 +225,19 @@ def _probe_attach(root: Path, path: Path) -> tuple[bool, str]:
         sonde = RunCgroup(path)
         if not sonde.attach(child.pid):
             cause = sonde.attach_error or "cause inconnue"
+            # Lot 113 : le détail VERIFIE la résidence (cgroup_soi) au lieu de
+            # la supposer — EACCES avec sous-groupe créé = ancêtre commun hors
+            # du sous-arbre (racine root), donc cgroup_parent non appliqué au
+            # conteneur : le remède d'infrastructure est nommé (cgroup-parent
+            # dans daemon.json), la résidence attendue est donnée à comparer.
             return False, (
                 f"attach refusé sous {root} ({cause}) : créer le sous-groupe réussit mais le noyau "
                 "refuse d'y déplacer un pid — le processus du pipeline ne réside pas dans le sous-arbre "
                 "délégué (l'ancêtre commun source/destination est hors du sous-arbre, propriété de root) — "
+                f"cgroup du processus (d'après /proc/self/cgroup) : 0::{cgroup_soi()} — il doit montrer "
+                ".../opencode-agent.slice/... : sinon cgroup_parent n'est pas appliqué au conteneur "
+                "(vérifiez le pilote : docker info ; posez cgroup-parent dans /etc/docker/daemon.json, "
+                "le démon place lui-même tous les conteneurs dans le sous-arbre — cf. make cgroup-setup) ; "
                 "faites vivre le conteneur DANS le sous-arbre délégué (cgroup_parent: opencode-agent.slice "
                 "des deux docker-compose, montage CGROUP_DELEGUE du MÊME sous-arbre, make cgroup-setup "
                 "fait le geste), ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
@@ -241,11 +282,18 @@ class RunCgroup:
             # Lot 112 : WARNING (et plus DEBUG) — un attach refusé tue la commande
             # de l'agent (bloquant sécurité n°4) : invisible en DEBUG, l'échec
             # restait muet dans les logs du run (constat runner, 0,0 s).
+            # Lot 113 : le WARNING porte en plus la résidence VÉRIFIÉE du
+            # processus (cgroup_soi) — mkdir OK + EACCES = ancêtre commun hors
+            # du sous-arbre : c'est le PLACEMENT qui manque, le message le rend
+            # vérifiable d'un coup d'œil (0::/... doit montrer la slice).
             logger.warning(
                 "[cgroup] attach du pid %d dans %s impossible (errno=%s, strerror=%s) : la migration "
                 "du processus est refusée par le noyau — l'ancêtre commun source/destination est "
-                "probablement hors du sous-arbre délégué (cf. cgroup_parent des docker-compose)",
-                pid, self.path, exc.errno, exc.strerror,
+                "probablement hors du sous-arbre délégué (cf. cgroup_parent des docker-compose) — "
+                "cgroup du processus (d'après /proc/self/cgroup) : 0::%s ; s'il ne montre pas "
+                ".../opencode-agent.slice/..., cgroup_parent n'est pas appliqué au conteneur "
+                "(docker info pour le pilote ; cgroup-parent dans /etc/docker/daemon.json)",
+                pid, self.path, exc.errno, exc.strerror, cgroup_soi(),
             )
             return False
 
