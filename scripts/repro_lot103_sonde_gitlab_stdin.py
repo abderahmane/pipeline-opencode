@@ -17,8 +17,11 @@ TEXTE de l'étape (chaînes présentes) — d'où le défaut passé inaperçu à
 chaque validation. Correctif (deux lignes, rien d'autre) : la réponse
 passe par l'ENVIRONNEMENT du filtre (`todo=$(REPONSE="$reponse"
 ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'`) et le filtre
-lit `json.loads(os.environ.get("REPONSE", ""))` — le jeton reste en
+lit le corps depuis cette variable d'environnement — le jeton reste en
 en-tête PRIVATE-TOKEN, jamais dans l'URL ni dans un argument.
+(Lot 108 : le corps transite désormais par un FICHIER TEMPORAIRE dont seul
+le chemin atteint le filtre — la variable d'environnement était plafonnée
+à 131 072 octets à l'exec ; cf. .github/workflows/pipeline.yml.)
 
 Exécute POUR DE VRAI l'étape sonde de l'ARBRE SONDÉ (faux curl en tête de
 PATH : journal des arguments + corps servi depuis un fichier — aucun

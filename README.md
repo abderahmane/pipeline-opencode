@@ -3176,6 +3176,78 @@ l'état lot 106, 0/5 APRÈS.
 métier) » repasse (le test bascule de « failed » à « skipped », comme ses
 trois sœurs depuis le lot 85).
 
+## CI GitHub : le cache GHA reçoit ses variables ; la sonde GitLab avale les gros corps (lot 108)
+
+**Constat 1 (cache GHA inopérant malgré le lot 106)** : l'étape de build du
+job `smoke` lance `docker buildx build --cache-from type=gha --cache-to
+type=gha,...` dans une étape `run`. Or le backend gha lit son jeton et son
+URL dans `ACTIONS_RUNTIME_TOKEN` et `ACTIONS_RESULTS_URL` (repli
+`ACTIONS_CACHE_URL`) — des variables que le runner GitHub n'expose qu'aux
+actions JavaScript, JAMAIS aux étapes `run` (la doc Docker le dit
+explicitement : les variables doivent être exposées à la main quand on
+invoque buildx depuis une étape en ligne). Sans elles, le cache est
+inopérant — et `ignore-error=true` masque l'échec d'écriture : le job reste
+vert et aucun gain n'apparaît. Les tests du lot 106 ne lisaient que le
+TEXTE de la commande : ils ne voyaient pas ce défaut.
+
+**Correctif 1** : dans le job `smoke` uniquement, AVANT le build, une étape
+(action officielle `actions/github-script`, épinglée de la même façon que
+`actions/checkout@v4` — aucune action tierce) exporte les trois variables
+vers `GITHUB_ENV` — pour chacune, seulement si elle est non vide. Le jeton
+de cache est MASQUÉ (`core.setSecret`) AVANT son export : GitHub biffe toute
+fuite accidentelle de sa valeur dans les logs. Ces variables de cache ne
+sont exportées QUE dans ce job `smoke` (pipeline.yml — build froid assumé —
+et le job test — aucun docker — n'en ont pas besoin). L'étape « Diagnostic
+final » (`if: always()`) est étendue : deux lignes tolérantes (`|| true`)
+affichent « présent » ou « absent » pour le jeton et l'URL, sans jamais
+écrire leur valeur. pipeline.yml et le job `test` : inchangés.
+
+**Constat 2 (sonde et gros corps, reproduit en exécutant l'étape réelle)**
+: la réponse GitLab passait au filtre python par variable d'environnement
+(`REPONSE="$reponse"`) — plafonnée à 131 072 octets à l'exec. Au-delà :
+« python3: Argument list too long », l'étape sort en erreur sous `bash -e`,
+le job horaire devient rouge et ne lance rien. Mesures : 85 Ko → true,
+155 Ko → ÉCHEC, 305 Ko → ÉCHEC (100 issues avec descriptions complètes,
+`per_page=100`).
+
+**Correctif 2 (minimal)** : la réponse est écrite dans un fichier
+temporaire par le builtin `printf '%s'` (un builtin n'est pas soumis au
+plafond d'exec), créé par `mktemp` en droits 600 et supprimé par
+`trap 'rm -f "$fichier"' EXIT` ; seul le CHEMIN passe au filtre
+(`REPONSE_FICHIER`), qui lit ce fichier — fichier absent ou illisible →
+todo=false (échec fermé). Rester identique : le heredoc seul sur le stdin
+du filtre, le jeton uniquement dans l'en-tête `PRIVATE-TOKEN`, « erreur
+d'API → run sauté », les sept cas lot 103, et le faux curl des tests
+inchangé (le correctif ne change pas la façon dont curl rend le corps). La
+garde de dérive suit : `REPONSE_FICHIER` remplace `REPONSE` dans
+`_TECHNICAL_VARS` (tests/test_env_drift.py).
+
+**Preuves** : tests/test_lot108_cache_gha_env_sonde_gros_corps.py (15 :
+bloc d'export avant le build avec les trois variables, setSecret AVANT
+exportVariable, action officielle épinglée et aucune tierce, export absent
+de pipeline.yml et du job test, diagnostic « présent »/« absent » sans
+jamais la valeur, invariants lot 106 inchangés, GUIDE § 7, sonde par
+mktemp/trap/printf/REPONSE_FICHIER, garde env_drift, exécution réelle
+~150 Ko autorisé → true, ~300 Ko étranger → false, ~300 Ko illisible →
+false avec étape vivante, aucun fichier temporaire résiduel, jeton en
+en-tête seul sur un gros corps, sept cas lot 103 relancés, chaîne doc).
+scripts/repro_lot108_cache_gha_env_sonde_gros_corps.py (5 constats :
+CACHE-ENV-ABSENT, JETON-NON-MASQUE, DIAGNOSTIC-MUET, GROS-CORPS-150K,
+GROS-CORPS-300K — exécutés pour de vrai) — 5/5 AVANT sur l'état lot 107,
+0/5 APRÈS.
+
+**LIMITE HONNÊTE du correctif 1** : l'efficacité réelle du cache ne se
+prouve pas hors GitHub — tout ce qui est testable ici, c'est que les
+variables atteignent le build (export, ordre, masquage, diagnostic sans
+valeur). La preuve côté opérateur est la présence de couches « CACHED »
+dans le log du build au DEUXIÈME run du job `smoke` (le premier run après
+le lot reste froid : il ÉCRIT le cache).
+
+**Geste opérateur** : aucun réglage — pousser main ; au premier run le
+cache se remplit, aux suivis chercher « CACHED » dans le log du build. Si
+le job horaire a jamais rougi sur « Argument list too long », il repasse :
+la sonde avale désormais les réponses jusqu'à 100 issues complètes.
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

@@ -69,6 +69,34 @@ jobs:
         # docker-container le peut. Runner éphémère : create suffit ; le repli
         # inspect nomme l'état si le builder existe déjà (runner tiède).
         run: docker buildx create --name opencode-ci --driver docker-container 2>/dev/null || docker buildx inspect --builder opencode-ci
+      - name: Exporte les variables du cache GHA vers GITHUB_ENV (lot 108)
+        # Lot 108 : le backend gha de buildx lit son jeton et son URL dans
+        # ACTIONS_RUNTIME_TOKEN et ACTIONS_RESULTS_URL (repli
+        # ACTIONS_CACHE_URL) — des variables que le runner GitHub n'expose
+        # QU'AUX ACTIONS JavaScript, jamais aux étapes `run` (doc Docker :
+        # « If you invoke the docker buildx command manually from an inline
+        # step, then the variables must be manually exposed »). Sans cet
+        # export, --cache-from/--cache-to type=gha du build ci-dessous est
+        # inopérant et ignore-error=true masque l'échec d'écriture (job vert,
+        # zéro gain). Action OFFICIELLE github-script (épinglée comme
+        # checkout — aucune action tierce) ; pour chaque variable non vide :
+        # export vers GITHUB_ENV, avec le jeton MASQUÉ d'abord (setSecret)
+        # pour que GitHub biffe toute fuite accidentelle dans les logs.
+        # Ces variables de cache ne sont exportées QUE dans ce job smoke :
+        # pipeline.yml (sonde horaire, build froid assumé) et le job test
+        # (python:3.12-slim, aucun docker) n'en ont pas besoin.
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (const nom of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_URL"]) {
+              const valeur = process.env[nom];
+              if (valeur) {
+                if (nom === "ACTIONS_RUNTIME_TOKEN") {
+                  core.setSecret(valeur);
+                }
+                core.exportVariable(nom, valeur);
+              }
+            }
       - name: Build + smoke_test.py dans le conteneur durci
         # make smoke = build de l'image puis docker run durci
         # (--read-only --cap-drop=ALL --no-new-privileges, Makefile).
@@ -98,3 +126,9 @@ jobs:
           docker system df || true
           echo "=== docker buildx ls (builders et drivers) ==="
           docker buildx ls || true
+          echo "=== variables du cache GHA (présence uniquement — JAMAIS leur valeur) ==="
+          # Lot 108 : diagnostic tolérant (|| true) qui ne dit que « présent »
+          # ou « absent » — la valeur du jeton de cache n'est JAMAIS imprimée
+          # (elle est par ailleurs masquée via setSecret à l'étape d'export).
+          echo "ACTIONS_RUNTIME_TOKEN: $([ -n "${ACTIONS_RUNTIME_TOKEN:-}" ] && echo présent || echo absent)" || true
+          echo "ACTIONS_RESULTS_URL: $([ -n "${ACTIONS_RESULTS_URL:-}" ] && echo présent || echo absent)" || true

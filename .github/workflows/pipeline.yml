@@ -227,10 +227,25 @@ jobs:
             reponse=$(curl -sS --connect-timeout 5 --max-time 20 \
               -H "PRIVATE-TOKEN: $GITLAB_TOKEN" \
               "${GITLAB_URL}/api/v4/projects/${projet}/issues?state=opened&labels=status::todo&per_page=100" || true)
-            todo=$(REPONSE="$reponse" ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'
+            # Lot 108 : la réponse passe par un FICHIER TEMPORAIRE — une
+            # variable d'environnement est plafonnée à 131 072 octets à
+            # l'exec : au-delà (~128 Ko — 100 issues avec descriptions
+            # complètes, per_page=100), « python3: Argument list too long »
+            # tuait l'étape sous bash -e (job rouge chaque heure, rien
+            # lancé). Le builtin printf n'est pas soumis à cette limite ;
+            # seul le CHEMIN du fichier passe au filtre (REPONSE_FICHIER).
+            # mktemp crée le fichier en droits 600, le trap EXIT le retire
+            # quel que soit le dénouement de l'étape. Le heredoc reste le
+            # SEUL contenu de l'entrée standard du filtre et le jeton ne
+            # transite QUE par l'en-tête PRIVATE-TOKEN (inchangés).
+            fichier="$(mktemp)"
+            trap 'rm -f "$fichier"' EXIT
+            printf '%s' "$reponse" > "$fichier"
+            todo=$(REPONSE_FICHIER="$fichier" ALLOWED_AUTHORS="$ALLOWED_AUTHORS" python3 - << 'PYSONDE'
           import json, os, sys
           try:
-              issues = json.loads(os.environ.get("REPONSE", ""))
+              with open(os.environ.get("REPONSE_FICHIER", ""), "r", encoding="utf-8", errors="replace") as corps:
+                  issues = json.load(corps)
           except Exception:
               sys.stderr.write("Sonde : réponse GitLab illisible (erreur d'API ?) — run sauté\n")
               print("false")
