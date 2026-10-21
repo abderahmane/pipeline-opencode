@@ -133,6 +133,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
+      # Sous-arbre cgroup délégué. SANS TIRET dans le nom : systemd lit le tiret
+      # d'un nom de slice comme une HIÉRARCHIE (« opencode-agent.slice » devient
+      # /opencode.slice/opencode-agent.slice, pas /opencode-agent.slice). Constat
+      # du run réel : le conteneur vivait dans /opencode.slice/opencode-agent.slice/
+      # docker-<id>.scope alors que le répertoire chowné 1000 était
+      # /sys/fs/cgroup/opencode-agent.slice (un AUTRE répertoire, à la racine) :
+      # ancêtre commun = racine (root) → EACCES. Un nom sans tiret désigne un seul
+      # niveau : le répertoire créé et chowné par ce workflow EST le cgroup que
+      # systemd utilise. Surcharge les défauts des docker-compose pour ce job.
+      CGROUP_PARENT: opencodeagent.slice
+      CGROUP_DELEGUE: /sys/fs/cgroup/opencodeagent.slice
       ISSUE_INPUT: ${{ inputs.issue || '' }}
       RESUME_INPUT: ${{ inputs.resume || '' }}
       DRY_RUN_INPUT: ${{ inputs.dry_run == true && 'true' || '' }}
@@ -305,7 +316,7 @@ jobs:
 
       - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84, corrigé lot 113)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
-        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencode-agent.slice,
+        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencodeagent.slice,
         # aligné sur cgroup_parent des compose) monté sur /sys/fs/cgroup en écriture ;
         # sans lui, les commandes de l'agent sont REFUSÉES (échec fermé,
         # PIPELINE_CGROUP_REQUIRED=true).
@@ -315,7 +326,7 @@ jobs:
         # source/destination ; le conteneur vivait dans le scope du démon Docker
         # (hors du sous-arbre), l'ancêtre commun était donc la racine, propriété de
         # root → EACCES. Corrections lot 112 : contrôleurs À LA RACINE ET DANS le
-        # sous-arbre, cgroup_parent (= opencode-agent.slice) des compose.
+        # sous-arbre, cgroup_parent (= opencodeagent.slice) des compose.
         # Lot 113 (constat du deuxième run réel : la preuve lot 112 a fermé le run
         # — mkdir OK, EACCES à l'écriture du pid, ALORS que le montage pointait le
         # bon sous-arbre chowné) : doc noyau, l'EACCES désigne l'écriture refusée
@@ -338,10 +349,10 @@ jobs:
         #      uid du sous-arbre) — l'étape de preuve (après build) vérifiera le
         #      placement RÉEL du conteneur (cat /proc/self/cgroup) avant la sonde.
         run: |
-          sudo mkdir -p /sys/fs/cgroup/opencode-agent.slice
+          sudo mkdir -p /sys/fs/cgroup/opencodeagent.slice
           echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control > /dev/null || true
-          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control > /dev/null || true
-          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           sudo python3 -c "
           import json, pathlib
           p = pathlib.Path('/etc/docker/daemon.json')
@@ -351,16 +362,16 @@ jobs:
                   data = {}
           except Exception:
               data = {}
-          data['cgroup-parent'] = 'opencode-agent.slice'
+          data['cgroup-parent'] = 'opencodeagent.slice'
           p.write_text(json.dumps(data, indent=2) + '\n')
           "
           sudo systemctl restart docker || sudo service docker restart
           sleep 2
-          sudo systemctl start opencode-agent.slice 2>/dev/null || true
-          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice
+          sudo systemctl start opencodeagent.slice 2>/dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           echo "pilote cgroup de docker : $(docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}')"
           echo "cgroup-parent du démon : $(python3 -c "import json; print(json.load(open('/etc/docker/daemon.json')).get('cgroup-parent'))" 2>/dev/null)"
-          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencode-agent.slice/cgroup.controllers 2>/dev/null) uid_cgroup.procs=$(stat -c %u /sys/fs/cgroup/opencode-agent.slice/cgroup.procs 2>/dev/null) (attendu : 1000)"
+          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null) uid_cgroup.procs=$(stat -c %u /sys/fs/cgroup/opencodeagent.slice/cgroup.procs 2>/dev/null) (attendu : 1000)"
 
       - name: Génère le .env depuis les secrets et variables du dépôt
         if: ${{ steps.sonde.outputs.todo != 'false' }}
@@ -567,7 +578,7 @@ jobs:
         # {{.CgroupVersion}}' ; vérifier que cgroup_parent du service et
         # CGROUP_DELEGUE désignent le MÊME sous-arbre (make cgroup-setup côté
         # hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer
-        # .../opencode-agent.slice/...
+        # .../opencodeagent.slice/...
         # Lot 114 (constat du premier run réel lot 113 : « KeyError: 'pipeline' »
         # à la ligne 3 du bloc Python, 0 s — la preuve mourait AVANT tout
         # diagnostic) : le service pipeline est déclaré sous profiles: [run]
@@ -598,17 +609,17 @@ jobs:
         #     propriété du sous-arbre, état de la slice systemd, montages
         #     cgroup2) sont imprimés dans le log, avant l'annotation d'erreur.
         run: |
-          sudo mkdir -p /sys/fs/cgroup/opencode-agent.slice
-          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control > /dev/null || true
-          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice
+          sudo mkdir -p /sys/fs/cgroup/opencodeagent.slice
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           diagnostics_hote() {
             echo "::group::Diagnostics hôte (cgroup)"
             docker info --format 'pilote={{.CgroupDriver}} version={{.CgroupVersion}}' || true
             echo "daemon.json :"; sudo cat /etc/docker/daemon.json || true
-            ls -ldn /sys/fs/cgroup/opencode-agent.slice || true
-            ls -ln /sys/fs/cgroup/opencode-agent.slice | head -40 || true
-            stat -c '%n uid=%u mode=%a' /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/opencode-agent.slice/cgroup.procs || true
-            systemctl status opencode-agent.slice --no-pager 2>&1 | head -15 || true
+            ls -ldn /sys/fs/cgroup/opencodeagent.slice || true
+            ls -ln /sys/fs/cgroup/opencodeagent.slice | head -40 || true
+            stat -c '%n uid=%u mode=%a' /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/opencodeagent.slice/cgroup.procs || true
+            systemctl status opencodeagent.slice --no-pager 2>&1 | head -15 || true
             grep cgroup2 /proc/mounts || true
             echo "::endgroup::"
           }
@@ -641,7 +652,7 @@ jobs:
           MONTAGE=$(echo "$LUS" | sed -n 2p)
           echo "cgroup_parent résolu : $PARENT — montage CGROUP_DELEGUE résolu : $MONTAGE"
           if [ -z "$PARENT" ] || [ -z "$MONTAGE" ] || [ "$MONTAGE" != "/sys/fs/cgroup/$PARENT" ]; then
-            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (défauts compose : opencode-agent.slice) ou corrigez .env."
+            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (défauts compose : opencodeagent.slice) ou corrigez .env."
             exit 1
           fi
           if ! docker compose -f docker-compose.egress.yml run --rm --no-deps -T \
@@ -695,7 +706,7 @@ jobs:
           PYPREUVE
           then
             diagnostics_hote
-            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... ») et les diagnostics hôte sont DANS le log de cette étape, au-dessus de cette annotation. Pistes : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; cgroup_parent du service et CGROUP_DELEGUE sur le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencode-agent.slice/..."
+            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... ») et les diagnostics hôte sont DANS le log de cette étape, au-dessus de cette annotation. Pistes : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; cgroup_parent du service et CGROUP_DELEGUE sur le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencodeagent.slice/..."
             exit 1
           fi
 
