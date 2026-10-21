@@ -303,16 +303,31 @@ jobs:
           rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h /
 
-      - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84)
+      - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84, corrigé lot 112)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
-        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencode-agent)
-        # monté sur /sys/fs/cgroup en écriture ; sans lui, les commandes de
-        # l'agent sont REFUSÉES (échec fermé, PIPELINE_CGROUP_REQUIRED=true).
+        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencode-agent.slice,
+        # aligné sur cgroup_parent des compose) monté sur /sys/fs/cgroup en écriture ;
+        # sans lui, les commandes de l'agent sont REFUSÉES (échec fermé,
+        # PIPELINE_CGROUP_REQUIRED=true).
+        # Lot 112 (constat du premier cycle réel : « CgroupRequiredError: attach
+        # cgroup impossible », exit 126 à 0,0 s) : le chown du sous-arbre ne suffit
+        # PAS — cgroup v2 exige l'écriture sur cgroup.procs de l'ANCÊTRE COMMUN
+        # source/destination ; le conteneur vivait dans le scope du démon Docker
+        # (hors du sous-arbre), l'ancêtre commun était donc la racine, propriété de
+        # root → EACCES. Deux corrections ici :
+        #   1. les contrôleurs sont activés À LA RACINE ET DANS le sous-arbre (la
+        #      distribution ne descend que d'un niveau par génération) ;
+        #   2. le conteneur VIT dans le sous-arbre : cgroup_parent du service compose
+        #      (= opencode-agent.slice ; le nom .slice est requis par le pilote systemd
+        #      et reste un simple répertoire sous le pilote cgroupfs) — l'ancêtre
+        #      commun d'un attach devient le sous-arbre chowné 1000.
         run: |
-          sudo mkdir -p /sys/fs/cgroup/opencode-agent
+          sudo mkdir -p /sys/fs/cgroup/opencode-agent.slice
           echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control > /dev/null || true
-          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
-          cat /sys/fs/cgroup/opencode-agent/cgroup.controllers || true
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice
+          echo "pilote cgroup de docker : $(docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}')"
+          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencode-agent.slice/cgroup.controllers 2>/dev/null)"
 
       - name: Génère le .env depuis les secrets et variables du dépôt
         if: ${{ steps.sonde.outputs.todo != 'false' }}
@@ -488,6 +503,27 @@ jobs:
       - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: make build
+
+      - name: Preuve de l'attach cgroup réel (conditions conteneur, lot 112)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        # Lot 112 : le mkdir seul réussissait déjà sur le runner défaillant — c'est
+        # l'ATTACH qu'il faut prouver. Même mécanisme que cgroups.readiness() : un
+        # sous-groupe est créé, un enfant jetable y est attaché POUR DE VRAI (écriture
+        # cgroup.procs), puis tué et le sous-groupe supprimé. Conditions EXACTES du
+        # run : la même image, le MÊME service compose (cgroup_parent + montage
+        # CGROUP_DELEGUE inclus) — l'échec apparaît ICI, avant de toucher au statut
+        # d'une issue. PIPELINE_CGROUP_REQUIRED=false est interdit : le filet doit
+        # être posé, pas désarmé. Diagnostics si rouge : docker info --format
+        # '{{.CgroupDriver}} {{.CgroupVersion}}' (cgroup_parent doit être un nom de
+        # slice sous systemd) ; le cgroup du conteneur (cat /proc/1/cgroup dedans)
+        # doit montrer .../opencode-agent.slice/... ; CGROUP_PARENT et CGROUP_DELEGUE
+        # doivent désigner le MÊME sous-arbre chowné 1000:1000.
+        run: |
+          if ! docker compose -f docker-compose.egress.yml run --rm --no-deps pipeline \
+              python3 -c "from opencode_pipeline import cgroups; pret, detail = cgroups.readiness(); print(detail); raise SystemExit(0 if pret else 1)"; then
+            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Détail au-dessus (« attach refusé sous ... »). Diagnostics : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; vérifier que cgroup_parent du service et CGROUP_DELEGUE désignent le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencode-agent.slice/..."
+            exit 1
+          fi
 
       - name: Démarre le proxy egress (Squid, liste blanche)
         if: ${{ steps.sonde.outputs.todo != 'false' }}

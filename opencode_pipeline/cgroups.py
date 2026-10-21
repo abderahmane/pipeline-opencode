@@ -32,14 +32,33 @@ Le cycle d'une exécution : `create_run_cgroup()` crée
 du chef dès le retour de Popen (entre fork et exec l'enfant est seul : tout descendant
 apparaît après et hérite), et `kill_and_clean()` — appelé dans le finally de
 `run_in_process_group`, succès comme échec — tue ce qui reste puis supprime le groupe.
+
+Lot 112 (constat runner GitHub, premier cycle réel : « CgroupRequiredError: attach
+cgroup impossible », exit 126 à 0,0 s) : créer le sous-groupe réussissait, l'ATTACH
+était refusé (EACCES). Cause : le conteneur du pipeline vit dans le scope cgroup du
+démon Docker (ex. /system.slice/docker-<id>.scope), HORS du sous-arbre délégué monté
+comme /sys/fs/cgroup ; cgroup v2 exige l'écriture sur cgroup.procs de l'ANCÊTRE COMMUN
+source/destination — ici la racine cgroup, propriété de root — et le chown du sous-arbre
+ne suffit pas. Deux conséquences, toutes deux dans ce lot : `attach()` journalise
+l'échec en WARNING (chemin, pid, errno/strerror) et mémorise la cause pour le message
+de `CgroupRequiredError` ; `readiness()` fait un VRAI attach d'un enfant jetable (plus
+un simple mkdir) — l'échec apparaît au précontrôle et à /health, AVANT de toucher au
+statut d'une issue. La remédiation structurelle : faire vivre le conteneur DANS le
+sous-arbre délégué (`cgroup_parent: opencode-agent.slice` des deux compose + montage
+CGROUP_DELEGUE du même sous-arbre, cf. make cgroup-setup) — l'ancêtre commun devient
+le sous-arbre chowné 1000.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
+import subprocess
+import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from . import env_flags
 
@@ -106,11 +125,19 @@ def readiness(environ: dict[str, str] | None = None) -> tuple[bool, str]:
 
     Lot 97 : le refus fermé du lot 84 (CgroupRequiredError) rend la cause dans le
     SERVICE agent seul ([cgroup] INFO dans ses logs) ; la sonde la rend visible où
-    l'opérateur regarde — contrat /health, précontrôle de démarrage. Même geste
-    qu'une exécution réelle : création d'un sous-groupe puis suppression immédiate
-    (la sonde ne laisse rien derrière elle). Détail actionnable si non prêt :
-    la variable à poser (CGROUP_DELEGUE, PIPELINE_CGROUP_ROOT) ou la décision
-    explicite (PIPELINE_CGROUP_REQUIRED=false), pas un simple « indisponible »."""
+    l'opérateur regarde — contrat /health, précontrôle de démarrage. Détail
+    actionnable si non prêt : la variable à poser (CGROUP_DELEGUE,
+    PIPELINE_CGROUP_ROOT) ou la décision explicite (PIPELINE_CGROUP_REQUIRED=false),
+    pas un simple « indisponible ».
+
+    Lot 112 : la sonde fait le geste EXACT d'une exécution — plus un simple
+    mkdir/rmdir qui donnait un faux « filet opérationnel » (le constat runner :
+    mkdir OK, attach EACCES, première commande de l'agent morte à 0,0 s). Elle
+    lance un enfant jetable dans sa propre session, l'attache POUR DE VRAI au
+    sous-groupe (écriture cgroup.procs, même code que RunCgroup.attach), le tue,
+    le récupère puis supprime le sous-groupe — sans rien laisser derrière elle,
+    y compris en cas d'échec partiel (kill + wait de l'enfant, nettoyage du
+    sous-groupe dans un finally)."""
     if os.name != "posix":
         return False, "hors POSIX : pas de cgroup (pipeline de production = Linux)"
     if not enabled(environ):
@@ -134,8 +161,62 @@ def readiness(environ: dict[str, str] | None = None) -> tuple[bool, str]:
             "côté hôte (make cgroup-setup fait le geste, cf. docker-compose.agent.yml), ou "
             "PIPELINE_CGROUP_REQUIRED=false en le sachant"
         )
-    RunCgroup(path).kill_and_clean()
-    return True, f"sous-groupe créé puis supprimé sous {root} : filet opérationnel"
+    return _probe_attach(root, path)
+
+
+def _probe_attach(root: Path, path: Path) -> tuple[bool, str]:
+    """Lot 112 : le VRAI test de l'attach — le mkdir seul ne prouvait rien.
+
+    Un enfant jetable (`python -c sleep`, sa propre session comme les commandes
+    de l'agent) est lancé puis attaché au sous-groupe par le MÊME code qu'une
+    exécution réelle (RunCgroup.attach : écriture de cgroup.procs). Sur le
+    constat runner, c'est ICI que l'EACCES apparaît : l'ancêtre commun entre le
+    cgroup du conteneur (hors du sous-arbre délégué) et le sous-groupe est la
+    racine cgroup, propriété de root — le noyau refuse la migration même quand
+    le sous-arbre est chowné. Le finally garantit l'absence de résidu dans tous
+    les cas : enfant tué et récupéré, sous-groupe supprimé (sur une racine
+    factice de test, le fichier cgroup.procs écrit par la sonde est retiré —
+    sur un cgroup réel le rmdir du noyau l'efface avec le groupe)."""
+    child: subprocess.Popen[Any] | None = None
+    try:
+        try:
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return False, (
+                f"sonde d'attach impossible (enfant jetable non lancé : {type(exc).__name__}: {exc}) : "
+                "l'interpréteur du pipeline doit pouvoir forker pour que le précontrôle vérifie le filet"
+            )
+        sonde = RunCgroup(path)
+        if not sonde.attach(child.pid):
+            cause = sonde.attach_error or "cause inconnue"
+            return False, (
+                f"attach refusé sous {root} ({cause}) : créer le sous-groupe réussit mais le noyau "
+                "refuse d'y déplacer un pid — le processus du pipeline ne réside pas dans le sous-arbre "
+                "délégué (l'ancêtre commun source/destination est hors du sous-arbre, propriété de root) — "
+                "faites vivre le conteneur DANS le sous-arbre délégué (cgroup_parent: opencode-agent.slice "
+                "des deux docker-compose, montage CGROUP_DELEGUE du MÊME sous-arbre, make cgroup-setup "
+                "fait le geste), ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
+            )
+        return True, (
+            f"attach vérifié sous {root} (pid {child.pid} déplacé dans {path.name} puis tué, "
+            "sous-groupe supprimé) : filet opérationnel"
+        )
+    finally:
+        if child is not None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                child.kill()
+                child.wait(timeout=2)
+        RunCgroup(path).kill_and_clean()   # tue un éventuel restant + rmdir
+        with contextlib.suppress(OSError):
+            # Racine factice (tests/repro) : le write de la sonde a créé un vrai
+            # fichier cgroup.procs que seul un cgroup RÉEL efface au rmdir.
+            (path / "cgroup.procs").unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            path.rmdir()
 
 
 class RunCgroup:
@@ -145,13 +226,27 @@ class RunCgroup:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        # Lot 112 : la cause du dernier échec d'attach (errno/strerror du noyau) —
+        # None si aucun attach n'a échoué. Portée dans le message de
+        # CgroupRequiredError (procgroup) et dans le détail de readiness() : le
+        # constat runner (EACCES) doit être lisible où l'opérateur regarde.
+        self.attach_error: str | None = None
 
     def attach(self, pid: int) -> bool:
         try:
             (self.path / "cgroup.procs").write_text(f"{pid}\n", encoding="ascii")
             return True
         except OSError as exc:
-            logger.debug("[cgroup] attach du pid %d dans %s impossible : %s", pid, self.path, exc)
+            self.attach_error = f"{type(exc).__name__}: {exc}"
+            # Lot 112 : WARNING (et plus DEBUG) — un attach refusé tue la commande
+            # de l'agent (bloquant sécurité n°4) : invisible en DEBUG, l'échec
+            # restait muet dans les logs du run (constat runner, 0,0 s).
+            logger.warning(
+                "[cgroup] attach du pid %d dans %s impossible (errno=%s, strerror=%s) : la migration "
+                "du processus est refusée par le noyau — l'ancêtre commun source/destination est "
+                "probablement hors du sous-arbre délégué (cf. cgroup_parent des docker-compose)",
+                pid, self.path, exc.errno, exc.strerror,
+            )
             return False
 
     def kill_and_clean(self) -> int:

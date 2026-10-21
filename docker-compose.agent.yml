@@ -45,15 +45,20 @@ services:
       PIPELINE_CGROUP_ROOT: /sys/fs/cgroup
     # Lot 84 (bloquant sécurité n°4) : le cgroup est OBLIGATOIRE pour les commandes de
     # l'agent (opencode, npm, mvn). Délégation attendue côté hôte — sous-arbre cgroup v2
-    # rendu à l'UID du conteneur (1000), ex. :
-    #   sudo mkdir -p /sys/fs/cgroup/opencode-agent
-    #   sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
+    # rendu à l'UID du conteneur (1000) :
+    #   make cgroup-setup
     # (variante systemd : systemd-run --scope -p Delegate=yes -p User=... )
-    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent dans .env. SANS ce sous-arbre,
-    # les commandes de l'agent sont REFUSÉES (échec fermé, lot 84) — posez
+    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent.slice dans .env.agent. SANS ce
+    # sous-arbre, les commandes de l'agent sont REFUSÉES (échec fermé, lot 84) — posez
     # PIPELINE_CGROUP_REQUIRED=false dans .env.agent pour assumer un filet limité à
     # killpg+subreaper (déconseillé, tracé en warning).
     cgroup: host
+    # Lot 112 (constat runner GitHub : « attach cgroup impossible », EACCES) : le chown
+    # du sous-arbre ne suffit PAS — le conteneur doit VIVRE dedans (cgroup_parent ;
+    # explication et cas des deux pilotes : cf. docker-compose.egress.yml). Avec le
+    # pilote systemd, cgroup_parent DOIT être un nom de slice ; avec cgroupfs, c'est un
+    # simple répertoire. CGROUP_PARENT et CGROUP_DELEGUE : le MÊME sous-arbre.
+    cgroup_parent: ${CGROUP_PARENT:-opencode-agent.slice}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -69,8 +74,10 @@ services:
     volumes:
       - ${REPOS_DIR:-./data}:/data
       # Lot 84 : sous-arbre cgroup v2 délégué, monté À LA PLACE de la vue par défaut
-      # (cgroup: host ci-dessus) — PIPELINE_CGROUP_ROOT pointe ce montage.
-      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent}:/sys/fs/cgroup:rw
+      # (cgroup: host ci-dessus) — PIPELINE_CGROUP_ROOT pointe ce montage. Lot 112 :
+      # c'est AUSSI le cgroup_parent du service (le conteneur vit DANS son propre
+      # sous-arbre — l'ancêtre commun d'un attach est chowné 1000).
+      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent.slice}:/sys/fs/cgroup:rw
       - ${OPENCODE_AUTH_DIR:-${HOME}/.opencode-auth}:/home/node/.local/share/opencode
       - opencode-m2:/home/node/.m2
       - opencode-npm:/home/node/.npm

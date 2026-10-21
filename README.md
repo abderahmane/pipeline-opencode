@@ -3366,6 +3366,125 @@ run réel (issue status::todo ou dispatch), l'étape clone les repos dans
 RIEN ne change (le clone à la main reste le geste, le pipeline ne reclone
 toujours pas).
 
+## La suite de tests ne condamne plus un contrat avec un sommeil étranger au projet (lot 111)
+
+**Constat (run GitHub Actions, job « pytest (logique métier) »)** :
+`FAILED tests/test_lot69_fallback_modeles.py::
+test_12_sans_fallback_comportement_strictement_inchange — At index 0 diff:
+0.001 != 5.0` (1 failed, 2708 passed, 21 skipped, 37 subtests passed). Le
+test vérifie le comportement SANS fallback : un échec transitoire est rejoué
+sur le MÊME modèle après l'attente `retry_wait` historique (5.0 s par défaut)
+— il capture les attentes en remplaçant `time.sleep` par un enregistreur.
+Or `time.sleep` est un attribut de module GLOBAL : la capture historique
+(`sommeils.append`) enregistrait les sommeils de TOUT le process, y compris
+ceux d'un thread tertiaire (dépendance, infrastructure) qui passerait par là
+pendant la fenêtre du test. Sur le runner CI, un sommeil parasite de 0.001 s
+s'est intercalé AVANT l'attente attendue (5.0) et le contrat du lot 69 a été
+condamné alors qu'aucun code du projet n'avait changé. La preuve d'innocence
+est complète : code du dépôt et zip opérateur identiques bit à bit ; AUCUN
+`0.001` nulle part dans le dépôt ; `requirements-dev.lock` n'installe QUE
+pytest 9.0.3 + requests/dotenv/mypy/ruff (aucun `time.sleep` dans pytest,
+pluggy ou leurs dépendances) ; la suite complète locale est VERTE en 9.0.2
+comme en 9.0.3 (2727 passed). Le défaut n'est pas reproductible hors CI —
+c'est exactement la classe « la suite trébuche sans défaut du code », dont le
+flaky `test_agent_limits` (fenêtre 0.08 s, prouvé sur l'état lot 109 pur)
+est l'autre membre connu.
+
+**Correctif (tests seuls, code de production INTACT)** :
+`sans_sommeils` filtre par pile d'appel — seuls les sommeils demandés par le
+code du paquet `opencode_pipeline` sont comptés. Le filtre ne MASQUE rien :
+un sommeil demandé par `opencode_runner` reste compté exactement comme avant
+(test_12 vérifie toujours `[5.0]`) ; un sommeil demandé par un thread
+tertiaire est ignoré ET nommé sur la sortie du test avec sa pile d'appel
+(pytest n'affiche la sortie que du test en échec : silence en vert,
+diagnostic complet en rouge — si un jour le parasite venait du paquet
+lui-même, le log CI donnerait son appelant). Nouveau test_13 : le constat CI
+exact (thread tertiaire qui dort 0.001 s) ne fait plus échouer la capture et
+le contrat reste armé (`[5.0]`). Même lot, même classe : la fenêtre du flaky
+CI connu `test_agent_limits::test_real_child_timeout_then_another_command`
+passe de 0.08 s à 0.5 s — le contrat testé (timeout RÉEL sur un vrai enfant,
+sortie partielle récupérée, reprise sur une commande suivante) est intact ;
+l'ancien 0.08 s exigeait que fork+exec+import de python tienne en 80 ms, ce
+qu'un runner chargé ne garantit pas.
+
+**Geste opérateur** : pousser main — le prochain run du job « pytest
+(logique métier) » est vert sans toucher au code de production ni à la
+configuration. Si un jour un échec de capture revient, la sortie du test
+échoué contient désormais les lignes `[lot111] sommeil ignoré (...) — pile :
+...` : l'appelant du parasite y est nommé.
+
+## L'attach cgroup est prouvé, pas supposé (lot 112)
+
+**Constat (runner GitHub, premier cycle réel)** : la première commande de
+l'agent atteint le lancement puis échoue à 0,0 s —
+`CgroupRequiredError: attach cgroup impossible`, `exit_code=126`. Le
+sous-groupe était pourtant bien créé (`mkdir` OK) : c'est l'écriture du pid
+dans `cgroup.procs` qui est refusée (`EACCES`, `Permission denied`). La
+cause est structurelle : le conteneur du pipeline vit dans le scope cgroup
+du démon Docker (ex. `/system.slice/docker-<id>.scope`), HORS du sous-arbre
+délégué monté comme `/sys/fs/cgroup` ; cgroup v2 exige l'écriture sur
+`cgroup.procs` de l'ancêtre commun source/destination — ici la racine
+cgroup, propriété de root. Le `chown 1000:1000` du sous-arbre ne suffit donc
+pas, et deux angles morts l'avaient laissée passer : `attach()`
+journalisait en DEBUG (invisible dans les logs du run) et `readiness()`
+ne sondait qu'un `mkdir`/`rmdir` — un faux « filet opérationnel » — pendant
+que le précontrôle mono-conteneur ne vérifiait le cgroup nulle part.
+
+**Correctif (l'invariant est intact : confinement obligatoire, échec
+fermé, `PIPELINE_CGROUP_REQUIRED=true` par défaut, aucun opt-out
+silencieux)** :
+- **Diagnostic visible** : `attach()` journalise l'échec en WARNING (chemin,
+  pid, errno/strerror) et mémorise la cause ; `CgroupRequiredError` la porte
+  dans son message — « attach cgroup impossible (PermissionError: [Errno 13]
+  Permission denied) : ... le processus du pipeline doit RÉSIDER dans le
+  sous-arbre cgroup délégué (cgroup_parent... make cgroup-setup...) ».
+- **Précontrôle honnête** : `readiness()` fait un VRAI attach — un enfant
+  jetable (lancé dans sa propre session) est attaché au sous-groupe par le
+  MÊME code qu'une exécution réelle, puis tué, récupéré et le sous-groupe
+  supprimé, sans rien laisser derrière soi, y compris en cas d'échec partiel.
+  Le précontrôle mono-conteneur gagne le check critique
+  `check_cgroup_filet` (dans `run_all_checks`, donc `--check-config`) :
+  l'échec apparaît AVANT de toucher au statut d'une issue, et `/health`
+  (contrat v3) reflète la même sonde.
+- **Délégation correcte** : les deux compose font vivre le conteneur DANS
+  le sous-arbre délégué — `cgroup_parent: opencode-agent.slice` +
+  montage `CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent.slice` (le MÊME
+  sous-arbre). L'ancêtre commun d'un attach devient le sous-arbre chowné
+  1000 : l'écriture de migration est permise. Le nom `.slice` est valable
+  pour les DEUX pilotes : avec le pilote systemd (défaut sur GitHub Actions —
+  vérifier `docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}'`), le
+  parent DOIT être un nom de slice (systemd crée la slice à la demande) ;
+  avec le pilote cgroupfs, c'est un simple répertoire sous la racine.
+  `make cgroup-setup` active aussi les contrôleurs dans le sous-arbre
+  (`cgroup.subtree_control`), pas seulement à la racine (la distribution ne
+  descend que d'un niveau par génération) — la règle « pas de processus dans
+  un groupe interne » est respectée (processus dans les feuilles seulement :
+  scope du conteneur et sous-groupes de run).
+- **Preuve dans le workflow** : une étape « Preuve de l'attach cgroup réel »
+  (après le build, avant le run) exécute la MÊME sonde dans les conditions
+  EXACTES du conteneur (même image, même service compose : `cgroup_parent` et
+  montage inclus) et échoue en `::error::` si le filet ne peut pas être posé.
+  `PIPELINE_CGROUP_REQUIRED=false` n'est jamais posé.
+- **Tests** : hermétiques (racine cgroup factice en répertoire temporaire —
+  aucune dépendance à root ni à un cgroup réel) : EACCES simulé → WARNING +
+  cause dans `CgroupRequiredError` + enfant tué + groupe nettoyé ;
+  `readiness()` KO quand le mkdir réussit mais l'attach est refusé, OK quand
+  tout passe, zéro résidu dans les deux cas ; garde statique de
+  l'infrastructure (compose, workflow, Makefile). Repro opérateur :
+  `scripts/repro_lot112_attach_preuve.py` (5 constats — ATTACH-MUET /
+  CAUSE-PERDUE / SONDE-COMPROMISE / PRÉCONTRÔLE-AVEUGLE /
+  DÉLÉGATION-HORS-ARBRE — 5/5 sur l'état lot 111, 0/5 après).
+
+**Geste opérateur** : appliquer le patch ou le zip, puis sur le runner il ne
+reste RIEN à faire (le workflow prépare le sous-arbre `.slice`, contrôleurs
+aux deux niveaux, et prouve l'attach avant le run). En machine hôte déjà
+déployée : relancer `make cgroup-setup` (crée `opencode-agent.slice`,
+contrôleurs racine + sous-arbre, chown 1000) — si vous aviez posé
+`CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent` dans `.env`/`.env.agent`,
+alignez-le sur `/sys/fs/cgroup/opencode-agent.slice` (ou `CGROUP_PARENT`).
+Vérification : `make check-agent` doit afficher « attach vérifié ... filet
+opérationnel ».
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

@@ -58,8 +58,17 @@ check-env:
 # Sans sous-arbre cgroup v2 délégué, TOUTE commande de l'agent est refusée
 # (lot 84, échec fermé — exit 126, raison désormais visible dans le log de la
 # tâche et au précontrôle, lot 97). La cible crée le sous-arbre (CGROUP_DELEGUE
-# lu dans l'environnement puis .env, défaut /sys/fs/cgroup/opencode-agent — la
-# même valeur que compose) côté hôte et le rend à l'UID du conteneur (1000).
+# lu dans l'environnement puis .env, défaut /sys/fs/cgroup/opencode-agent.slice
+# — la même valeur que compose) côté hôte et le rend à l'UID du conteneur
+# (1000). Lot 112 (constat runner GitHub : « attach cgroup impossible »,
+# EACCES) : le chown du sous-arbre ne suffit PAS — cgroup v2 exige l'écriture
+# sur cgroup.procs de l'ancêtre commun source/destination ; si le conteneur
+# vit hors du sous-arbre (scope du démon Docker), cet ancêtre est la racine,
+# propriété de root. La cible active donc les contrôleurs À LA RACINE ET DANS
+# le sous-arbre (la distribution ne descend que d'un niveau par génération),
+# et le conteneur doit VIVRE dans le sous-arbre : cgroup_parent des compose
+# (CGROUP_PARENT, même valeur que CGROUP_DELEGUE) — les deux variables
+# doivent désigner le MÊME sous-arbre.
 # Nécessite sudo (la racine cgroup appartient à root) ; idempotent (mkdir -p +
 # chown -R). Aucune exécution DANS le conteneur ne peut faire ce geste : le
 # montage et le chown sont des opérations de l'hôte. Vérification ensuite :
@@ -84,11 +93,15 @@ cgroup-setup:
 	  exit 1; \
 	fi; \
 	delegue=$${CGROUP_DELEGUE:-$$(sed -n 's/^CGROUP_DELEGUE=//p' .env 2>/dev/null | tail -1 | tr -d '"')}; \
-	delegue=$${delegue:-/sys/fs/cgroup/opencode-agent}; \
-	echo "sous-arbre délégué : $$delegue — création + chown 1000:1000 (sudo)"; \
+	delegue=$${delegue:-/sys/fs/cgroup/opencode-agent.slice}; \
+	echo "sous-arbre délégué : $$delegue — création, contrôleurs, chown 1000:1000 (sudo)"; \
 	sudo mkdir -p "$$delegue"; \
+	echo "+cpu +memory +pids" | sudo tee "$$root/cgroup.subtree_control" > /dev/null || true; \
+	echo "+cpu +memory +pids" | sudo tee "$$delegue/cgroup.subtree_control" > /dev/null || true; \
 	sudo chown -R 1000:1000 "$$delegue"; \
-	echo "prêt — vérification : make check-agent (attendu : « cgroup : sous-groupe créé puis supprimé … filet opérationnel »)"
+	echo "contrôleurs racine : $$(cat $$root/cgroup.subtree_control 2>/dev/null) — sous-arbre : $$(cat $$delegue/cgroup.subtree_control 2>/dev/null)"; \
+	echo "alignement compose : cgroup_parent=$${CGROUP_PARENT:-opencode-agent.slice} et CGROUP_DELEGUE=$$delegue doivent désigner le MÊME sous-arbre (lot 112 : le conteneur vit DANS le sous-arbre, l'ancêtre commun d'un attach est chowné 1000)"; \
+	echo "prêt — vérification : make check-agent (attendu : « cgroup : attach vérifié … filet opérationnel »)"
 
 # lint Ruff dans l'image de test (lot 13)
 lint: test-image

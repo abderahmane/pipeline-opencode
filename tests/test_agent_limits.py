@@ -212,8 +212,16 @@ def test_mutex_released_even_on_interruption(monkeypatch, tmp_path, error):
 def test_real_child_timeout_then_another_command(tmp_path, monkeypatch):
     import opencode_pipeline.procgroup as groups
     monkeypatch.setattr(groups, "KILL_GRACE_SEC", .05)
+    # Lot 111 : la fenêtre de timeout passe de .08 à .5 s — le contrat testé
+    # (timeout RÉEL sur un vrai enfant, sortie partielle récupérée, puis
+    # reprise sur une commande suivante) est intact ; mais l'ancien .08 s
+    # exigeait que fork+exec+import de python se fasse en 80 ms : sur un
+    # runner CI chargé (le flaky a été prouvé sur l'état lot 109 pur, worklog
+    # Task 115), l'enfant dépassait le timeout AVANT d'avoir écrit « partial »
+    # et le test échouait sans aucun défaut du code. .5 s reste un timeout
+    # court (le test dure ~0.6 s) tout en tolérant un runner lent.
     first = server.execute([sys.executable, "-c", "import time;print('partial',flush=True);time.sleep(4)"],
-                           tmp_path, .08, {}, True)
+                           tmp_path, .5, {}, True)
     assert first["timed_out"] and first["returncode"] == 124 and "partial" in first["stdout"]
     second = server.execute([sys.executable, "-c", "print('next')"], tmp_path, 2, {}, True)
     assert second["returncode"] == 0 and second["stdout"].strip() == "next"

@@ -55,16 +55,29 @@ services:
       - /home/node/.local/state:rw,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700,size=64m
     # Lot 84 (bloquant sécurité n°4) : SANS service agent (opencode tournant ici), le
     # cgroup est OBLIGATOIRE pour ses commandes. Délégation côté hôte : sous-arbre
-    # cgroup v2 rendu à l'UID du conteneur (1000), ex. :
-    #   sudo mkdir -p /sys/fs/cgroup/opencode-agent && sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent
-    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent dans .env. Sans lui, les
+    # cgroup v2 rendu à l'UID du conteneur (1000) :
+    #   make cgroup-setup (ou : sudo mkdir -p /sys/fs/cgroup/opencode-agent.slice \
+    #     && sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice)
+    # puis CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent.slice dans .env. Sans lui, les
     # commandes de l'agent sont REFUSÉES (échec fermé) — ou PIPELINE_CGROUP_REQUIRED=false
     # dans .env en le sachant (déconseillé). En mode agent (docker-compose.agent.yml),
     # la délégation du service agent suffit : ce montage reste sans effet utile.
     cgroup: host
+    # Lot 112 (constat runner GitHub : « attach cgroup impossible », EACCES) : le
+    # chown du sous-arbre ne suffit PAS — le conteneur doit VIVRE dedans. Ici le
+    # cgroup du conteneur devient un enfant du sous-arbre délégué, et l'ancêtre
+    # commun d'un attach (source = scope du conteneur, destination = sous-groupe
+    # de run) est ce sous-arbre chowné 1000 : l'écriture de migration est permise.
+    # La valeur « .slice » est valable pour les DEUX pilotes : avec le pilote
+    # systemd (défaut sur GitHub Actions et les distros récentes — vérifier
+    # `docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}'`), cgroup_parent
+    # DOIT être un nom de slice (systemd crée opencode-agent.slice à la demande) ;
+    # avec le pilote cgroupfs, c'est un simple nom de répertoire sous la racine.
+    # CGROUP_PARENT et CGROUP_DELEGUE doivent désigner le MÊME sous-arbre.
+    cgroup_parent: ${CGROUP_PARENT:-opencode-agent.slice}
     volumes:
       - ${REPOS_DIR:-./data}:/data
-      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent}:/sys/fs/cgroup:rw
+      - ${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent.slice}:/sys/fs/cgroup:rw
       - ${OPENCODE_AUTH_DIR:-${HOME}/.opencode-auth}:/home/node/.local/share/opencode
       - ${OPENCODE_CONFIG_HOME:-${HOME}/.opencode-config}:/home/node/.config/opencode
       - opencode-m2:/home/node/.m2

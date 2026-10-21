@@ -89,7 +89,12 @@ class CgroupRequiredError(OSError):
     n'est PAS lancée (échec fermé avant tout Popen). Hérite d'OSError : les sites
     d'appel traitent déjà les échecs de lancement (FileNotFoundError...) sans
     crasher le pipeline ; le message porte les deux issues (déléguer un sous-arbre
-    cgroup v2, ou poser PIPELINE_CGROUP_REQUIRED=false en le sachant)."""
+    cgroup v2, ou poser PIPELINE_CGROUP_REQUIRED=false en le sachant). Lot 112 :
+    quand l'attach échoue APRÈS Popen (commande tuée avant exécution), le message
+    porte en plus la cause noyau (errno/strerror, p. ex. « Permission denied » —
+    EACCES sur l'ancêtre commun source/destination, hors du sous-arbre délégué)
+    et la remédiation (le processus du pipeline doit résider DANS le sous-arbre :
+    cgroup_parent des compose + make cgroup-setup)."""
 
 
 def run_in_process_group(
@@ -177,9 +182,18 @@ def run_in_process_group(
                     proc.wait(timeout=1)
                 with contextlib.suppress(OSError):
                     cgroup.kill_and_clean()
+                # Lot 112 : le message porte la CAUSE noyau (errno/strerror,
+                # p. ex. « Permission denied » — constat runner : l'ancêtre commun
+                # source/destination était la racine cgroup, hors du sous-arbre
+                # délégué chowné) ET la remédiation structurelle : le processus du
+                # pipeline doit RÉSIDER dans le sous-arbre délégué.
+                cause = cgroup.attach_error or "cause noyau inconnue"
                 raise CgroupRequiredError(
-                    "attach cgroup impossible : la commande de l'agent a été tuée avant exécution "
-                    "(aucun processus ne court sans filet — bloquant sécurité n°4)"
+                    f"attach cgroup impossible ({cause}) : la commande de l'agent a été tuée avant exécution "
+                    "(aucun processus ne court sans filet — bloquant sécurité n°4) — le processus du pipeline "
+                    "doit RÉSIDER dans le sous-arbre cgroup délégué (cgroup_parent: opencode-agent.slice des "
+                    "docker-compose + montage CGROUP_DELEGUE du MÊME sous-arbre, make cgroup-setup fait le "
+                    "geste) ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
                 )
             cgroup = None
     except BaseException:

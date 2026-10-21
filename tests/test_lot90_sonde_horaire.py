@@ -149,15 +149,17 @@ def test_sonde_documentee_optimisation_pas_filtre_securite() -> None:
 
 
 def test_etapes_lourdes_sautees_sans_issue_a_faire() -> None:
-    """Checkout, clone, build, egress, check-config, run : conditionnés à la
-    sonde. (Lot 110 : l'étape « Clone les repos » rejoint les étapes
-    conditionnées — 8 → 9, adaptation tracée à LOTS.md ligne 110.)"""
+    """Checkout, clone, build, preuve cgroup, egress, check-config, run :
+    conditionnés à la sonde. (Lot 110 : l'étape « Clone les repos » rejoint les
+    étapes conditionnées — 8 → 9 ; lot 112 : l'étape « Preuve de l'attach
+    cgroup réel » les rejoint à son tour — 9 → 10, adaptation tracée à
+    LOTS.md ligne 112.)"""
     texte = _lire(WORKFLOW_PIPELINE)
     exactes = re.findall(
         r"if:\s*\$\{\{ steps\.sonde\.outputs\.todo != 'false' \}\}", texte
     )
-    assert len(exactes) == 9, (
-        f"9 étapes lourdes conditionnées attendues (trouvé {len(exactes)})"
+    assert len(exactes) == 10, (
+        f"10 étapes lourdes conditionnées attendues (trouvé {len(exactes)})"
     )
     # L'étape auth combine la sonde avec la présence du secret.
     assert "steps.sonde.outputs.todo != 'false' && env.OPENCODE_AUTH_JSON != ''" in texte
@@ -165,6 +167,7 @@ def test_etapes_lourdes_sautees_sans_issue_a_faire() -> None:
         "- name: Checkout du dépôt du pipeline",
         "- name: Clone les repos dans data/",
         "- name: Construit l'image durcie",
+        "- name: Preuve de l'attach cgroup réel",
         "- name: Lance le pipeline",
     ):
         position = texte.find(ancre)

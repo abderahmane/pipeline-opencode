@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import requests
 
-from . import agent_runner, env_flags
+from . import agent_runner, cgroups, env_flags
 from .agent_permissions import (
     agent_rules_path,
     decide,
@@ -978,6 +978,34 @@ def check_egress(
     return results
 
 
+def check_cgroup_filet(environ: Mapping[str, str] | None = None) -> CheckResult:
+    """Lot 112 : l'état du filet cgroup au précontrôle, y compris en MODE
+    MONO-CONTENEUR (le mode agent est couvert par check_agent_isolation via le
+    contrat /health v3 ; jusqu'ici, le mono n'était couvert nulle part — le
+    constat runner GitHub : --check-config vert, puis première commande de
+    l'agent morte à 0,0 s sur « attach cgroup impossible »).
+
+    readiness() fait le geste EXACT d'une exécution (lot 112 : un VRAI attach
+    d'un enfant jetable, plus un simple mkdir qui réussissait même quand le
+    noyau refusait la migration) — un attach refusé échoue ICI, avec la cause
+    et la remédiation, AVANT de toucher au statut d'une issue. Critique quand
+    PIPELINE_CGROUP_REQUIRED=true (défaut) et filet indisponible : le run
+    réel refuserait toute commande de l'agent (lot 84). Non critique et non
+    bloquant quand l'opérateur a posé PIPELINE_CGROUP_REQUIRED=false — décision
+    explicite, tracée."""
+    # Même dialecte que agent_server.cgroup_health : Mapping → dict (contrat
+    # de cgroups.readiness/required, environ injectable pour les tests).
+    environ_dict = dict(environ) if environ is not None else None
+    pret, detail = cgroups.readiness(environ_dict)
+    requis = cgroups.required(environ_dict)
+    label = "Confinement cgroup des commandes de l'agent"
+    if not requis:
+        return CheckResult(label, pret, f"PIPELINE_CGROUP_REQUIRED=false : {detail}", critical=False)
+    if not pret:
+        return CheckResult(label, False, f"{detail} — TOUTE commande de l'agent sera refusée (lot 84)")
+    return CheckResult(label, True, detail)
+
+
 def check_agent_isolation(
     config: Config, environ: Mapping[str, str] | None = None, *,
     health: Callable[[], dict] | None = None,
@@ -1295,6 +1323,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.extend(check_agent_rules(config))
     results.extend(check_secret_scan(config))
     results.extend(check_egress(config))
+    results.append(check_cgroup_filet())   # lot 112 : VRAI attach, mono-conteneur compris
     results.extend(check_agent_isolation(config))
     results.extend(check_git_config_safe(config))
 
