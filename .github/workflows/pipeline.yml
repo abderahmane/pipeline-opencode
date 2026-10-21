@@ -85,11 +85,11 @@
 # requis (voir README § lot 88). Les repos GitLab gérés sont clonés dans
 # ./data (monté sur /data) PAR LE WORKFLOW, AVANT le précontrôle (étape
 # « Clone les repos », lot 110) — le pipeline, LUI, ne clone JAMAIS (contrat
-# README : « il ne réécrit pas .git/config et ne reclone pas vos repos »,
+# README : « il ne réécrit pas .git/config et ne reclone pas vos repos » ;
 # repos absents au run = issue missing_repos, échec fermé) ; seul le produit
 # du pipeline (logs déjà rédigés par output_redaction + historique jsonl) est
 # archivé en artifact.
-
+#
 name: pipeline
 
 on:
@@ -197,6 +197,8 @@ jobs:
       MR_DRAFT: ${{ vars.MR_DRAFT || 'true' }}
       PUBLISH_TEST_CHANGE_MODE: ${{ vars.PUBLISH_TEST_CHANGE_MODE || 'additions' }}
       LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
+      OPENCODE_AUTH_DIR: ${{ github.workspace }}/.opencode-auth
+      OPENCODE_CONFIG_HOME: ${{ github.workspace }}/.opencode-config
     steps:
       - name: Exige ALLOWED_AUTHORS (lancement d'IA sur le runner)
         # Lot 101 (défaut 3) : ce job lance du code d'IA sur un runner —
@@ -208,7 +210,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
         run: |
           if [ -z "$ALLOWED_AUTHORS" ]; then
-            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement manuel avec dry_run=true reste permis sans elle."
+            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement avec dry_run=true est autorisé."
             exit 1
           fi
           echo "ALLOWED_AUTHORS posé — filtre d'auteurs actif."
@@ -288,15 +290,15 @@ jobs:
                       ids.add(int(corps))
                   else:
                       noms.add(entree.lstrip("@"))
-
-              def autorise(issue):
-                  auteur = issue.get("author") or {}
-                  ident = auteur.get("id")
-                  if isinstance(ident, int) and not isinstance(ident, bool) and ident in ids:
-                      return True
-                  return str(auteur.get("username") or "").lower() in noms
-
-              issues = [i for i in issues if autorise(i)]
+  
+                  def autorise(issue):
+                      auteur = issue.get("author") or {}
+                      ident = auteur.get("id")
+                      if isinstance(ident, int) and not isinstance(ident, bool) and ident in ids:
+                          return True
+                      return str(auteur.get("username") or "").lower() in noms
+  
+                  issues = [i for i in issues if autorise(i)]
           print("true" if issues else "false")
           PYSONDE
           )
@@ -313,6 +315,14 @@ jobs:
         run: |
           rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h /
+
+      - name: Prépare les chemins OpenCode (corrige EACCES sur /home/node/.local/share/opencode)
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: |
+          mkdir -p "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
+          sudo chown -R 1000:1000 "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
+          sudo chmod -R 700 "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
+          ls -ld "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
 
       - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84, corrigé lot 113)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
@@ -371,7 +381,8 @@ jobs:
           sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           echo "pilote cgroup de docker : $(docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}')"
           echo "cgroup-parent du démon : $(python3 -c "import json; print(json.load(open('/etc/docker/daemon.json')).get('cgroup-parent'))" 2>/dev/null)"
-          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null) uid_cgroup.procs=$(stat -c %u /sys/fs/cgroup/opencodeagent.slice/cgroup.procs 2>/dev/null) (attendu : 1000)"
+          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null)"
+          echo "montage cgroup : $(mount | grep cgroup | head -20 || true)"
 
       - name: Génère le .env depuis les secrets et variables du dépôt
         if: ${{ steps.sonde.outputs.todo != 'false' }}
@@ -389,7 +400,7 @@ jobs:
             ecrire GITLAB_TOKEN "$GITLAB_TOKEN"
             ecrire TELEGRAM_BOT_TOKEN "$TELEGRAM_BOT_TOKEN"
             # Lot 89 : sans lui les notifications internes du pipeline
-            # (début, MR, fin) étaient silencieusement ignorées.
+            # (début, MR, fin) restent silencieusement ignorées.
             ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"
             ecrire GITLAB_URL "$GITLAB_URL"
             ecrire GITLAB_NAMESPACE "$GITLAB_NAMESPACE"
@@ -440,9 +451,10 @@ jobs:
         # Secret vide = aucune écriture (autre méthode d'auth de votre côté).
         if: ${{ steps.sonde.outputs.todo != 'false' && env.OPENCODE_AUTH_JSON != '' }}
         run: |
-          mkdir -p "$HOME/.opencode-auth"
-          printf '%s' "$OPENCODE_AUTH_JSON" > "$HOME/.opencode-auth/auth.json"
-          chmod 600 "$HOME/.opencode-auth/auth.json"
+          mkdir -p "$OPENCODE_AUTH_DIR"
+          printf '%s' "$OPENCODE_AUTH_JSON" > "$OPENCODE_AUTH_DIR/auth.json"
+          chmod 600 "$OPENCODE_AUTH_DIR/auth.json"
+          sudo chown 1000:1000 "$OPENCODE_AUTH_DIR/auth.json"
 
       - name: Clone les repos dans data/ (le pipeline ne clone JAMAIS lui-même)
         # Lot 110 — l'étape « Précontrôle (--check-config dans le réseau filtré) »
@@ -635,7 +647,7 @@ jobs:
           services = cfg.get('services') or {}
           if 'pipeline' not in services:
               vus = ', '.join(sorted(services)) or 'aucun'
-              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve appelle config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé", file=sys.stderr)
+              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve appelle config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé ou les profiles ont changé.")
               raise SystemExit(2)
           svc = services['pipeline']
           vols = svc.get('volumes') or []
@@ -652,7 +664,7 @@ jobs:
           MONTAGE=$(echo "$LUS" | sed -n 2p)
           echo "cgroup_parent résolu : $PARENT — montage CGROUP_DELEGUE résolu : $MONTAGE"
           if [ -z "$PARENT" ] || [ -z "$MONTAGE" ] || [ "$MONTAGE" != "/sys/fs/cgroup/$PARENT" ]; then
-            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (défauts compose : opencodeagent.slice) ou corrigez .env."
+            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (définissez le même nom, ou corrigez le montage /sys/fs/cgroup du service)."
             exit 1
           fi
           if ! docker compose -f docker-compose.egress.yml run --rm --no-deps -T \
@@ -694,7 +706,7 @@ jobs:
           print(f"profil LSM : {lire('/proc/self/attr/current')}")
           placement_ok = f'/{attendu}/' in f'/{chemin}/'
           if not placement_ok:
-              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format "{{{{.CgroupDriver}}}} {{{{.CgroupVersion}}}}") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation)')
+              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format "{{.CgroupDriver}} {{.CgroupVersion}}"), le daemon.json et le montage /sys/fs/cgroup du service.')
           try:
               from opencode_pipeline import cgroups
               pret, detail = cgroups.readiness()
@@ -706,7 +718,7 @@ jobs:
           PYPREUVE
           then
             diagnostics_hote
-            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... ») et les diagnostics hôte sont DANS le log de cette étape, au-dessus de cette annotation. Pistes : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; cgroup_parent du service et CGROUP_DELEGUE sur le MÊME sous-arbre (make cgroup-setup côté hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencodeagent.slice/..."
+            echo "::error::Attach cgroup impossible dans les conditions du conteneur — le filet ne peut pas être posé, le run est refusé (bloquant sécurité n°4). Le détail (« cgroup du conteneur : 0::... », propriété du montage, « attach refusé sous ... ») est affiché ci-dessus."
             exit 1
           fi
 
@@ -719,7 +731,7 @@ jobs:
         run: docker compose -f docker-compose.egress.yml run --rm pipeline python3 main.py --check-config
 
       - name: Lance le pipeline (issues status::todo → MR testées)
-        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        if: ${{ steps.sonde.outputs.todo != 'resolve' }}
         run: |
           CMD="python3 main.py"
           case "$ISSUE_INPUT" in
