@@ -82,9 +82,12 @@
 # sonde a sauté le run (sinon un message « succès » chaque heure = spam).
 #
 # SÉCURITÉ : ce job exécute l'agent IA sur le runner — un dépôt PRIVÉ est
-# requis (voir README § lot 88). Les repos GitLab gérés sont clonés par le
-# pipeline lui-même dans ./data (monté sur /data) ; seul le produit du
-# pipeline (logs déjà rédigés par output_redaction + historique jsonl) est
+# requis (voir README § lot 88). Les repos GitLab gérés sont clonés dans
+# ./data (monté sur /data) PAR LE WORKFLOW, AVANT le précontrôle (étape
+# « Clone les repos », lot 110) — le pipeline, LUI, ne clone JAMAIS (contrat
+# README : « il ne réécrit pas .git/config et ne reclone pas vos repos »,
+# repos absents au run = issue missing_repos, échec fermé) ; seul le produit
+# du pipeline (logs déjà rédigés par output_redaction + historique jsonl) est
 # archivé en artifact.
 
 name: pipeline
@@ -254,9 +257,35 @@ jobs:
               sys.stderr.write("Sonde : réponse GitLab inattendue (erreur d'API ?) — run sauté\n")
               print("false")
               raise SystemExit
-          auteurs = [a.strip() for a in os.environ.get("ALLOWED_AUTHORS", "").split(",") if a.strip()]
-          if auteurs:
-              issues = [i for i in issues if (i.get("author") or {}).get("username") in auteurs]
+          # Lot 109 (passe d'audit) : le filtre applique la sémantique EXACTE
+          # de l'autorité aval — issue_trust.parse_allowlist + is_allowed_user
+          # (le code que filter_allowed_tasks applique vraiment) : entrées en
+          # minuscules (les noms d'utilisateur GitLab ne sont pas sensibles à
+          # la casse), préfixe @ toléré, entrées id:<n> appariées sur l'ID
+          # numérique de l'auteur (forme lot 17 — survit au renommage du
+          # compte). Une sonde PLUS RESTRICTIVE que le pipeline saute des
+          # heures entières POUR TOUJOURS (le poller ne rattrape pas une
+          # divergence permanente) — la parité est exécutée en vrai et
+          # verrouillée par tests/test_lot109_sonde_filtre_auteurs.py.
+          entrees = [e.strip().lower() for e in os.environ.get("ALLOWED_AUTHORS", "").split(",") if e.strip()]
+          if entrees:
+              noms = set()
+              ids = set()
+              for entree in entrees:
+                  corps = entree[len("id:"):].strip() if entree.startswith("id:") else ""
+                  if corps.isdigit():
+                      ids.add(int(corps))
+                  else:
+                      noms.add(entree.lstrip("@"))
+
+              def autorise(issue):
+                  auteur = issue.get("author") or {}
+                  ident = auteur.get("id")
+                  if isinstance(ident, int) and not isinstance(ident, bool) and ident in ids:
+                      return True
+                  return str(auteur.get("username") or "").lower() in noms
+
+              issues = [i for i in issues if autorise(i)]
           print("true" if issues else "false")
           PYSONDE
           )
@@ -355,6 +384,106 @@ jobs:
           mkdir -p "$HOME/.opencode-auth"
           printf '%s' "$OPENCODE_AUTH_JSON" > "$HOME/.opencode-auth/auth.json"
           chmod 600 "$HOME/.opencode-auth/auth.json"
+
+      - name: Clone les repos dans data/ (le pipeline ne clone JAMAIS lui-même)
+        # Lot 110 — l'étape « Précontrôle (--check-config dans le réseau filtré) »
+        # était KO sur GitHub : le check CRITIQUE « Repos présents dans DATA_DIR »
+        # échoue sur un runner neuf — ./data (monté sur /data) y est VIDE après le
+        # checkout, or le pipeline NE CLONE JAMAIS les repos lui-même (contrat
+        # README : « il ne réécrit pas .git/config et ne reclone pas vos repos » ;
+        # au run, repos absents = issue missing_repos, échec fermé). Le commentaire
+        # d'origine (« clonés par le pipeline lui-même ») était une prémisse fausse
+        # dormie depuis le lot 88, que la sonde morte sur les gros corps masquait :
+        # le run n'atteignait plus le précontrôle (le lot 108 l'a réparée — le run
+        # y parvient à nouveau et révèle le défaut). Cloner, c'est LE GESTE DE
+        # L'OPÉRATEUR (il clone à la main dans ./data sur sa machine) : c'est ici
+        # l'infrastructure DE CONFIANCE du workflow qui l'exécute pour lui, avec le
+        # MÊME mécanisme que git_ops._git_auth_env — le token ne transite NI dans
+        # l'URL NI dans un argument (un argv est lisible par tous via
+        # /proc/<pid>/cmdline) : il vit dans PIPELINE_GIT_TOKEN (environnement du
+        # process git) et n'atteint git que par un credential helper éphémère
+        # injecté par GIT_CONFIG_* (git >= 2.31, sans fichier sur disque) ; les
+        # helpers déjà configurés sont vidés d'abord (VALUE_0 vide — ils
+        # pourraient sinon écrire le token sur le disque). mkdir -p data AVANT tout
+        # docker compose : sans lui, docker créerait data/ en root:root au montage
+        # et le conteneur (USER node, uid 1000) ne pourrait RIEN écrire (sonde du
+        # check-config, verrou, logs, clones) ; chown -R 1000:1000 aligne le
+        # dossier et son contenu sur l'uid du conteneur. Déjà cloné = ignoré (le
+        # pipeline ne reclone pas — même contrat que le geste opérateur). Un nom
+        # invalide ou un clone qui échoue = ::error:: + exit 1 (échec fermé : pas
+        # de run dégradé, le précontrôle refuserait de toute façon). Position :
+        # AVANT le build de l'image — un GITLAB_REPOS faux échoue en secondes au
+        # lieu de payer ~10-15 min de build.
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        run: |
+          if [ -z "$GITLAB_URL" ]; then
+            echo "::error::GITLAB_URL absent (dépôt > Settings > Variables) : impossible de construire l'URL de clone."
+            exit 1
+          fi
+          if [ -n "$GITLAB_NAMESPACE" ]; then
+            case "$GITLAB_NAMESPACE" in
+              *[!A-Za-z0-9._/-]*)
+                echo "::error::GITLAB_NAMESPACE invalide : '$GITLAB_NAMESPACE' (segments simples séparés par des / attendus)"
+                exit 1
+                ;;
+            esac
+          fi
+          mkdir -p data
+          base="${GITLAB_URL%/}"
+          if [ -n "$GITLAB_NAMESPACE" ]; then
+            base="$base/${GITLAB_NAMESPACE%/}"
+          fi
+          # Miroir de git_ops._git_auth_env : le token hors argv, hors URL, hors disque.
+          export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+          export GIT_CONFIG_COUNT=4
+          export GIT_CONFIG_KEY_0="credential.helper"
+          export GIT_CONFIG_VALUE_0=""
+          export GIT_CONFIG_KEY_1="credential.${base}.helper"
+          export GIT_CONFIG_VALUE_1='!f() { echo username=oauth2; echo "password=${PIPELINE_GIT_TOKEN}"; }; f'
+          export GIT_CONFIG_KEY_2="credential.useHttpPath"
+          export GIT_CONFIG_VALUE_2="true"
+          export GIT_CONFIG_KEY_3="http.followRedirects"
+          export GIT_CONFIG_VALUE_3="false"
+          if [ -z "$GITLAB_REPOS" ]; then
+            echo "GITLAB_REPOS absent ou vide — aucun repo à cloner (le précontrôle passera sans repo et le run n'aura rien à traiter)."
+          fi
+          echec=0
+          while IFS= read -r entree; do
+            brute="$entree"
+            entree=$(printf '%s' "$entree" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            [ -z "$entree" ] && continue
+            case "$entree" in
+              *[[:space:]]*)
+                echo "::error::Entrée GITLAB_REPOS invalide : '$brute' (espaces interdits au sein d'une entrée — le quote() de repo_url est remplacé ici par un refus franc)"
+                echec=1
+                continue
+                ;;
+            esac
+            nom="${entree%%:*}"
+            case "$nom" in
+              *[!A-Za-z0-9._-]*|.|..)
+                echo "::error::Nom de repo invalide dans GITLAB_REPOS : '$nom' (lettres, chiffres, point, tiret, tiret bas — le quote() fin de repo_url est remplacé ici par un refus franc)"
+                echec=1
+                continue
+                ;;
+            esac
+            if [ -d "data/$nom/.git" ]; then
+              echo "'$nom' est déjà cloné dans data/ — ignoré (le pipeline ne reclone pas)."
+              continue
+            fi
+            echo "Clone de '$nom' dans data/$nom…"
+            if ! PIPELINE_GIT_TOKEN="$GITLAB_TOKEN" git clone --quiet "$base/$nom.git" "data/$nom"; then
+              echo "::error::Clone impossible pour '$nom' ($base/$nom.git) — vérifiez GITLAB_REPOS, GITLAB_NAMESPACE, GITLAB_URL et le scope du GITLAB_TOKEN. Le détail git est dans le log : le token n'y figure jamais (ni URL, ni argv)."
+              echec=1
+            fi
+          done <<REPOS
+          $(printf '%s\n' "$GITLAB_REPOS" | tr ',' '\n')
+          REPOS
+          sudo chown -R 1000:1000 data
+          if [ "$echec" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Repos clonés dans data/ : $(ls data 2>/dev/null | tr '\n' ' ')"
 
       - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
         if: ${{ steps.sonde.outputs.todo != 'false' }}

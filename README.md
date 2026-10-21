@@ -3248,6 +3248,124 @@ cache se remplit, aux suivis chercher « CACHED » dans le log du build. Si
 le job horaire a jamais rougi sur « Argument list too long », il repasse :
 la sonde avale désormais les réponses jusqu'à 100 issues complètes.
 
+## Passe d'audit : la sonde applique le filtre d'auteurs du pipeline (lot 109)
+
+**Constat (passe d'audit sur l'état lot 108)** : l'étape « Sonde GitLab »
+(`id: sonde`) appliquait `ALLOWED_AUTHORS` avec SA propre sémantique —
+comparaison exacte de la chaîne `author.username` avec les entrées de la
+variable — plus restrictive que l'autorité aval que le lot 90 promettait
+(« filtre auteurs appliqué comme en aval »). Le code que le pipeline
+applique vraiment (`filter_allowed_tasks` → `issue_trust.parse_allowlist`
++ `is_allowed_user`, sur la liste produite par `config._parse_csv`) tolère
+trois formes que le filtre de la sonde rejetait : la CASSE (les noms
+d'utilisateur GitLab ne sont pas sensibles à la casse — « Bob » et « bob »
+sont le même compte), le préfixe `@` (retiré par `parse_allowlist`) et la
+forme `id:<n>` du lot 17 (l'ID numérique survit au renommage du compte ;
+appariée sur `author.id`). Sur un tel écart la sonde répond `todo=false` à
+CHAQUE heure : le run horaire est sauté en PERMANENCE — job vert, ~1 min
+facturée, Telegram silencieux par design sur run sauté — et la propriété
+de poller « l'heure suivante rattrape » est fausse : une divergence
+permanente ne se rattrape jamais. Famille exacte du défaut lot 103 (la
+sonde ne lançait jamais le pipeline), passée inaperçue pour la même raison :
+les tests lot 90/103 n'avaient exercé que la forme minuscule-sans-@-sans-id,
+et le test lot 90 figeait la LIGNE du filtre sans jamais vérifier sa
+sémantique. La même passe relève un écart documentaire : les cartes
+`.github/workflows/` de AGENTS.md s'étaient arrêtées au lot 107 (le lot
+108 n'y figure pas).
+
+**Correctif** : le filtre heredoc de la sonde devient un miroir fidèle de
+`issue_trust` — mêmes opérations, même ordre : entrées `strip()` +
+minuscules, détection `id:` sur l'entrée minuscule, `lstrip("@")`, puis
+appariement à la `is_allowed_user` (ID entier non booléen d'abord, nom en
+minuscules ensuite). `ALLOWED_AUTHORS` vide → pas de filtre (contrat lot
+103 inchangé). Le commentaire de l'étape nomme l'autorité et la raison.
+Le verrouillage est structurel : `tests/test_lot109_sonde_filtre_auteurs.py`
+exécute POUR DE VRAI l'étape (faux curl en tête de PATH, `bash -e`, moule
+lot 103) ET l'autorité `issue_trust` réelle (le module du dépôt, via la
+chaîne exacte `config._parse_csv` → `parse_allowlist` → `is_allowed_user`)
+sur les MÊMES cas — dix cas de parité dont les trois que l'ancien filtre
+ratait, l'étranger restant dehors, le cas sans auteur, le contrat
+`ALLOWED_AUTHORS` vide — et asserte leur ÉGALITÉ : toute divergence
+future casse le test, pas des heures de production. Le test lot 90 qui
+figeait l'ancienne ligne est adapté (il exige désormais les markers du
+miroir et interdit l'ancienne ligne) ; les sept cas du contrat lot 103
+sont vérifiés intacts.
+
+**Preuves** : `scripts/repro_lot109_sonde_filtre_auteurs.py` (5 constats :
+FILTRE-CASSE, FILTRE-AROBASE, FILTRE-ID — exécutés pour de vrai contre la
+sémantique aval de l'arbre sondé, GARDE-PARITE-ABSENTE, CARTE-108-ABSENTE)
+— 5/5 AVANT sur l'état lot 108 (git archive), 0/5 APRÈS.
+
+**Geste opérateur** : aucun réglage — si `ALLOWED_AUTHORS` ne contenait
+que des formes que la sonde rejetait (casse, `@`, `id:`), le job horaire
+redevient fonctionnel au prochain cron ; les issues restées status::todo
+partent à la première heure utile (le verrou et l'idempotence rendent le
+rattrapage sans risque). Limite inchangée : la sonde reste une
+optimisation de coût SANS contrôle de provenance lot 17 (l'historique
+d'étiquettes et de notes coûterait des appels d'API à chaque heure) — le
+pipeline reste l'autorité.
+
+## Le job pipeline clone les repos avant le précontrôle (lot 110)
+
+**Constat (précontrôle KO sur GitHub — signalé sur l'état lot 108, re-signalé par l'opérateur sur l'état lot 109 : l'amorce de correctif développée au premier constat n'avait jamais été publiée)** : l'étape « Précontrôle
+(--check-config dans le réseau filtré) » du job `pipeline` échoue sur GitHub.
+Cause racine : sur un runner neuf, `./data` (monté sur `/data`) est VIDE après
+le checkout — et le pipeline NE CLONE JAMAIS les repos lui-même (contrat
+documenté : « il ne réécrit pas `.git/config` et ne reclone pas vos repos » ;
+au run, repos absents = issue `missing_repos`, échec fermé). Le check
+CRITIQUE « Repos présents dans DATA_DIR » de `--check-config` échoue donc
+TOUJOURS : `❌ Repos présents dans DATA_DIR — manquant(s) : [...]`. Le
+commentaire d'origine du workflow (« Les repos GitLab gérés sont clonés par
+le pipeline lui-même ») était une prémisse fausse dormie depuis le lot 88 —
+masquée jusqu'ici par la sonde morte sur les gros corps (le run
+n'atteignait plus le précontrôle ; le lot 108 l'a réparée et le défaut est
+apparu). Aggravant : sans `mkdir` préalable, docker aurait créé `data/` en
+`root:root` au montage et le conteneur (`USER node`, uid 1000) n'aurait pu
+RIEN écrire — sonde du check-config comprise.
+
+**Correctif (l'infrastructure du workflow, le pipeline reste INTACT)** : une
+étape « Clone les repos dans data/ (le pipeline ne clone JAMAIS lui-même) »
+juste après l'auth opencode et AVANT le build comme le précontrôle (un
+`GITLAB_REPOS` faux échoue en secondes au lieu de payer ~10-15 min de build).
+Cloner, c'est LE GESTE DE L'OPÉRATEUR (il clone à la main dans `./data` sur
+sa machine) : c'est ici l'infrastructure de confiance du workflow qui
+l'exécute pour lui, avec le MÊME mécanisme que `git_ops._git_auth_env` — le
+jeton ne transite NI dans l'URL NI dans un argument (un argv est lisible via
+`/proc/<pid>/cmdline`) : il vit dans `PIPELINE_GIT_TOKEN` (environnement du
+process git) et n'atteint git que par un credential helper éphémère injecté
+par `GIT_CONFIG_*` (git >= 2.31, sans fichier sur disque) ; les helpers déjà
+configurés sont vidés d'abord. `mkdir -p data` précède tout `docker compose`
+et `chown -R 1000:1000` aligne le dossier sur l'uid du conteneur.
+`GITLAB_REPOS` est au format `nom:type[:branche]` : seule la partie avant
+« : » nomme le dépôt ; les espaces internes sont refusées (le `quote()` fin
+de `repo_url` est remplacé par un refus franc). Déjà cloné = ignoré (le
+pipeline ne reclone pas). Un nom invalide ou un clone raté = `::error::` +
+exit 1 (échec fermé). Le commentaire SÉCURITÉ du workflow est réécrit (plus
+de prémisse fausse) et `PIPELINE_GIT_TOKEN` rejoint `_TECHNICAL_VARS`
+(tests/test_env_drift.py).
+
+**Preuves** : tests/test_lot110_clone_repos_runner.py (14 : unicité et
+position de l'étape, mécanisme jeton miroir de git_ops, token uniquement
+dans le préfixe `PIPELINE_GIT_TOKEN`, mkdir/chown uid 1000, idempotence,
+échec fermé, gardes d'entrées, prémisse corrigée, invariant « le code ne
+clone jamais » + `missing_repos` intact, garde env_drift, chaîne doc ;
+EXÉCUTIONS RÉELLES : le précontrôle sur env runner neuf → `❌ Repos
+présents dans DATA_DIR` + exit 1 puis ligne verte avec le résultat du clone,
+et l'étape de clone exécutée pour de vrai sur remotes git locaux — faux sudo
+journalisant — avec idempotence, refus de traversée `../sneaky` sans rien
+créer hors `data/`, et chasse à la fuite : le jeton n'apparaît nulle part
+dans la sortie d'un clone raté). scripts/repro_lot110_clone_repos_runner.py
+(5 constats : PREMISE-CLONE-MENTEUR, PRECONTRÔLE-KO-RUNNER-NEUF,
+DATADIR-ROOT, RUN-AVAL-MISSING-REPOS, DOC-GUIDE-MUETTE) — 5/5 AVANT sur
+l'état lot 109, 0/5 APRÈS.
+
+**Geste opérateur** : aucun réglage nouveau — GITLAB_REPOS, GITLAB_NAMESPACE,
+GITLAB_URL et GITLAB_TOKEN sont déjà ceux du job. Pousser main : au prochain
+run réel (issue status::todo ou dispatch), l'étape clone les repos dans
+`data/`, le précontrôle les trouve, et le run suit — sur la machine locale,
+RIEN ne change (le clone à la main reste le geste, le pipeline ne reclone
+toujours pas).
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

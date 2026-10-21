@@ -103,10 +103,20 @@ def test_sonde_meme_requete_que_list_todo_issues() -> None:
 
 def test_sonde_filtre_auteurs_comme_le_pipeline() -> None:
     """ALLOWED_AUTHORS appliqué à la sonde : pas de run payé pour une issue
-    que le pipeline refuserait de toute façon."""
+    que le pipeline refuserait de toute façon.
+
+    Lot 109 (passe d'audit) : le filtre de la sonde doit appliquer la
+    sémantique EXACTE de l'autorité aval (issue_trust.parse_allowlist +
+    is_allowed_user) — minuscules, préfixe @, entrées id:<n>. La PARITÉ est
+    exécutée pour de vrai par tests/test_lot109_sonde_filtre_auteurs.py ;
+    ici on verrouille la structure du filtre miroir (l'ancienne ligne
+    exacte, plus restrictive en casse/@/id:, est interdite)."""
     bloc = _bloc_sonde(_lire(WORKFLOW_PIPELINE))
     assert "ALLOWED_AUTHORS=\"$ALLOWED_AUTHORS\"" in bloc
-    assert '(i.get("author") or {}).get("username") in auteurs' in bloc
+    assert 'entrees = [e.strip().lower() for e in os.environ.get("ALLOWED_AUTHORS", "")' in bloc
+    assert 'entree[len("id:"):]' in bloc
+    assert 'lstrip("@")' in bloc
+    assert '(i.get("author") or {}).get("username") in auteurs' not in bloc
 
 
 def test_sonde_echec_api_saute_le_run_sans_le_payer() -> None:
@@ -139,24 +149,31 @@ def test_sonde_documentee_optimisation_pas_filtre_securite() -> None:
 
 
 def test_etapes_lourdes_sautees_sans_issue_a_faire() -> None:
-    """Checkout, build, egress, check-config, run : conditionnés à la sonde."""
+    """Checkout, clone, build, egress, check-config, run : conditionnés à la
+    sonde. (Lot 110 : l'étape « Clone les repos » rejoint les étapes
+    conditionnées — 8 → 9, adaptation tracée à LOTS.md ligne 110.)"""
     texte = _lire(WORKFLOW_PIPELINE)
     exactes = re.findall(
         r"if:\s*\$\{\{ steps\.sonde\.outputs\.todo != 'false' \}\}", texte
     )
-    assert len(exactes) == 8, (
-        f"8 étapes lourdes conditionnées attendues (trouvé {len(exactes)})"
+    assert len(exactes) == 9, (
+        f"9 étapes lourdes conditionnées attendues (trouvé {len(exactes)})"
     )
     # L'étape auth combine la sonde avec la présence du secret.
     assert "steps.sonde.outputs.todo != 'false' && env.OPENCODE_AUTH_JSON != ''" in texte
     for ancre in (
         "- name: Checkout du dépôt du pipeline",
+        "- name: Clone les repos dans data/",
         "- name: Construit l'image durcie",
         "- name: Lance le pipeline",
     ):
         position = texte.find(ancre)
         assert position != -1, f"{ancre} introuvable"
-        segment = texte[position:position + 200]
+        # Le segment court jusqu'à la PROCHAINE étape (l'étape clone porte un
+        # long commentaire lot 110 avant son if — une fenêtre figée à N octets
+        # casserait pour de mauvaises raisons).
+        fin = texte.find("\n      - name:", position)
+        segment = texte[position:fin if fin != -1 else position + 400]
         assert "steps.sonde.outputs.todo != 'false'" in segment, (
             f"{ancre} doit être sauté quand la sonde ne trouve rien"
         )
