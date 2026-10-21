@@ -13,10 +13,8 @@ contenait donc que `egress-proxy` : `json.load(...)['services']['pipeline']`
 explosait en KeyError brut, sans cause nommée ni remède.
 
 Correctifs verrouillés ici (tous hermétiques : le bloc Python EMBARQUÉ du
-workflow est extrait POUR DE VRAI du YAML, déséchappé comme le ferait bash
-dans la chaîne double-quotée de `python3 -c \"...\"`, puis EXÉCUTÉ sur des
-config résolues représentatives — AUCUNE dépendance à docker, root, sudo ni
-réseau) :
+workflow est extrait POUR DE VRAI du YAML, puis EXÉCUTÉ sur des config
+résolues représentatives — AUCUNE dépendance à docker, root, sudo ni réseau) :
   1. le workflow résout la config avec le profil activé EXPLICITEMENT
      (`docker compose -f docker-compose.egress.yml --profile run config
      --format json`) — le même modèle que les étapes `run --rm pipeline`
@@ -33,6 +31,20 @@ réseau) :
      manquante par la règle d'échappement des f-strings ;
   4. les contrats lot 112/113 restent intacts (diagnostics du constat,
      opt-out interdit, ordre des maillons).
+
+Lot 117 (fusion sur la base lot 115 de l'opérateur — la forme hérédoc est
+celle du fichier GitHub corrigé avec Copilot ; les fermetures associées ont
+été prouvées une première fois au lot 116 de l'atelier) : les DEUX blocs
+python de la preuve passent du `python3 -c \"...\"` en double guillemets
+(échappements shell/f-string fragiles) à des HEREDOCS quotés —
+`python3 - \"$CFG\" << 'PYCONFIG'` côté hôte, et côté conteneur
+`run --rm --no-deps -T -e PARENT_ATTENDU=... pipeline python3 - << 'PYPREUVE'`
+(stdin, sans TTY, la valeur attendue passe par l'ENVIRONNEMENT). L'extraction
+s'adapte au hérédoc : délimiteur quoté = AUCUN déséchappement bash, le source
+extrait EST le source exécuté. Le maillon 2 imprime TOUS ses diagnostics
+AVANT les verdicts PAR MAILLON (exit 3 = placement, exit 4 = possession
+montage lot 115, exit 1 = attach) et le SHELL imprime diagnostics_hote() sur
+tout échec avant l'annotation ::error:: nommée par maillon.
 """
 from __future__ import annotations
 
@@ -47,8 +59,6 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "pipeline.yml"
 COMPOSE_EGRESS = ROOT / "docker-compose.egress.yml"
 
-MARQUEUR = 'python3 -c "'
-
 
 def texte_workflow() -> str:
     return WORKFLOW.read_text(encoding="utf-8")
@@ -62,65 +72,38 @@ def texte_pas_preuve() -> str:
     return texte[debut:fin]
 
 
-def debash(corps: str) -> str:
-    """Simule le déséchappement bash d'une chaîne double-quotée.
+def bloc_heredoc(pas: str, nom: str) -> str:
+    """Le corps python d'un hérédoc QUOTÉ du pas (moule lot 116).
 
-    Dans `python3 -c \"...\"`, bash transforme `\\\"` en `\"` : le source
-    python réel ne contient jamais les backslashes d'échappement du YAML.
+    `python3 ... << 'NOM'` : délimiteur quoté — bash ne déséchappe RIEN, le
+    corps du YAML EST le source exécuté. L'indentation commune du scalaire
+    `run: |` (les lignes vides exceptées, ignorées par dedent) est retirée
+    comme le ferait YAML : le résultat compile/commence à la colonne 0.
     """
-    return corps.replace('\\"', '"')
-
-
-def blocs_python(script: str) -> list[str]:
-    """Les corps python embarqués du pas (moule du valideur lot 113).
-
-    Le texte brut du YAML porte l'indentation du scalaire `run: |` : le corps
-    est DÉDENTÉ (textwrap.dedent) pour compiler/exécuter le source exact que
-    python3 reçoit au run.
-    """
-    blocs: list[str] = []
-    lignes = script.splitlines()
-    i = 0
-    while i < len(lignes):
-        ligne = lignes[i]
-        pos = ligne.find(MARQUEUR)
-        if pos < 0:
-            i += 1
-            continue
-        reste = ligne[pos + len(MARQUEUR):]
-        if '"' in reste:
-            corps = reste[: reste.index('"')]
-            if corps.strip():
-                blocs.append(debash(corps))
-            i += 1
-            continue
-        # Bloc multi-lignes : corps jusqu'à la ligne de fermeture (dont le
-        # contenu strip COMMENCE par un guillemet : `" "$CFG"); then` …).
-        corps: list[str] = []
-        j = i + 1
-        while j < len(lignes):
-            contenu = lignes[j].strip()
-            if contenu.startswith('"') or contenu.endswith('"; then'):
-                break
-            corps.append(lignes[j])
-            j += 1
-        # La ligne vide qui suit `python3 -c "` fait partie du source réel
-        # (les numéros de ligne des tracebacks correspondent au run).
-        blocs.append(textwrap.dedent(debash("\n" + "\n".join(corps))))
-        i = j + 1 if j < len(lignes) else j
-    return blocs
+    marqueur = f"<< '{nom}'"
+    debut = pas.index(marqueur)
+    debut = pas.index("\n", debut) + 1
+    fin = pas.index(f"\n          {nom}\n", debut)
+    corps = pas[debut:fin]
+    assert corps.strip(), f"hérédoc {nom} vide"
+    return textwrap.dedent(corps)
 
 
 def bloc_maillon_1() -> str:
-    return blocs_python(texte_pas_preuve())[0]
+    return bloc_heredoc(texte_pas_preuve(), "PYCONFIG")
 
 
 def bloc_maillon_2() -> str:
-    return blocs_python(texte_pas_preuve())[1]
+    return bloc_heredoc(texte_pas_preuve(), "PYPREUVE")
 
 
 def executer_bloc(corps: str, contenu_fichier: str) -> subprocess.CompletedProcess[str]:
-    """Exécute le corps embarqué POUR DE VRAI avec un fichier config donné."""
+    """Exécute le corps embarqué POUR DE VRAI avec un fichier config donné.
+
+    Même plomberie que le run réel : le chemin du fichier est argv[1]
+    (`python3 - \"$CFG\" << 'PYCONFIG'` — programme par stdin, argument par
+    argv), la sortie est capturée (stdout avalé par LUS=$(...), stderr visible).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         chemin = Path(tmp) / "config-resolue.json"
         chemin.write_text(contenu_fichier, encoding="utf-8")
@@ -165,11 +148,20 @@ def test_workflow_resout_la_config_avec_le_profil_run():
 
 def test_ordre_des_maillons_conserve():
     """La résolution (maillon 1) reste AVANT le conteneur de sonde (maillon 2)
-    — l'alignement est vérifié avant de dépenser un conteneur."""
+    — l'alignement est vérifié avant de dépenser un conteneur. (Lot 116 : la
+    sonde passe par `run --rm --no-deps -T` — stdin hérédoc, sans TTY — et la
+    valeur attendue atteint le conteneur PAR L'ENVIRONNEMENT, jamais
+    interpolée dans le source python.)"""
     texte = texte_workflow()
     resolution = texte.index("--profile run config --format json")
-    sonde = texte.index("run --rm --no-deps pipeline")
+    sonde = texte.index("run --rm --no-deps -T")
     assert resolution < sonde, "la résolution profilée doit précéder la sonde"
+    segment = texte[sonde: texte.index("PYPREUVE", sonde)]
+    assert '-e PARENT_ATTENDU="$PARENT"' in segment, (
+        "la valeur attendue passe par l'environnement du conteneur (plus aucun "
+        "échappement shell/f-string dans le source)"
+    )
+    assert "-T" in segment.split("pipeline")[0], "stdin hérédoc : run sans TTY"
 
 
 # --- 3. Plus jamais un KeyError brut : échecs NOMMÉS sur stderr --------------------
@@ -185,6 +177,13 @@ def test_plus_aucun_acces_brut_services_pipeline():
     assert "services vus : " in pas, "l'erreur liste les services réellement vus"
     assert "--profile run ;" in pas, "le remède nomme le profil à activer"
     assert "Preuve interrompue AVANT tout diagnostic" in pas, "le shell nomme l'interruption"
+    # Lot 116 : le remède est COMPLET — aucun artefact de troncature (le
+    # correctif tiers portait « la preuve app[...] », copié-collé coupé).
+    assert "la preuve app[...]" not in pas and "[...]" not in pas, (
+        "message de remède tronqué : un artefact de copie illisible n'a pas sa "
+        "place dans un diagnostic destiné à l'opérateur"
+    )
+    assert "peut-être été renommé" in pas, "la fin du remède (renommage possible) est lisible"
 
 
 def test_les_diagnostics_passent_par_stderr_pas_par_stdout_capture():
@@ -254,25 +253,32 @@ def test_bloc_config_resolue_lie_les_deux_valeurs():
     assert r.stderr == "", "aucun diagnostic superflu sur le chemin de succès"
 
 
-# --- 4. Le remède du maillon 2 imprime la commande EXACTE --------------------------
+# --- 4. Le remède : diagnostics hôte imprimés, commande copiable -------------------
 
 
 def test_remede_placement_imprime_la_commande_docker_info_exacte():
-    """Le lot 113 tronquait le remède imprimé : la règle d'échappement des
-    f-strings (`{{` → `{`) rendait `{.CgroupVersion}` au lieu de
-    `{{.CgroupVersion}}` — la commande à copier était cassée. Le rendu réel
-    (règle des f-strings appliquée au littéral du workflow) vaut maintenant la
-    commande complète, copiable telle quelle."""
+    """Le lot 113 tronquait le remède imprimé ; le lot 114 verrouillait la
+    commande copiable dans le message du maillon 2. Lot 116 : le remède vit
+    dans diagnostics_hote() (shell) — appelé sur TOUT échec de la sonde AVANT
+    l'annotation ::error:: — et la commande docker info y est COPIABLE TELLE
+    QUEL (chaîne shell simple-quotée : plus aucune règle d'échappement f-string
+    en jeu). Le corps du maillon 2 doit en outre COMPILER tel qu'exécuté."""
     pas = texte_pas_preuve()
-    corps = debash(blocs_python(pas)[1])
-    compile(corps, "<lot114 maillon 2>", "exec")
-    i = corps.index("ECHEC PLACEMENT")
-    segment = corps[i: corps.index('")', i) + 1]
-    depart = segment.index('docker info --format "')
-    brut = segment[depart + len('docker info --format "'): segment.index('"', depart + len('docker info --format "'))]
-    rendu = brut.replace("{{", "{").replace("}}", "}")
-    assert rendu == "{{.CgroupDriver}} {{.CgroupVersion}}", (
-        f"le remède imprimé doit être copiable tel quel, rendu actuel : {rendu}"
+    compile(bloc_maillon_2(), "<lot116 maillon 2>", "exec")
+    corps_diagnostique = pas[pas.index("diagnostics_hote() {"): pas.index('echo "::endgroup::"')]
+    commande = "docker info --format 'pilote={{.CgroupDriver}} version={{.CgroupVersion}}'"
+    assert commande in corps_diagnostique, (
+        "la commande affichée doit être copiable telle quelle (chaîne shell "
+        f"simple-quotée, aucun échappement en jeu) — attendu : {commande}"
+    )
+    # Appelé sur le chemin d'échec, avant les annotations nommées par maillon.
+    fin_sonde = pas.index("PYPREUVE\n")
+    suite = pas[fin_sonde:]
+    assert "diagnostics_hote" in suite.split("case \"$code\" in")[0], (
+        "diagnostics_hote est appelé AVANT le verdict par maillon (branche else)"
+    )
+    assert suite.index("diagnostics_hote") < suite.index("::error::Attach cgroup impossible"), (
+        "diagnostics_hote doit être appelé AVANT l'annotation ::error::"
     )
 
 
@@ -281,7 +287,8 @@ def test_remede_placement_imprime_la_commande_docker_info_exacte():
 
 def test_contrats_lot112_113_intacts():
     """Le correctif ne retire rien : diagnostics du constat conservés,
-    opt-out toujours interdit, le maillon 2 garde son exit 3 nommé."""
+    opt-out toujours interdit, le maillon 2 garde son code de placement nommé
+    (exit 3 — forme PAR MAILLON lot 117 : placement 3 → possession 4 → attach 1)."""
     texte = texte_workflow()
     code = "\n".join(ligne for ligne in texte.splitlines() if not ligne.strip().startswith("#"))
     assert "PIPELINE_CGROUP_REQUIRED=false" not in code, "aucun opt-out silencieux, toujours"
@@ -289,4 +296,4 @@ def test_contrats_lot112_113_intacts():
     assert "docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}'" in texte
     assert "CGROUP_DELEGUE désignent le MÊME sous-arbre" in texte
     assert "cat /proc/1/cgroup" in texte
-    assert "raise SystemExit(3)" in texte, "l'échec de placement reste nommé exit 3"
+    assert "raise SystemExit(3)" in texte, "l'échec de placement reste nommé exit 3 (par maillon)"

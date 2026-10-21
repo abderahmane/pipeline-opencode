@@ -20,7 +20,9 @@ VÉRIFIAIT rien de tout cela.
 
 Fermeture (lot 113) : le démon place lui-même tous les conteneurs dans le
 sous-arbre (cgroup-parent dans /etc/docker/daemon.json + redémarrage docker),
-la slice est matérialisée (systemctl start) PUIS re-chownée, la preuve
+la slice est matérialisée PUIS re-chownée (depuis le lot 115 : matérialisation
+DURABLE par un gardien systemd-run --slice + vérification de possession par
+stat — le réalignement du présent repro suit ce contrat), la preuve
 verrouille trois maillons (alignement résolu par compose via
 `docker compose config --format json` stdlib ; placement RÉEL —
 /proc/self/cgroup doit montrer 0::/opencode-agent.slice/..., uid du montage
@@ -136,6 +138,10 @@ def main() -> int:
     )
 
     # 4. CHOWN-AVANT-MATÉRIALISATION ---------------------------------------
+    # (Réaligné lot 115 : la matérialisation fragile « systemctl start » sur
+    # une slice est REMPLACÉE par le gardien durable systemd-run --slice —
+    # cf. repro_lot115 — le chown court toujours APRÈS matérialisation et est
+    # maintenant VÉRIFIÉ par lecture.)
     dans_recette = False
     recette = ""
     for ligne in makefile.splitlines():
@@ -147,16 +153,18 @@ def main() -> int:
                 break
             recette += ligne + "\n"
     materia_absente = (
-        "sudo systemctl start opencode-agent.slice" not in workflow
-        or "sudo systemctl start" not in recette
+        "systemd-run --unit=opencode-agent-keeper" not in workflow
+        or "systemd-run --unit=opencode-agent-keeper" not in recette
+        or "sudo stat -c %u" not in recette
     )
     constat(
         "CHOWN-AVANT-MATÉRIALISATION",
         materia_absente,
         "le chown ne court qu'avant toute matérialisation de la slice (aucun "
-        "systemctl start opencode-agent.slice, aucun re-chown après) : si "
-        "systemd retouche la slice au premier scope créé dedans, rien ne "
-        "rétablit l'état vu par l'attach (workflow ET make cgroup-setup)",
+        "gardien systemd-run --slice dans le workflow ni make cgroup-setup, "
+        "aucune vérification de possession par stat) : si systemd retouche la "
+        "slice au premier scope créé dedans, rien ne rétablit l'état vu par "
+        "l'attach (workflow ET make cgroup-setup)",
     )
 
     # 5. REMÈDE-SANS-GESTE ---------------------------------------------------

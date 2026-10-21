@@ -51,6 +51,20 @@ ENV_EXAMPLE = REPO / ".env.example"
 SECRETS_ENV = {"GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON"}
 INPUTS_ENV = {"ISSUE_INPUT", "RESUME_INPUT", "DRY_RUN_INPUT"}
 
+# Lot 116 (fusion du correctif opérateur, run réel) : variables
+# d'INFRASTRUCTURE du job — consommées par l'INTERPOLATION compose
+# (cgroup_parent et montage /sys/fs/cgroup des docker-compose, `${VAR:-défaut}`)
+# et par les étapes du workflow elles-mêmes (chemins workspace d'opencode),
+# JAMAIS par le code du pipeline : ce ne sont pas des réglages du pipeline
+# (pas de ligne .env, pas d'entrée .env.example — les défauts locaux vivent
+# dans les compose). La garde de dérive reste entière pour tout le reste.
+INFRA_ENV = {
+    "CGROUP_PARENT",         # compose : cgroup_parent du service (surcharge job)
+    "CGROUP_DELEGUE",        # compose : source du montage /sys/fs/cgroup
+    "OPENCODE_AUTH_DIR",     # étape « Prépare les chemins OpenCode » + compose
+    "OPENCODE_CONFIG_HOME",  # étape « Prépare les chemins OpenCode » + compose
+}
+
 # Défauts du workflow `${{ vars.X || 'défaut' }}` — le contrat lot 101 :
 # défauts du CODE (config.py / .env.example) SAUF deux choix explicites de CE
 # workflow (MODEL_PROBE_ENABLED=true : échec tôt ; RUN_BUDGET_TOTAL_SEC=
@@ -282,10 +296,11 @@ def _execute(script: str, dossier: Path, env: dict[str, str]) -> subprocess.Comp
 
 
 def test_garde_derive_toute_variable_env_documentee_et_lue(workflow):
-    """Toute variable passée dans `env:` du job (hors secrets et *_INPUT)
-    est documentée dans .env.example ET lue par le code (config.py ou autre
-    module). Une variable exposée et orpheline = dérive (le workflow écrit
-    ce que personne ne lit, ou l'inverse)."""
+    """Toute variable passée dans `env:` du job (hors secrets, *_INPUT et
+    INFRA_ENV lot 116 — interpolation compose et chemins workspace, jamais
+    lues par le code) est documentée dans .env.example ET lue par le code
+    (config.py ou autre module). Une variable exposée et orpheline = dérive
+    (le workflow écrit ce que personne ne lit, ou l'inverse)."""
     code = "\n".join(
         p.read_text(encoding="utf-8")
         for p in (REPO / "opencode_pipeline").glob("*.py")
@@ -293,7 +308,7 @@ def test_garde_derive_toute_variable_env_documentee_et_lue(workflow):
     exemple = ENV_EXAMPLE.read_text(encoding="utf-8")
     manquantes = []
     for nom in env_job(workflow):
-        if nom in SECRETS_ENV or nom.endswith("_INPUT"):
+        if nom in SECRETS_ENV or nom.endswith("_INPUT") or nom in INFRA_ENV:
             continue
         if nom not in DEFAUTS_WORKFLOW:
             manquantes.append(f"{nom} : absente du contrat lot 101 (DEFAUTS_WORKFLOW)")

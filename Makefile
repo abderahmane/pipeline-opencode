@@ -107,8 +107,21 @@ cgroup-setup:
 	sudo mkdir -p "$$delegue"; \
 	echo "+cpu +memory +pids" | sudo tee "$$root/cgroup.subtree_control" > /dev/null || true; \
 	echo "+cpu +memory +pids" | sudo tee "$$delegue/cgroup.subtree_control" > /dev/null || true; \
-	sudo systemctl start "$$(basename "$$delegue")" 2>/dev/null || true; \
+	if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
+	  sudo systemd-run --unit=opencode-agent-keeper --slice="$$(basename "$$delegue")" sleep infinity 2>/dev/null \
+	    && echo "gardien de slice actif (opencode-agent-keeper) — matérialisation durable (systemd ne recycle pas une slice peuplée)" \
+	    || echo "gardien non démarré (déjà actif ?) — la vérification de possession ci-dessous reste bloquante"; \
+	else \
+	  echo "systemd absent — pas de gardien ; la vérification de possession ci-dessous reste bloquante"; \
+	fi; \
 	sudo chown -R 1000:1000 "$$delegue"; \
+	uid_dir=$$(sudo stat -c %u "$$delegue" 2>/dev/null || echo '?'); \
+	uid_procs=$$(sudo stat -c %u "$$delegue/cgroup.procs" 2>/dev/null || echo '?'); \
+	echo "possession (lot 115) : $$delegue uid=$$uid_dir, cgroup.procs uid=$$uid_procs (attendu : 1000)"; \
+	if [ "$$uid_dir" != "1000" ] || [ "$$uid_procs" != "1000" ]; then \
+	  echo "ECHEC : le sous-arbre $$delegue n'appartient pas à l'UID du conteneur après chown (uid=$$uid_dir, cgroup.procs uid=$$uid_procs) — l'attach cgroup sera refusé dans le conteneur (ancêtre commun non possédé, EACCES garanti) : vérifiez le gardien (systemctl status opencode-agent-keeper) et re-posez le chown" >&2; \
+	  exit 1; \
+	fi; \
 	echo "contrôleurs racine : $$(cat $$root/cgroup.subtree_control 2>/dev/null) — sous-arbre : $$(cat $$delegue/cgroup.subtree_control 2>/dev/null)"; \
 	echo "alignement compose : cgroup_parent=$${CGROUP_PARENT:-opencode-agent.slice} et CGROUP_DELEGUE=$$delegue doivent désigner le MÊME sous-arbre (lot 112 : le conteneur vit DANS le sous-arbre, l'ancêtre commun d'un attach est chowné 1000)"; \
 	echo "placement (lot 113) : dans le conteneur, cat /proc/self/cgroup doit montrer .../$$(basename "$$delegue")/... — sinon cgroup_parent n'est pas appliqué au conteneur : docker info pour le pilote, cgroup-parent=$$(basename "$$delegue") dans /etc/docker/daemon.json (redémarrer docker)"; \

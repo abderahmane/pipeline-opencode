@@ -59,6 +59,18 @@ lit /proc/self/cgroup (0::/…), les messages d'échec l'affichent avec la rési
 attendue (.../opencode-agent.slice/...) et nomment le remède d'infrastructure
 (cgroup-parent dans /etc/docker/daemon.json — le démon place LUI-MÊME tous les
 conteneurs dans le sous-arbre, indépendamment du support de cgroup_parent par compose).
+
+Lot 115 (constat du troisième run réel — pipeline #14 : la preuve ferme toujours le
+run, refus fail-closed, message d'annotation STATIQUE identique pour les exits 3 et 1 —
+indiscernable depuis les seules annotations) : deux maillons restaient non garantis —
+le chown posé en préparation peut être perdu avant la sonde (~15 min de build :
+systemd matérialise la slice au PREMIER scope créé dedans et peut recycler une slice
+redevenue vide), et la propriété du montage n'était qu'AFFICHÉE par la sonde du
+workflow, jamais REFUSÉE. Ici : `possession()` rend la possession (uid/gid/mode)
+d'un chemin cgroup lisible dans les diagnostics, `possession_montage()` REFUSE un
+montage qui n'appartient pas à l'UID du conteneur (avec le remède), et les détails
+d'échec de readiness()/attach() portent la possession constatée — un « attach refusé »
+avec mkdir OK désigne sans ambiguïté un ancêtre commun non possédé.
 """
 from __future__ import annotations
 
@@ -69,6 +81,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +165,60 @@ def cgroup_soi(texte: str | None = None) -> str:
     return "(illisible)"
 
 
+def possession(chemin: Path | str) -> str:
+    """Lot 115 : la possession (uid/gid/mode) d'un chemin cgroup, pour les
+    diagnostics — « attach refusé » avec mkdir OK = ancêtre commun non possédé :
+    le message AFFICHE la possession constatée au lieu de laisser l'opérateur
+    deviner. Illisible : nommé (« stat impossible »), jamais muet."""
+    try:
+        st = os.stat(chemin)
+    except OSError as exc:
+        return f"{chemin} (stat impossible : {type(exc).__name__}: {exc})"
+    return f"{chemin} uid={st.st_uid} gid={st.st_gid} mode={st.st_mode & 0o7777:04o}"
+
+
+def possession_montage(
+    racine: Path | str,
+    attendu: int = 1000,
+    stat_fn: Callable[[Path | str], Any] | None = None,
+) -> tuple[bool, str]:
+    """Lot 115 : le sous-arbre monté dans le conteneur appartient-il à l'UID du
+    conteneur ? (prêt, message) — le lot 113 AFFICHAIT la propriété du montage
+    sans la faire respecter : un montage root-owned laisse mkdir réussir dans
+    certains cas mais refuse la migration (ancêtre commun non possédé, EACCES
+    garanti) — ici la possession est REFUSÉE avec le remède AVANT la sonde.
+    `stat_fn` injectable pour les tests (aucune dépendance à un cgroup réel) ;
+    racine illisible : nommé (« montage absent ou vide »), jamais muet."""
+    lire: Callable[[Path | str], Any] | None = stat_fn
+    try:
+        if lire is not None:
+            st = lire(racine)
+            stp = lire(Path(racine) / "cgroup.procs")
+        else:
+            st = os.stat(racine)
+            stp = os.stat(Path(racine) / "cgroup.procs")
+    except OSError as exc:
+        return False, (
+            f"propriété du montage : {racine} illisible ({type(exc).__name__}: {exc}) — le montage "
+            "du sous-arbre délégué est absent ou vide : vérifiez CGROUP_DELEGUE et le montage "
+            "/sys/fs/cgroup des compose (make cgroup-setup fait le geste côté hôte)"
+        )
+    ligne = (
+        f"propriété du montage : {racine} uid={st.st_uid}, cgroup.procs uid={stp.st_uid} "
+        f"(attendu : {attendu})"
+    )
+    if st.st_uid != attendu or stp.st_uid != attendu:
+        return False, (
+            ligne
+            + " — REFUSÉE : le sous-arbre monté n'appartient pas à l'UID du conteneur — le chown "
+            "posé en préparation a été PERDU (matérialisation systemd de la slice, recyclage "
+            "d'une slice redevenue vide) : re-poser le chown côté hôte (make cgroup-setup fait "
+            "le geste) et relancer ; sans possession de l'ancêtre commun, l'attach est refusé "
+            "(EACCES garanti)"
+        )
+    return True, ligne
+
+
 def readiness(environ: dict[str, str] | None = None) -> tuple[bool, str]:
     """(prêt, détail) : le confinement est-il utilisable POUR UNE COMMANDE DE L'AGENT ?
 
@@ -191,7 +258,8 @@ def readiness(environ: dict[str, str] | None = None) -> tuple[bool, str]:
             f"création du sous-groupe refusée sous {root} ({type(exc).__name__}: {exc}) : "
             "le sous-arbre délégué n'appartient pas à l'UID du conteneur — chown 1000:1000 "
             "côté hôte (make cgroup-setup fait le geste, cf. docker-compose.agent.yml), ou "
-            "PIPELINE_CGROUP_REQUIRED=false en le sachant"
+            "PIPELINE_CGROUP_REQUIRED=false en le sachant — possession constatée : "
+            f"{possession(root)}, {possession(root / 'cgroup.procs')}"
         )
     return _probe_attach(root, path)
 
@@ -238,6 +306,8 @@ def _probe_attach(root: Path, path: Path) -> tuple[bool, str]:
                 ".../opencode-agent.slice/... : sinon cgroup_parent n'est pas appliqué au conteneur "
                 "(vérifiez le pilote : docker info ; posez cgroup-parent dans /etc/docker/daemon.json, "
                 "le démon place lui-même tous les conteneurs dans le sous-arbre — cf. make cgroup-setup) ; "
+                f"possession constatée du montage : {possession(root)}, {possession(root / 'cgroup.procs')} "
+                "(uid autre que 1000 = chown perdu : re-poser make cgroup-setup côté hôte) ; "
                 "faites vivre le conteneur DANS le sous-arbre délégué (cgroup_parent: opencode-agent.slice "
                 "des deux docker-compose, montage CGROUP_DELEGUE du MÊME sous-arbre, make cgroup-setup "
                 "fait le geste), ou posez PIPELINE_CGROUP_REQUIRED=false en le sachant"
@@ -292,8 +362,11 @@ class RunCgroup:
                 "probablement hors du sous-arbre délégué (cf. cgroup_parent des docker-compose) — "
                 "cgroup du processus (d'après /proc/self/cgroup) : 0::%s ; s'il ne montre pas "
                 ".../opencode-agent.slice/..., cgroup_parent n'est pas appliqué au conteneur "
-                "(docker info pour le pilote ; cgroup-parent dans /etc/docker/daemon.json)",
+                "(docker info pour le pilote ; cgroup-parent dans /etc/docker/daemon.json) ; "
+                "possession constatée du montage : %s, %s (uid autre que 1000 = chown perdu : "
+                "re-poser make cgroup-setup côté hôte)",
                 pid, self.path, exc.errno, exc.strerror, cgroup_soi(),
+                possession(self.path.parent), possession(self.path.parent / "cgroup.procs"),
             )
             return False
 

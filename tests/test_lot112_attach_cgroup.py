@@ -302,14 +302,21 @@ def test_workflow_ne_pose_jamais_l_optout_et_prouve_l_attach():
     code = "\n".join(ligne for ligne in texte.splitlines() if not ligne.strip().startswith("#"))
     assert "PIPELINE_CGROUP_REQUIRED=false" not in code
     assert "sudo tee /sys/fs/cgroup/cgroup.subtree_control" in texte
-    assert "sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control" in texte, (
+    assert "sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control" in texte, (
         "les contrôleurs ne sont activés qu'à la racine : la distribution ne descend "
         "que d'un niveau par génération (lot 112)"
     )
-    assert "sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent.slice" in texte
+    assert "sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice" in texte
     assert "Preuve de l'attach cgroup réel" in texte
     assert "cgroups.readiness()" in texte, "la preuve doit exécuter la MÊME sonde que le précontrôle"
-    assert "opencode-agent.slice" in texte
+    # Lot 117 (fusion, fermeture prouvée au lot 116) : le nom de slice est
+    # SANS TIRET — systemd lit le tiret comme une HIÉRARCHIE (le conteneur
+    # vivait dans /opencode.slice/opencode-agent.slice/docker-<id>.scope
+    # alors que le répertoire chowné était /sys/fs/cgroup/opencode-agent.slice :
+    # un AUTRE cgroup, ancêtre commun racine → EACCES). Le job déclare la
+    # surcharge compose lui-même (CGROUP_PARENT/CGROUP_DELEGUE sans tiret).
+    assert "CGROUP_PARENT: opencodeagent.slice" in texte
+    assert "CGROUP_DELEGUE: /sys/fs/cgroup/opencodeagent.slice" in texte
 
 
 def test_makefile_cgroup_setup_active_les_controleurs_des_deux_niveaux():
@@ -329,4 +336,6 @@ def test_makefile_cgroup_setup_active_les_controleurs_des_deux_niveaux():
         "re-distribuer (règle « pas de processus dans un groupe interne »)"
     )
     assert "sudo chown -R 1000:1000" in recette
-    assert recette.count("exit 1") == 1   # garde lot 98 intacte : échec fermé avant tout sudo
+    # Deux refus fail-closed depuis le lot 115 : garde cgroup v1 (lot 98) +
+    # possession du sous-arbre après chown (lot 115).
+    assert recette.count("exit 1") == 2

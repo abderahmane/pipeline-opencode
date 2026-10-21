@@ -165,21 +165,37 @@ def test_workflow_le_demon_place_lui_meme_les_conteneurs():
     cgroup_parent — l'infrastructure tient SANS le support compose."""
     texte = WORKFLOW.read_text(encoding="utf-8")
     assert "/etc/docker/daemon.json" in texte
-    assert "cgroup-parent" in texte and "opencode-agent.slice" in texte
+    assert "cgroup-parent" in texte and "opencodeagent.slice" in texte
     assert "json" in texte and "pathlib" in texte  # fusion stdlib, pas de YAML tiers
     assert "systemctl restart docker" in texte
     # Aucune dépendance tierce pour la fusion JSON.
     assert "import yaml" not in texte
 
 
-def test_workflow_materialisation_puis_rechown_dans_le_bon_ordre():
-    """La matérialisation (systemctl start) précède le chown FINAL — le chown vu
-    par l'attach court après toute retouche systemd de la slice."""
+def test_workflow_materiaise_la_slice_avec_un_gardien_puis_rechowne():
+    """Lot 113 : le chown FINAL court après matérialisation — si systemd
+    retouche la slice au premier scope créé dedans, l'état vu par l'attach
+    reste garanti 1000:1000. Lot 115 : la matérialisation est DURABLE — un
+    gardien (systemd-run --slice) peuple la slice pour tout le job et le chown
+    est VÉRIFIÉ (stat lu en retour, refus fail-closed — cf.
+    test_lot115_possession_cgroup). Lot 117 (fusion) : le gardien REMPLACE la
+    matérialisation fragile (systemctl start) et la slice est SANS TIRET
+    (surcharge job opencodeagent.slice) ; la préparation porte le chown
+    initial ET le re-chown post-matérialisation (la preuve ré-affirme la
+    possession avec $PARENT, maillon 1 bis)."""
     texte = WORKFLOW.read_text(encoding="utf-8")
-    start = texte.index("sudo systemctl start opencode-agent.slice")
-    chown_finaux = [m.start() for m in re.finditer(r"sudo chown -R 1000:1000 /sys/fs/cgroup/opencode-agent\.slice", texte)]
-    assert len(chown_finaux) == 2, "deux chown attendus : avant (lot 112) et après matérialisation (lot 113)"
-    assert start < chown_finaux[1], "le re-chown doit venir APRÈS la matérialisation"
+    prep = texte[texte.index("Prépare le sous-arbre cgroup délégué"):]
+    prep = prep[: prep.index("\n      - name:")]
+    assert "systemd-run --unit=opencode-agent-keeper --slice=opencodeagent.slice" in prep
+    assert "sudo systemctl start" not in prep, "le gardien remplace la matérialisation fragile"
+    gardien = prep.index("systemd-run --unit=opencode-agent-keeper")
+    chown_finaux = [m.start() for m in re.finditer(r"^          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent\.slice$", prep, re.M)]
+    assert len(chown_finaux) == 2, (
+        "deux chown -R de préparation : initial (contrôleurs posés) puis "
+        "re-chown APRÈS matérialisation (lot 113) — la preuve ré-affirme la "
+        "possession avec $PARENT (maillon 1 bis, lot 115/117)"
+    )
+    assert gardien < chown_finaux[-1], "le re-chown doit venir APRÈS la matérialisation (gardien)"
 
 
 def test_workflow_prouve_l_alignement_resolu_avant_la_sonde():
@@ -190,7 +206,7 @@ def test_workflow_prouve_l_alignement_resolu_avant_la_sonde():
     refusée avec les deux valeurs."""
     texte = WORKFLOW.read_text(encoding="utf-8")
     alignement = texte.index("docker compose -f docker-compose.egress.yml --profile run config --format json")
-    sonde = texte.index("run --rm --no-deps pipeline")
+    sonde = texte.index("run --rm --no-deps")
     assert alignement < sonde, "l'alignement résolu doit être vérifié AVANT le conteneur de sonde"
     assert "ne désignent PAS le MÊME sous-arbre" in texte
     assert "::error::cgroup_parent" in texte
@@ -204,11 +220,18 @@ def test_workflow_sonde_prouve_le_placement_avant_readiness():
     texte = WORKFLOW.read_text(encoding="utf-8")
     placement = texte.index("/proc/self/cgroup")
     echec = texte.index("ECHEC PLACEMENT")
+    possession = texte.index("cgroups.possession_montage(")
     readiness = texte.index("cgroups.readiness()")
-    assert placement < echec < readiness, "le placement doit être prouvé AVANT la sonde readiness()"
+    assert placement < echec < possession < readiness, (
+        "ordre des maillons : placement PROUVÉ avant la possession (lot 115) "
+        "avant la sonde readiness() — lot 117 : verdicts par maillon (3 → 4 → 1)"
+    )
     assert "raise SystemExit(3)" in texte
-    assert "cgroup-parent" in texte.split("ECHEC PLACEMENT")[1].split("raise SystemExit(3)")[0], (
-        "l'échec de placement nomme le remède (daemon.json, lot 113)"
+    # Le remède du placement vit dans l'ANNOTATION du maillon (code 3) —
+    # daemon.json nommé, commande pilote copiable (lot 113, forme lot 117).
+    branche = texte.split("PLACEMENT REFUSÉ (code 3)")[1].split("exit 1")[0]
+    assert "cgroup-parent" in branche and "daemon.json" in branche, (
+        "l'annotation du placement nomme le remède (daemon.json, lot 113)"
     )
 
 
@@ -219,12 +242,12 @@ def test_workflow_diagnostics_du_constat_conserves_et_optout_interdit():
     assert "Attach cgroup impossible dans les conditions du conteneur" in texte
     assert "docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}'" in texte
     assert "CGROUP_DELEGUE désignent le MÊME sous-arbre" in texte
-    assert "cat /proc/1/cgroup" in texte and ".../opencode-agent.slice/..." in texte
+    assert "cat /proc/1/cgroup" in texte and ".../opencodeagent.slice/..." in texte
     code = "\n".join(ligne for ligne in texte.splitlines() if not ligne.strip().startswith("#"))
     assert "PIPELINE_CGROUP_REQUIRED=false" not in code
     # Contrats lot 112 conservés : contrôleurs aux deux niveaux + chown + sonde réelle.
     assert "sudo tee /sys/fs/cgroup/cgroup.subtree_control" in texte
-    assert "sudo tee /sys/fs/cgroup/opencode-agent.slice/cgroup.subtree_control" in texte
+    assert "sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control" in texte
     assert "Preuve de l'attach cgroup réel" in texte
 
 
@@ -245,9 +268,11 @@ def test_compose_contrat_lot112_intact():
 # --- 4. make cgroup-setup : matérialisation + re-chown + placement -------------------
 
 
-def test_makefile_materialise_rechowne_et_nomme_le_placement():
-    """La cible hôte fait le geste complet lot 113 : matérialisation AVANT le
-    chown, echo placement (cat /proc/self/cgroup + daemon.json)."""
+def test_makefile_materiaise_rechowne_verifie_et_nomme_le_placement():
+    """La cible hôte fait le geste complet : matérialisation DURABLE (gardien
+    lot 115) AVANT le chown, VÉRIFICATION fail-closed de la possession (stat
+    lu en retour, refus nommé), echo placement (cat /proc/self/cgroup +
+    daemon.json)."""
     texte = MAKEFILE.read_text(encoding="utf-8")
     lignes = texte.splitlines()
     debut = next(i for i, ligne in enumerate(lignes) if ligne.startswith("cgroup-setup:"))
@@ -255,10 +280,12 @@ def test_makefile_materialise_rechowne_et_nomme_le_placement():
     while fin < len(lignes) and lignes[fin].startswith("\t"):
         fin += 1
     recette = "\n".join(lignes[debut + 1:fin])
-    assert "sudo systemctl start" in recette
+    assert "systemd-run --unit=opencode-agent-keeper" in recette
+    assert "sudo systemctl start" not in recette, "matérialisation fragile remplacée (lot 115)"
     chowns = [m.start() for m in re.finditer(r"sudo chown -R 1000:1000", recette)]
     assert len(chowns) >= 1
-    start = recette.index("sudo systemctl start")
-    assert start < chowns[-1], "le chown final doit suivre la matérialisation (lot 113)"
+    assert recette.index("systemd-run --unit=opencode-agent-keeper") < chowns[-1], (
+        "le chown final doit suivre la matérialisation (gardien, lot 115)"
+    )
     assert "cat /proc/self/cgroup" in recette and "daemon.json" in recette
-    assert recette.count("exit 1") == 1   # garde lot 98 intacte
+    assert recette.count("exit 1") == 2   # garde cgroup v1 (lot 98) + possession (lot 115)

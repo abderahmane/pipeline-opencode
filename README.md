@@ -3608,6 +3608,129 @@ contenait pas le service.
 workflow, pousser main et observer le prochain run réel (la preuve doit
 désormais atteindre l'alignement, puis le placement, puis la sonde).
 
+
+## La possession du sous-arbre cgroup est ré-affirmée, vérifiée et refusée (lot 115)
+
+Constat (runner GitHub, troisième cycle réel — pipeline #14) : la preuve de
+l'attach ferme toujours le run (« Process completed with exit code 1 »,
+annotation « Attach cgroup impossible ... (bloquant sécurité n°4) »). Le lot
+114 a prouvé sa valeur (le KeyError est mort, la preuve atteint ses
+diagnostics) mais l'échec reste indiscernable depuis les seules annotations,
+et deux maillons n'étaient pas garantis.
+
+- **Annotations par maillon** : le message « ::error:: » de l'étape de preuve
+  était STATIQUE — identique pour l'exit 3 (placement) et l'exit 1 (attach) —
+  l'annotation seule ne disait pas QUEL maillon avait refusé. Depuis le lot
+  115, chaque échec porte son maillon : PLACEMENT REFUSÉ (code 3), POSSESSION
+  DU MONTAGE REFUSÉE (code 4), Attach cgroup impossible (code 1), code
+  inattendu (infrastructure) — et le succès est nommé aussi (« Preuve
+  complète (lot 115) : alignement résolu, placement réel, possession du
+  montage, attach réel — filet opérationnel »).
+- **Chown perdu entre préparation et preuve** : le chown posé en préparation
+  pouvait être perdu avant la sonde (~15 min de build : systemd matérialise
+  la slice au PREMIER scope créé dedans et peut recycler une slice redevenue
+  vide ; « systemctl start » sur une slice n'est pas une matérialisation
+  durable). La préparation matérialise désormais la slice DURABLEMENT avec un
+  gardien (`systemd-run --unit=opencode-agent-keeper --slice=opencode-agent.slice`,
+  une slice peuplée n'est pas recyclée), puis pose contrôleurs + chown, puis
+  VÉRIFIE par lecture (stat) et refuse (fail-closed) si le sous-arbre
+  n'appartient pas à 1000 ; l'étape de preuve RÉ-AFFIRME le chown (répertoire
+  + cgroup.procs) et le re-vérifie juste avant la sonde (maillon 1 bis).
+- **La propriété du montage est REFUSÉE, plus affichée** : le lot 113
+  affichait « propriété du montage : ... (attendu : 1000) » sans le faire
+  respecter. La sonde appelle désormais `cgroups.possession_montage()` sur
+  `PIPELINE_CGROUP_ROOT` (la même racine que le code du pipeline) et sort en
+  exit 4 nommé si la racine ou `cgroup.procs` n'appartient pas à 1000 — le
+  remède nomme `make cgroup-setup` et le gardien, JAMAIS l'opt-out (un défaut
+  de possession est une défaillance d'infrastructure, pas une décision
+  d'opérateur).
+- **Diagnostics enrichis** : `cgroups.possession()` rend la possession
+  (uid/gid/mode) d'un chemin cgroup ; les détails d'échec de
+  `readiness()`/`attach()` portent la possession constatée du montage — un
+  « attach refusé » avec mkdir OK désigne sans ambiguïté un ancêtre commun
+  non possédé. `make cgroup-setup` fait le même geste côté hôte (gardien +
+  chown + vérification fail-closed).
+- **Tests** : `tests/test_lot115_possession_cgroup.py` (15 hermétiques —
+  possession/possession_montage avec `stat_fn` injecté, bloc embarqué extrait
+  POUR DE VRAI du YAML puis exécuté avec le module cgroups simulé : possession
+  refusée → exit 4 et readiness() non appelée, possession acceptée → ordre
+  possession PUIS sonde et exit 0, placement devant possession → exit 3 ;
+  gardes : maillon 1 bis avant la sonde, gardien AVANT le chown AVANT la
+  vérification, message statique MORT, refus par maillon, opt-out interdit,
+  contrats lot 112/113/114 intacts). Repro opérateur :
+  `scripts/repro_lot115_possession_cgroup.py` (5 constats —
+  MESSAGE-STATIQUE-INDISTINCTE / MONTAGE-AFFICHE-PAS-REFUSE /
+  CHOWN-PERDU-ENTRE-PREP-ET-SONDE / MATERIALIZATION-FRAGILE /
+  DETAIL-SANS-POSSESSION — 5/5 sur l'état lot 114, 0/5 après).
+
+**Geste opérateur** : rien à faire sur le runner — le correctif est dans le
+workflow, pousser main et observer le prochain run réel (les annotations
+nomment désormais le maillon exact en cas d'échec). Sur un hôte déjà déployé,
+relancer `make cgroup-setup` (gardien + chown + vérification) ;
+`systemctl status opencode-agent-keeper` doit montrer le gardien actif.
+## La fusion du workflow corrigé sur GitHub avec l'état lot 115 (lot 117)
+
+Constat : le lot 115 (possession cgroup) est appliqué chez l'opérateur et
+`.github/workflows/pipeline.yml` a été corrigé directement sur GitHub (avec
+Copilot, validé sur un run réel — « les configs sont bons »). La fusion prend
+le zip lot 115 comme référence et intègre le fichier GitHub pour toutes ses
+étapes (slice SANS TIRET surchargée au niveau du job, chemins opencode dans
+le workspace, preuve par heredocs quotés, diagnostics hôte sur tout échec).
+Au passage, la fermeture referme QUATRE régressions que la version Copilot
+portait (déjà prouvées au lot 116 de l'atelier, une fusion parallèle non
+reprise ici car l'opérateur vit sur sa lignée 115) et RÉ-APPLIQUE les
+garanties lot 115 que le fichier GitHub ne portait pas (il dérive d'un état
+antérieur au lot 115).
+
+- **Régressions refermées** : (1) le filtre d'auteurs de la sonde était
+  re-indenté DANS la boucle `for` du heredoc PYSONDE — filtrage cumulatif sur
+  ensembles PARTIELS : une issue appariée par une entrée ultérieure était
+  écartée pour toujours (sonde plus restrictive que l'autorité aval → heures
+  entières sautées) — parité lot 109 rétablie et exécutée en vrai sur les cas
+  de régression ; (2) la porte « Lance le pipeline » portait
+  `todo != 'resolve'` (toujours vrai : le step serait parti même quand la
+  sonde saute le run → job rouge chaque heure) — rétablie en `!= 'false'` ;
+  (3) le remède « service 'pipeline' ABSENT … » finissait par « la preuve
+  app[...] » (artefact de copier-coller) — remède complet restauré ; (4) le
+  secret OPENCODE_AUTH_JSON était interpolé dans un `sudo sh -c` (visible
+  dans /proc/<pid>/cmdline, contre la règle d'en-tête du workflow) —
+  écriture par builtin printf + fichier provisoire RUNNER_TEMP + `sudo
+  install`, zéro argv.
+- **Garanties lot 115 ré-appliquées sur la forme fusionnée** : le gardien
+  `opencode-agent-keeper` (systemd-run `--slice=opencodeagent.slice` — le
+  gardien REMPLACE la matérialisation fragile « systemctl start ») + la
+  VÉRIFICATION fail-closed du chown (stat lu en retour, ::error:: + exit 1)
+  à la préparation ; le maillon 1 bis (ré-affirmation du chown répertoire +
+  cgroup.procs puis lecture stat, refus nommé) juste avant la sonde ; la
+  sonde heredoc PYPREUVE appelle `cgroups.possession_montage()` sur
+  `PIPELINE_CGROUP_ROOT` et sort en exit 4 NOMMÉ (POSSESSION) entre le
+  placement (3) et l'attach (1) ; les annotations portent leur MAILLON et le
+  succès reste nommé (« Preuve complète (lot 115) »).
+- **Slice sans tiret, partout dans le job** : `CGROUP_PARENT:
+  opencodeagent.slice` + `CGROUP_DELEGUE: /sys/fs/cgroup/opencodeagent.slice`
+  — systemd lit le tiret d'un nom de slice comme une HIÉRARCHIE (le conteneur
+  vivait dans /opencode.slice/opencode-agent.slice/docker-<id>.scope pendant
+  que le répertoire chowné était /sys/fs/cgroup/opencode-agent.slice : un
+  AUTRE cgroup → ancêtre commun racine → EACCES). Les défauts LOCAUX des
+  compose restent inchangés : la surcharge du job l'emporte sur le runner.
+- **Tests** : tests/test_lot117_fusion_possession.py (8 hermétiques — le
+  filtre sonde est EXÉCUTÉ sur les cas de régression, une copie fidèle de la
+  régression prouve que ces cas la verrouillent, porte false, remède
+  complet, slice sans tiret + zéro usage opérationnel de l'ancien nom,
+  workspace + secret hors argv, gardien + vérification fail-closed, maillon
+  1 bis + possession exit 4 + annotations par maillon, heredocs compilés +
+  newline finale) ; les gardes 112/113/114/115/90/101 sont réalignés
+  GARANTIES INCHANGÉES ; scripts/repro_lot117_fusion_possession.py (755 — 6
+  constats : 6/6 AVANT sur le fichier opérateur posé sur la base, 0/6 APRÈS
+  fusion et sur le zip lot 115 pur).
+
+**Geste opérateur** : appliquer le patch ou extraire le zip, REMPLACER le
+`.github/workflows/pipeline.yml` de GitHub par la version fusionnée (toutes
+les corrections Copilot y sont conservées), pousser main — rien d'autre ; le
+prochain run réel doit traverser la preuve (alignement → placement →
+possession → attach) puis les issues.
+
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

@@ -92,6 +92,16 @@ def pas_preuve(workflow: str) -> str:
     return workflow[debut:fin]
 
 
+def bloc_heredoc(pas: str, nom: str) -> str:
+    """Lot 116 : le bloc passe par un hérédoc QUOTÉ (stdin) — délimiteur
+    quoté, aucun déséchappement bash, le corps YAML EST le source exécuté."""
+    marqueur = f"<< '{nom}'"
+    debut = pas.index(marqueur)
+    debut = pas.index("\n", debut) + 1
+    fin = pas.index(f"\n          {nom}\n", debut)
+    return textwrap.dedent(pas[debut:fin])
+
+
 def blocs_python(script: str) -> list[str]:
     blocs: list[str] = []
     lignes = script.splitlines()
@@ -136,6 +146,21 @@ def exec_bloc(corps: str, contenu: str) -> subprocess.CompletedProcess[str]:
         )
 
 
+def bloc_maillon(pas: str, numero: int) -> str:
+    """Le bloc du maillon demandé, quelle que soit la FORME de l'arbre :
+    hérédoc quoté (lot 116+) ou `python3 -c "…"` (lots 113-114) — le repro
+    reste fidèle sur les états antérieurs."""
+    if numero == 1:
+        try:
+            return bloc_heredoc(pas, "PYCONFIG")
+        except ValueError:
+            return blocs_python(pas)[0]
+    try:
+        return bloc_heredoc(pas, "PYPREUVE")
+    except ValueError:
+        return blocs_python(pas)[1]
+
+
 def main() -> int:
     workflow = lire(".github/workflows/pipeline.yml")
     compose = lire("docker-compose.egress.yml")
@@ -158,7 +183,7 @@ def main() -> int:
     )
 
     # 2. KEYERROR-BRUT ---------------------------------------------------------
-    bloc = blocs_python(pas)[0]
+    bloc = bloc_maillon(pas, 1)
     sans_pipeline = '{"name": "opencode-pipeline", "services": {"egress-proxy": {"image": "opencode-egress-proxy"}}}'
     r = exec_bloc(bloc, sans_pipeline)
     brut = r.returncode != 0 and ("KeyError" in r.stderr or "Traceback" in r.stderr)
@@ -174,18 +199,31 @@ def main() -> int:
     )
 
     # 3. REMÈDE-TRONQUÉ ---------------------------------------------------------
-    bloc2 = blocs_python(pas)[1]
-    i = bloc2.index("ECHEC PLACEMENT")
-    segment = bloc2[i: bloc2.index('")', i) + 1]
-    depart = segment.index('docker info --format "')
-    brut_remede = segment[depart + len('docker info --format "') : segment.index('"', depart + len('docker info --format "'))]
-    rendu = brut_remede.replace("{{", "{").replace("}}", "}")
+    # Lot 116 : le remède copiable vit dans diagnostics_hote() (SHELL, chaîne
+    # simple-quotée — plus aucune règle d'échappement f-string en jeu) ; sur
+    # les états ANTÉRIEURS (lots 113-114) il vit dans le message du maillon 2
+    # (f-string double-quotée — vulnérable à la règle `{{` → `{`). Le défaut
+    # est prouvé si AUCUNE des deux formes ne rend la commande exacte.
+    exacte_hote = "docker info --format 'pilote={{.CgroupDriver}} version={{.CgroupVersion}}'" in pas
+    rendu = ""
+    bloc2 = bloc_maillon(pas, 2)
+    if "ECHEC PLACEMENT" in bloc2:
+        i = bloc2.index("ECHEC PLACEMENT")
+        suite = bloc2[i:]
+        if 'docker info --format "' in suite and '")' in suite:
+            segment = suite[: suite.index('")', suite.index('docker info --format "')) + 2]
+            depart = segment.index('docker info --format "')
+            brut_remede = segment[depart + len('docker info --format "') : segment.index('"', depart + len('docker info --format "'))]
+            rendu = brut_remede.replace("{{", "{").replace("}}", "}")
+    remede_exact = exacte_hote or rendu == "{{.CgroupDriver}} {{.CgroupVersion}}"
     constat(
         "REMÈDE-TRONQUÉ",
-        rendu != "{{.CgroupDriver}} {{.CgroupVersion}}",
-        f"le remède imprimé par « ECHEC PLACEMENT » rend « docker info "
-        f'--format "{rendu}" » — la règle d\'échappement des f-strings ('
-        "`{{` → `{`) a mangé une accolade : la commande à copier est cassée",
+        not remede_exact,
+        f"la commande diagnostic n'est copiable nulle part : diagnostics_hote "
+        f"absent ou incorrect (exacte_hote={exacte_hote}) et le message « ECHEC "
+        f"PLACEMENT » rend « docker info --format \"{rendu or '(absent)'}\" » "
+        "— la règle d'échappement des f-strings (`{{` → `{`) a mangé une "
+        "accolade : la commande à copier est cassée",
     )
 
     print(f"\n{len(DEFAUTS)}/3 défauts prouvés")

@@ -79,6 +79,15 @@ CAS_PARITE = [
     ("id-numerique", [{"author": {"username": "renomme", "id": 7}}], "id:7", "true"),
     ("id-majuscule", [{"author": {"username": "x", "id": 9}}], "ID:9", "true"),
     ("mixte", [{"author": {"username": "bob", "id": 1}}, {"author": {"username": "eve", "id": 3}}], "Bob, @carole, id:7, id:1", "true"),
+    # Lot 116 — régression attrapée à la fusion : un correctif tiers
+    # re-indentait la définition d'autorise ET le filtre DANS la boucle for
+    # (filtrage cumulatif sur ensembles PARTIELS) : une issue appariée par une
+    # entrée ULTÉRIEURE était écartée pour toujours par une entrée antérieure.
+    # Les cas ci-dessus ne voyaient rien (l'auteur qui matche la PREMIÈRE
+    # entrée survit au filtrage partiel) ; ceux-ci échouent tant que le
+    # filtre n'est pas revenu HORS de la boucle (ensembles complets d'abord).
+    ("id-non-premiere-entree", [{"author": {"username": "eve", "id": 7}}], "alice, id:7", "true"),
+    ("nom-non-premiere-entree", [{"author": {"username": "zoe", "id": 9}}], "id:3, adam, Zoe", "true"),
     ("etranger-reste-dehors", [{"author": {"username": "eve", "id": 3}}], "BOB", "false"),
     ("sans-auteur", [{"author": None}], "bob", "false"),
     ("vide-contrat-lot103", [{"author": {"username": "bob", "id": 1}}], "", "true"),

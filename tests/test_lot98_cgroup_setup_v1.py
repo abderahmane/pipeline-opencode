@@ -135,8 +135,13 @@ def test_recette_echec_ferme_avant_toute_creation():
     branches = r.index("fi; \\") if "fi; \\" in r else exit_idx
     assert r.index("sudo mkdir") > exit_idx, "sudo serait atteint sur un hôte sans cgroup v2"
     assert r.index("sudo chown") > exit_idx, "sudo serait atteint sur un hôte sans cgroup v2"
-    # Un seul exit 1, APRÈS les deux branches : les deux chemins d'échec ferment.
-    assert r.count("exit 1") == 1, "un seul point d'échec fermé attendu (après les branches)"
+    # Un seul exit 1 AVANT tout sudo (les deux branches ferment) ; le lot 115
+    # ajoute un DEUXIÈME refus fermé APRÈS le chown (possession du sous-arbre,
+    # stat lu en retour) — le garde lot 98 reste le premier.
+    assert r.count("exit 1") == 2, (
+        "deux refus fermés : garde hôte sans cgroup v2 (lot 98) + possession (lot 115)"
+    )
+    assert r.rindex("exit 1") > r.index("sudo chown"), "le refus de possession suit le chown"
     assert branches <= exit_idx
 
 

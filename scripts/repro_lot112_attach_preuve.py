@@ -212,7 +212,8 @@ def main() -> int:
             "cgroup_parent:" in egress and "cgroup_parent:" in agent
             and "${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent.slice}:/sys/fs/cgroup:rw" in egress
             and "${CGROUP_DELEGUE:-/sys/fs/cgroup/opencode-agent.slice}:/sys/fs/cgroup:rw" in agent
-            and "opencode-agent.slice/cgroup.subtree_control" in workflow
+            and ("opencodeagent.slice/cgroup.subtree_control" in workflow  # lot 117 : slice SANS tiret (systemd fait du tiret une hiérarchie)
+             or "opencode-agent.slice/cgroup.subtree_control" in workflow)  # états lots 112-115 (forme à tiret)
             and "cgroups.readiness()" in workflow
         )
         constat(
