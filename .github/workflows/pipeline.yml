@@ -512,6 +512,7 @@ jobs:
           sudo chown 1000:1000 "$OPENCODE_AUTH_DIR/auth.json"
           sudo chmod 600 "$OPENCODE_AUTH_DIR/auth.json"
           echo "auth.json écrit ($(stat -c %s "$OPENCODE_AUTH_DIR/auth.json") octets, uid 1000, mode 600)."
+          echo "empreinte auth.json (12 premiers car. du SHA-256, à comparer avec le fichier local) : $(sudo sha256sum "$OPENCODE_AUTH_DIR/auth.json" | cut -c1-12)"
 
       - name: Clone les repos dans data/ (le pipeline ne clone JAMAIS lui-même)
         # Lot 110 — l'étape « Précontrôle (--check-config dans le réseau filtré) »
@@ -779,6 +780,23 @@ jobs:
       - name: Précontrôle (--check-config dans le réseau filtré)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: docker compose -f docker-compose.egress.yml run --rm pipeline python3 main.py --check-config
+
+      - name: Diagnostic IA (avant le run)
+        # Cause réelle derrière « Unexpected server error » : fournisseurs
+        # reconnus par opencode (noms seulement, jamais les clés) puis un appel
+        # du modèle avec logs, dans les conditions exactes du run (même image,
+        # même réseau filtré). Jamais bloquant. Relire la sortie avant de la
+        # partager : les logs peuvent contenir des détails de requête.
+        if: ${{ steps.sonde.outputs.todo != 'false' }}
+        continue-on-error: true
+        run: |
+          echo "::group::Fournisseurs reconnus par opencode"
+          docker compose -f docker-compose.egress.yml run --rm --no-deps pipeline opencode auth list 2>&1 | tail -20 || true
+          echo "::endgroup::"
+          echo "::group::Appel du modèle avec logs"
+          docker compose -f docker-compose.egress.yml run --rm pipeline \
+            opencode run --print-logs -m "$MODEL_DEV" "réponds : ok" 2>&1 | tail -60 || true
+          echo "::endgroup::"
 
       - name: Lance le pipeline (issues status::todo → MR testées)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
