@@ -3731,6 +3731,37 @@ prochain run réel doit traverser la preuve (alignement → placement →
 possession → attach) puis les issues.
 
 
+## Les outils ECC de l'image trouvent @opencode-ai/plugin (lot 118)
+
+**Constat (run GitHub Actions, mode mono-conteneur)** : la « Sonde de modèle » et les
+tâches échouent en ~3 s avec `UnknownError / Unexpected server error`. Le diagnostic
+`opencode run --print-logs` montre la vraie cause, AVANT tout appel de modèle :
+`ResolveMessage: Cannot find module '@opencode-ai/plugin/tool' from
+/opt/ecc/opencode/tools/check-coverage.ts` (session morte à `loop step=0`). Ce n'est ni
+le fournisseur, ni l'authentification, ni le modèle.
+
+**Cause** : les outils ECC (`tools/*.ts`) importent `@opencode-ai/plugin`.
+`ecc-install` dépose `package.json` et `package-lock.json` dans `$OPENCODE_CONFIG_DIR`
+(`/opt/ecc/opencode`) mais n'installe PAS `node_modules`, et au runtime opencode ne peut
+pas l'installer (dossier root, conteneur `--read-only`). En mode agent, le dossier hôte
+monté sur `/opt/ecc/opencode` (`docker-compose.agent.yml`) contenait déjà `node_modules`
+(installé par vos propres lancements d'opencode) : le défaut restait invisible hors de ce
+montage — il n'apparaît que dans l'image seule (mono-conteneur, runner GitHub).
+
+**Correctif** : le Dockerfile installe les dépendances AU BUILD, depuis le lockfile de
+RÉFÉRENCE livré par le paquet `ecc-universal` (déjà figé par
+`docker/npm-tools/package-lock.json`) : `cmp` refuse un `package-lock.json` de la config qui
+en diffère, `npm ci --ignore-scripts` vérifie l'empreinte de chaque archive. Les
+dépendances vivent dans `/opt/ecc/deps` (root, lecture seule pour l'agent) ;
+`$OPENCODE_CONFIG_DIR/node_modules` n'en est qu'un lien (la config scannée par AgentShield
+reste intacte, le contrôle `ECC_INTEGRITY_CHECK` ignore les liens). La résolution est
+prouvée au build (import réel depuis `tools/`) et au `make smoke` (échec fermé si le module
+manque, y compris avec un dossier hôte monté sans `node_modules`). Image sans ECC
+(`ECC_VERSION=` vide) : sans effet.
+
+**Geste opérateur** : reconstruire l'image (`make build`), puis `make smoke`. Version
+installée : celle du lockfile ECC de référence (voir `/opt/ecc/deps/package-lock.json`).
+
 ## Différences par rapport à la version n8n d'origine
 
 - **Pas de serveur n8n à faire tourner** : juste Python + Docker + cron/systemd.

@@ -90,6 +90,24 @@ def run_permission_probe(strict: bool = True) -> bool:
     return ok
 
 
+def _outils_importent_plugin(tools_dir: str) -> bool:
+    """Vrai si un outil TypeScript de la config ECC importe @opencode-ai/plugin."""
+    try:
+        names = os.listdir(tools_dir)
+    except OSError:
+        return False
+    for name in names:
+        if not name.endswith((".ts", ".js", ".mjs")):
+            continue
+        try:
+            with open(os.path.join(tools_dir, name), encoding="utf-8", errors="replace") as f:
+                if "@opencode-ai/plugin" in f.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if "--permissions" in args:
@@ -137,6 +155,25 @@ def main(argv: list[str] | None = None) -> int:
     ):
         ok &= check("config ECC : .gitignore attendu par opencode présent (conteneur durci)",
                     os.path.isfile(os.path.join(ecc_dir, ".gitignore")))
+
+    # Dépendances des outils ECC : les tools/*.ts importent @opencode-ai/plugin. Sans
+    # node_modules (non installé, ou dossier hôte monté sans lui), opencode meurt AVANT
+    # tout appel de modèle — « Cannot find module '@opencode-ai/plugin/tool' », puis
+    # « Unexpected server error » (constat réel, runner GitHub). L'image l'installe au
+    # build (Dockerfile) ; le smoke l'échoue fermé, import réel à l'appui. Ne joue que
+    # pour une config qui porte de vrais outils important le plugin.
+    tools_dir = os.path.join(ecc_dir, "tools") if ecc_dir else ""
+    if tools_dir and os.path.isdir(tools_dir) and _outils_importent_plugin(tools_dir):
+        ok &= check("config ECC : @opencode-ai/plugin installé (node_modules)",
+                    os.path.isfile(os.path.join(ecc_dir, "node_modules", "@opencode-ai", "plugin", "package.json")))
+        node = shutil.which("node")
+        if node:
+            proc = subprocess.run(
+                [node, "--input-type=module", "-e", "await import('@opencode-ai/plugin/tool')"],
+                cwd=tools_dir, capture_output=True, text=True, timeout=60,
+            )
+            ok &= check("config ECC : '@opencode-ai/plugin/tool' se résout depuis tools/ (import réel)",
+                        proc.returncode == 0)
 
     # Sans identité, `git commit` échoue en plein run (« Please tell me who you are »).
     ident = subprocess.run(["git", "var", "GIT_COMMITTER_IDENT"], capture_output=True, text=True)

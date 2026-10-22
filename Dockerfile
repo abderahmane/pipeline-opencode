@@ -135,6 +135,36 @@ RUN case "$ECC_SHIELD_BUILD" in strict|warn|off) ;; *) echo "ECC_SHIELD_BUILD in
       fi; \
     fi
 
+# --- Dépendances des outils ECC (@opencode-ai/plugin) -------------------------------------
+# Constat réel (runner GitHub, mode mono-conteneur, sans dossier ECC monté depuis l'hôte) :
+# opencode meurt AVANT tout appel de modèle — « Cannot find module
+# '@opencode-ai/plugin/tool' from /opt/ecc/opencode/tools/check-coverage.ts » (session
+# morte à loop step=0, puis « UnknownError / Unexpected server error », 3 s). Les outils
+# ECC (tools/*.ts) importent @opencode-ai/plugin ; ecc-install dépose package.json et
+# package-lock.json dans $OPENCODE_CONFIG_DIR mais n'installe PAS node_modules, et au
+# runtime opencode ne peut pas l'installer (dossier root, conteneur --read-only). En mode
+# agent le dossier hôte monté sur /opt/ecc/opencode (docker-compose.agent.yml) contenait
+# déjà node_modules : le défaut restait invisible hors de ce montage.
+# Correctif : installation AU BUILD, depuis le lockfile de RÉFÉRENCE livré par le paquet
+# ecc-universal (déjà figé par docker/npm-tools/package-lock.json : version + empreinte) ;
+# `cmp` refuse un package-lock.json de la config qui en diffère, `npm ci` vérifie
+# l'empreinte de chaque archive, scripts d'installation désactivés. Les dépendances vivent
+# dans /opt/ecc/deps (root, lecture seule pour l'agent) et $OPENCODE_CONFIG_DIR/node_modules
+# n'en est qu'un lien : la config scannée par AgentShield (étape précédente) reste intacte
+# et le contrôle d'intégrité ECC_INTEGRITY_CHECK ignore les liens. La résolution est
+# PROUVÉE au build (import réel depuis tools/) : un module introuvable échoue le build.
+# Image sans ECC : docker build --build-arg ECC_VERSION= . (étape sans effet).
+ENV ECC_REFERENCE_DIR=$NPM_TOOLS_DIR/node_modules/ecc-universal/.opencode
+RUN if [ -n "$ECC_VERSION" ]; then \
+      cmp "$ECC_REFERENCE_DIR/package-lock.json" "$OPENCODE_CONFIG_DIR/package-lock.json" \
+      && mkdir -p /opt/ecc/deps \
+      && cp "$OPENCODE_CONFIG_DIR/package.json" "$ECC_REFERENCE_DIR/package-lock.json" /opt/ecc/deps/ \
+      && (cd /opt/ecc/deps && npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/npm-cache-ecc) \
+      && rm -rf /tmp/npm-cache-ecc \
+      && ln -s /opt/ecc/deps/node_modules "$OPENCODE_CONFIG_DIR/node_modules" \
+      && (cd "$OPENCODE_CONFIG_DIR/tools" && node --input-type=module -e "await import('@opencode-ai/plugin/tool')"); \
+    fi
+
 # --- gitleaks (lot 15) : recherche de secrets dans le diff avant le push --------------------
 # Binaire Go statique (OK sur Alpine), archive officielle vérifiée par sha256. Changer de version :
 # reprendre les deux empreintes dans gitleaks_<version>_checksums.txt de la release GitHub.
