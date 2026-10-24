@@ -195,3 +195,46 @@ def test_chaine_doc():
         "## Issues Flutter dans GitHub Actions" in (REPO / "README.md").read_text(encoding="utf-8")
     for terme in ("GITLAB_REPOS_FLUTTER", "REPO_SCOPE_SKIP", "FLUTTER_SHA256_AMD64"):
         assert terme in readme
+
+
+# --- preuve cgroup : le résultat de la sonde doit décider du dénouement (constat réel du premier run Flutter) ----
+
+
+def _segment_preuve(workflow: str) -> str:
+    debut = workflow.index("          if docker compose ")
+    fin = workflow.index("\n      - name: Démarre le proxy egress", debut)
+    return textwrap.dedent(workflow[debut:fin].rstrip("\n") + "\n").replace("\n          ", "\n")
+
+
+@pytest.mark.parametrize("workflow", [PRINCIPAL, FLUTTER], ids=["pipeline", "pipeline-flutter"])
+def test_preuve_cgroup_pas_de_negation_inversee(workflow):
+    """Constat réel (run GitHub, service agent) : la sonde imprimait « attach vérifié … filet opérationnel » puis l'étape
+    échouait avec « Attach cgroup impossible ». Cause : `if ! docker compose run … ; then <succès> else <échec>` — la
+    négation inversait les branches (succès → else, `$?` = 1 ; échec du conteneur → « Preuve complète »)."""
+    assert "if ! docker compose" not in workflow
+    assert "          if docker compose " in workflow
+
+
+@pytest.mark.parametrize("workflow", [PRINCIPAL, FLUTTER], ids=["pipeline", "pipeline-flutter"])
+@pytest.mark.parametrize("code_sonde,attendu_ok,motif", [
+    (0, True, "Preuve complète"),
+    (1, False, "Attach cgroup impossible"),
+    (3, False, "PLACEMENT REFUSÉ"),
+    (4, False, "POSSESSION DU MONTAGE REFUSÉE"),
+    (7, False, "code 7 inattendu"),
+])
+def test_dénouement_de_la_preuve_rejoue_en_bash(workflow, code_sonde, attendu_ok, motif):
+    """Le dénouement réel de l'étape, rejoué avec un faux `docker` qui renvoie le code de la sonde."""
+    script = (
+        "set -e\n"
+        "docker() { cat > /dev/null; return \"$FAKE_CODE\"; }\n"
+        "diagnostics_hote() { echo DIAGNOSTICS; }\n"
+        "PARENT=opencodeagent.slice\nCOMPOSE_FILES='-f a.yml'\n"
+        + _segment_preuve(workflow)
+    )
+    proc = subprocess.run(["bash", "-c", script], env={**os.environ, "FAKE_CODE": str(code_sonde)},
+                          capture_output=True, text=True)
+    sortie = proc.stdout + proc.stderr
+    assert (proc.returncode == 0) is attendu_ok, sortie
+    assert motif in sortie, sortie
+    assert ("DIAGNOSTICS" in sortie) is (not attendu_ok)

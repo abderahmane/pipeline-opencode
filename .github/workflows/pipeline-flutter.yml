@@ -722,7 +722,7 @@ jobs:
             echo "::error::POSSESSION HÔTE REFUSÉE (lot 115) : le sous-arbre /sys/fs/cgroup/$PARENT n'appartient PAS à 1000 APRÈS re-chown (uid répertoire=$uid_dir, cgroup.procs uid=$uid_procs) — l'ancêtre commun d'un attach ne serait pas possédé, EACCES garanti. Diagnostics : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; gardien actif ? (systemctl status opencode-agent-keeper) ; make cgroup-setup côté hôte."
             exit 1
           fi
-          if ! docker compose $COMPOSE_FILES run --rm --no-deps -T \
+          if docker compose $COMPOSE_FILES run --rm --no-deps -T \
               -e PARENT_ATTENDU="$PARENT" agent python3 - << 'PYPREUVE'
           import os
           import sys
