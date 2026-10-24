@@ -266,6 +266,14 @@ class Config:
         default_factory=lambda: int(os.environ.get("PROVIDER_FAILURES_STOP", "3"))
     )
 
+    # Lot 121 : périmètre de repos d'un run. Faux (défaut) : une issue dont un label repo:: est absent de
+    # GITLAB_REPOS passe en status::error (comportement historique, filet contre une faute de frappe). Vrai :
+    # elle reste status::todo, ignorée par CE run — pour deux runs aux GITLAB_REPOS différents (ex. repos Alpine
+    # et repos Flutter, images distinctes) qui se partagent le même projet d'issues.
+    repo_scope_skip: bool = field(
+        default_factory=lambda: env_flags.env_bool("REPO_SCOPE_SKIP", False)
+    )
+
     # Lot 27 : E2E ciblé sur les tâches Angular, indépendant d'ECC/MCP.
     task_e2e_enabled: bool = field(
         default_factory=lambda: env_flags.env_bool("TASK_E2E_ENABLED", False)

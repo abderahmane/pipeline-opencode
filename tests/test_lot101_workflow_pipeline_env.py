@@ -104,6 +104,7 @@ DEFAUTS_WORKFLOW = {
     "ECC_USE_TDD_WORKFLOW": "true",
     "ECC_AGENTSHIELD_ENABLED": "false",
     "TASK_E2E_ENABLED": "false",
+    "REPO_SCOPE_SKIP": "false",   # lot 121
     "MR_DRAFT": "true",
     "PUBLISH_TEST_CHANGE_MODE": "additions",
     "LOG_LEVEL": "INFO",

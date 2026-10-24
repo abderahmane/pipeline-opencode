@@ -3731,6 +3731,37 @@ prochain run réel doit traverser la preuve (alignement → placement →
 possession → attach) puis les issues.
 
 
+## Issues Flutter dans GitHub Actions : le workflow `pipeline-flutter` (lot 121)
+
+Le workflow `pipeline` tourne dans l'image Alpine, où Flutter ne fonctionne pas (cf. lot 119). Les repos Flutter
+passent donc par un workflow jumeau, `.github/workflows/pipeline-flutter.yml`, en **mode agent** : le service
+`agent` est l'image Debian de `Dockerfile.agent-flutter` (`docker-compose.flutter.yml`), le service `pipeline` reste
+Alpine. Mêmes déclencheurs que `pipeline` : **20 h tous les jours** (toutes les issues `status::todo` des repos
+Flutter) ou **à la demande** depuis l'onglet Actions (toutes les issues, ou une seule avec `issue` = son numéro,
+`resume` et `dry_run` identiques). Même groupe de concurrence : jamais deux runs en même temps.
+
+Variables de dépôt à poser (Settings > Secrets and variables > Actions > Variables), en plus de celles de `pipeline` :
+
+| Variable | Valeur |
+|---|---|
+| `GITLAB_REPOS_FLUTTER` | repos Flutter, format `GITLAB_REPOS` (ex. `videos-short:flutter`). Vide : le run planifié est sauté en silence |
+| `FLUTTER_VERSION` | version stable (ex. `3.47.5`, celle de `flutter --version`) |
+| `FLUTTER_SHA256_AMD64` | champ `sha256` de cette version dans `releases_linux.json` |
+| `REPO_SCOPE_SKIP` | `true` (**à poser aussi pour `pipeline`**, cf. ci-dessous) |
+
+**Périmètre de repos (`REPO_SCOPE_SKIP`).** Les deux workflows lisent le même projet d'issues. Sans réglage, une issue
+dont un label `repo::` n'est pas dans `GITLAB_REPOS` passe en `status::error` : chaque workflow marquerait en erreur
+les issues de l'autre. Avec `REPO_SCOPE_SKIP=true` (déjà posé dans `pipeline-flutter`, variable de dépôt pour
+`pipeline`), ces issues restent `status::todo`, ignorées par le run courant ; la sonde GitLab applique la même
+règle, donc un run n'est pas payé pour des issues qui ne sont pas les siennes. Une issue sans label `repo::` reste
+refusée avec un message précis ; une issue mélangeant repos Flutter et non-Flutter n'est traitée par aucun run
+(avertissement) : la scinder. Défaut `false` : comportement historique inchangé.
+
+Le workflow amorce la config ECC de l'agent depuis l'image (le compose agent la monte en lecture seule), génère un
+jeton agent propre au run, prouve l'attach cgroup sur le service `agent` (confinement toujours obligatoire) et
+archive `pipeline-flutter-logs`. Limite : image Debian sans Java ni Chromium — pas de repo Spring/Angular ici.
+Le premier build télécharge le SDK (plusieurs minutes de runner facturées).
+
 ## Cron du workflow `pipeline` : une fois par jour à 20 h (lot 120)
 
 À la demande de l'opérateur, le workflow `pipeline` ne se déclenche plus chaque début d'heure mais **une fois par

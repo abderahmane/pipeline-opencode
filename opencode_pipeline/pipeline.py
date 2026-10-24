@@ -547,6 +547,13 @@ def _run_pipeline_locked(
             _safe("Notification des issues rejetées", _notify_rejected_issues, config, telegram, rejected)
             logger.info("[ÉTAPE] %d tâche(s) après filtre ALLOWED_AUTHORS (%d rejetée(s))", len(tasks), len(rejected))
 
+    out_of_scope: list[dict] = []
+    if local_task is None and config.repo_scope_skip:
+        tasks, out_of_scope = _split_by_repo_scope(config, tasks)
+        if out_of_scope:
+            logger.info("[PÉRIMÈTRE] %d tâche(s) hors des repos de ce run (GITLAB_REPOS=%s) laissée(s) status::todo : %s",
+                        len(out_of_scope), ",".join(config.repo_names()), [t["row_number"] for t in out_of_scope])
+
     if local_task is not None:
         batch = list(tasks)
         logger.info("[ÉTAPE] Lot sélectionné : 1 tâche fichier (repos %s)", local_task["Repo"])
@@ -557,6 +564,10 @@ def _run_pipeline_locked(
         batch = [t for t in tasks if t["row_number"] == target_issue]
         if not batch:
             message = _diagnose_target_issue(config, gitlab, target_issue, tasks, rejected)
+            if any(t["row_number"] == target_issue for t in out_of_scope):
+                message = (f"L'issue #{target_issue} concerne des repos hors de ce run "
+                           f"(GITLAB_REPOS={','.join(config.repo_names())}, REPO_SCOPE_SKIP=true) : "
+                           "lancer le workflow dont GITLAB_REPOS contient ses repos.")
             logger.error(message)
             _safe("Notification Telegram", telegram.send_message, config.telegram_chat_id, f"⚠️ *Tâche ciblée indisponible*\n{message}")
             return _blank_outcome("target_not_found")
@@ -1231,6 +1242,26 @@ def _run_task_guarded(repo_dir: Path, *args: Any, **kwargs: Any) -> tuple[int, s
 
 def _split_repos(value: str | None) -> list[str]:
     return [r.strip() for r in (value or "").split(",") if r.strip()]
+
+
+def _split_by_repo_scope(config: Config, tasks: list[dict]) -> tuple[list[dict], list[dict]]:
+    """REPO_SCOPE_SKIP : sépare les tâches dont TOUS les repos sont dans GITLAB_REPOS de celles dont au moins un
+    repo n'y est pas (laissées status::todo pour l'autre run). Une tâche sans label repo:: reste dans le lot : la
+    validation habituelle la refuse avec un message précis. Une tâche mixte (repos de deux périmètres) n'est
+    traitée par aucun run : avertissement explicite."""
+    known = set(config.repo_names())
+    inside: list[dict] = []
+    outside: list[dict] = []
+    for task in tasks:
+        repos = _split_repos(task.get("Repo"))
+        if not repos or all(r in known for r in repos):
+            inside.append(task)
+            continue
+        outside.append(task)
+        if any(r in known for r in repos):
+            logger.warning("[PÉRIMÈTRE] La tâche #%s mélange des repos de ce run et d'autres (%s) : aucun run séparé ne "
+                           "peut la traiter — scinder l'issue", task["row_number"], ", ".join(repos))
+    return inside, outside
 
 
 _REPO_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
