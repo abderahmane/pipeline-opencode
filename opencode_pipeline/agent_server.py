@@ -35,7 +35,7 @@ from .procgroup import enable_subreaper, run_in_process_group
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node"})
+ALLOWED_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node", "flutter", "dart"})
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_BODY = 1024 * 1024
 MIN_TOKEN_LEN = 32
@@ -393,7 +393,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "jeton invalide"})
         if not self._read_complete():
             return self._reply(408, {"error": "délai de lecture dépassé"})
-        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium"}
+        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium", "flutter", "dart"}
         tools = {name: shutil.which(name) is not None for name in tool_names}
         browser = os.environ.get("CHROME_BIN", "").strip()
         tools["chromium"] = bool(

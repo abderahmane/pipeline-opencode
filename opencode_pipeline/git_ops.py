@@ -568,7 +568,7 @@ def create_or_checkout_branch(
 # Dossiers écartés où qu'ils soient dans l'arborescence...
 _UNWANTED_DIRS_ANYWHERE = frozenset({
     "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".angular",
-    ".gradle", ".venv", ".next", ".nuxt", ".parcel-cache",
+    ".gradle", ".venv", ".next", ".nuxt", ".parcel-cache", ".dart_tool",
 })
 # ... et seulement à la racine du repo (src/app/build/ peut être du vrai code).
 _UNWANTED_TOP_DIRS = frozenset({"dist", "build", "target", "coverage"})

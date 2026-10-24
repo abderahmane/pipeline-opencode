@@ -557,7 +557,7 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `TELEGRAM_CHAT_ID` | — | Chat où envoyer les notifications (vide = envoi désactivé) |
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
-| `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `docs`) |
+| `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs`) |
 | `GIT_DEFAULT_BRANCH` | `main` | Branche de base (pull/merge) et cible des MR, quand `GITLAB_REPOS` n'en précise pas |
 | `ALLOWED_AUTHORS` | *(vide = aucun filtre)* | Comptes GitLab (séparés par des virgules) dont les issues peuvent déclencher l'IA — voir « Sécurité » |
 | `SECURITY_PROFILE` | `dev` | Profil de sécurité : `dev` (protections affichées, non imposées), `test` (exige `DRY_RUN=true`), `production` (protections obligatoires vérifiées au démarrage, refus sinon) |
@@ -3731,6 +3731,16 @@ prochain run réel doit traverser la preuve (alignement → placement →
 possession → attach) puis les issues.
 
 
+## Cron du workflow `pipeline` : une fois par jour à 20 h (lot 120)
+
+À la demande de l'opérateur, le workflow `pipeline` ne se déclenche plus chaque début d'heure mais **une fois par
+jour à 20 h** : `0 20 * * *` (UTC ; Dakar est en GMT+0, 20 h locale = 20 h UTC). Cela remplace le cron horaire du
+lot 90 ; la sonde GitLab en tête de job est inchangée (un run sans issue `status::todo` s'arrête en quelques
+secondes). La minute pleine étant la plus congestionnée chez GitHub (schedules en « best effort »), un retard de
+quelques minutes est normal ; si cela gêne, décaler la minute (`7 20 * * *` pour 20 h 07). Pour traiter une issue
+sans attendre : `workflow_dispatch` depuis l'onglet Actions. Le changement ne prend effet qu'une fois
+`pipeline.yml` poussé sur la branche par défaut.
+
 ## Les outils ECC de l'image trouvent @opencode-ai/plugin (lot 118)
 
 **Constat (run GitHub Actions, mode mono-conteneur)** : la « Sonde de modèle » et les
@@ -3761,6 +3771,35 @@ manque, y compris avec un dossier hôte monté sans `node_modules`). Image sans 
 
 **Geste opérateur** : reconstruire l'image (`make build`), puis `make smoke`. Version
 installée : celle du lockfile ECC de référence (voir `/opt/ecc/deps/package-lock.json`).
+
+## Projets Flutter : `flutter test` (lot 119)
+
+`GITLAB_REPOS=videos-short:flutter` (format `nom:type[:branche]`). Pour un repo `flutter`, le pipeline lance
+`flutter pub get` (relancé seulement si `pubspec.yaml`/`pubspec.lock` changent ; une réparation automatique sur
+« Could not find package »), puis `flutter test --no-pub`, sans aucun secret. Pas d'émulateur ni de
+`integration_test`.
+
+**Image agent Debian dédiée.** Le SDK Flutter Linux est glibc. Sous Alpine (musl, même avec `gcompat`) les
+threads n'ont que 128 Ko de pile : `flutter test` échoue en « Stack Overflow » dès qu'un `MaterialApp` avec
+`Scaffold` se construit (constat réel, pile non réglable par `ulimit`). Le service `agent` utilise donc
+`Dockerfile.agent-flutter` (`node:24-trixie-slim` : node, git, python3, ripgrep, opencode, ECC, Flutter ; pas de
+Java/Maven/Chromium) ; le service `pipeline` reste sur l'image Alpine. Mêmes outils npm figés et mêmes ARG que
+l'image Alpine (un test refuse toute divergence).
+
+```
+FLUTTER_VERSION=<x.y.z> FLUTTER_SHA256_AMD64=<sha256> make build-agent-flutter
+make check-agent FLUTTER=1      # puis : make run-agent FLUTTER=1
+```
+
+`<x.y.z>` : version du canal stable (`flutter --version`). `<sha256>` : champ `sha256` de cette version dans
+`storage.googleapis.com/flutter_infra_release/releases/releases_linux.json`. Le build vérifie l'archive et lance un
+vrai widget test (`MaterialApp` + `Scaffold`) : un SDK inutilisable fait échouer le build. amd64 seulement. Les
+volumes `opencode-pub` et `opencode-flutter-sdk` (SDK complet, écrit par flutter à l'exécution ; `docker-compose.flutter.yml`) rendent le conteneur en lecture
+seule utilisable ; après un changement de `FLUTTER_VERSION`, supprimer le volume `opencode-flutter-sdk` (`docker volume rm opencode-pipeline_opencode-flutter-sdk`) après chaque reconstruction de l'image du SDK. Les repos
+spring/angular exigent l'image Alpine : ne pas les mélanger dans un même run `FLUTTER=1`. Les allowlists Squid
+ouvrent `.pub.dev` et `storage.googleapis.com` (ce dernier héberge tout bucket Google : retire les deux lignes
+sans repo flutter). Sans cgroup v2 (Docker Desktop sur Mac) : `PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`,
+choix assumé réservé au test local.
 
 ## Différences par rapport à la version n8n d'origine
 

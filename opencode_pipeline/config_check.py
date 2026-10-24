@@ -507,6 +507,7 @@ _TOOLS_BY_REPO_TYPE: dict[str, tuple[str, ...]] = {
     "node": ("npm",),
     "angular": ("npm", "chromium"),  # Karma lance ChromeHeadless
     "spring": ("mvn", "java"),
+    "flutter": ("flutter", "dart"),
 }
 _CHROMIUM_NAMES = ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable")
 
@@ -520,19 +521,48 @@ def _find_chromium() -> str | None:
     return next((p for p in map(shutil.which, _CHROMIUM_NAMES) if p), None)
 
 
-def check_tools_installed(config: Config | None = None) -> list[CheckResult]:
+def _agent_tools(environ: Mapping[str, str] | None = None) -> dict[str, bool] | None:
+    """Outils présents dans le service agent (réponse /health), ou None hors mode agent / agent injoignable
+    (le contrôle d'isolation de l'agent signale alors le problème lui-même)."""
+    env = os.environ if environ is None else environ
+    if not agent_runner.agent_url(env) or not env.get(agent_runner.TOKEN_ENV):
+        return None
+    try:
+        tools = agent_runner.health(env).get("tools")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(tools, dict):
+        return None
+    return {str(k): v for k, v in tools.items() if isinstance(v, bool)}
+
+
+def check_tools_installed(config: Config | None = None, environ: Mapping[str, str] | None = None, *,
+                          agent_tools: Mapping[str, bool] | None = None) -> list[CheckResult]:
     """git et opencode toujours ; puis les outils exigés par les types de repos configurés
-    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring).
-    Sans config : ancien comportement (git, opencode, npm)."""
+    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring, flutter + dart pour Flutter).
+    Sans config : ancien comportement (git, opencode, npm).
+
+    En mode agent (AGENT_RUNNER_URL), les outils sont EXÉCUTÉS par le service agent : c'est sa présence qui compte
+    (git reste local, le pipeline fait les commits). Avant, la vérification regardait le conteneur du pipeline : un outil
+    présent seulement dans l'image du pipeline passait à tort, et un outil présent seulement dans l'agent (image Flutter
+    Debian) était déclaré introuvable."""
     repos = list(config.repos) if config is not None else []
     tools = ["git", "opencode"] + ([] if config is not None else ["npm"])
     for repo in repos:
         tools += [t for t in _TOOLS_BY_REPO_TYPE.get(repo.type, ()) if t not in tools]
+    if agent_tools is None and config is not None:
+        agent_tools = _agent_tools(environ)
     results = []
     for tool in tools:
         users = [r.name for r in repos if tool in _TOOLS_BY_REPO_TYPE.get(r.type, ())]
-        path = _find_chromium() if tool == "chromium" else shutil.which(tool)
         label = "Navigateur Chromium (CHROME_BIN)" if tool == "chromium" else f"Outil '{tool}' installé"
+        if agent_tools is not None and tool != "git" and tool in agent_tools:
+            found = agent_tools[tool]
+            detail = "présent dans le service agent" if found else (
+                "introuvable dans le service agent" + (f" — requis par {', '.join(users)}" if users else ""))
+            results.append(CheckResult(label, found, detail))
+            continue
+        path = _find_chromium() if tool == "chromium" else shutil.which(tool)
         detail = path or ("introuvable" + (" (CHROME_BIN ni chromium dans le PATH)" if tool == "chromium" else " dans le PATH")
                           + (f" — requis par {', '.join(users)}" if users else ""))
         results.append(CheckResult(label, path is not None, detail))

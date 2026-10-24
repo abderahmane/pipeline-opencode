@@ -57,8 +57,8 @@ def test_pipeline_present_avec_declencheurs_cron_et_dispatch() -> None:
     assert "schedule:" in texte and "cron:" in texte, "polling cron absent"
     # Lot 90 : cadence ajustée à chaque début d'heure (`0 * * * *`, avec sonde
     # GitLab en tête de job — lot 89 avait déjà fait passer */30 à 17 */2).
-    assert re.search(r'cron:\s*"0 \* \* \* \*"', texte), (
-        "cron attendu chaque début d'heure (ajusté au lot 90)"
+    assert re.search(r'cron:\s*"0 20 \* \* \*"', texte), (
+        "cron attendu une fois par jour à 20 h"
     )
 
 

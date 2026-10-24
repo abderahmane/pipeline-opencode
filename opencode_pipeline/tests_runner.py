@@ -19,7 +19,7 @@ from .output_redaction import redact_known
 logger = logging.getLogger(__name__)
 
 # Types pour lesquels une commande de test est définie (« docs » : aucun test, succès voulu).
-KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "docs")
+KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "flutter", "docs")
 
 
 def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
@@ -161,6 +161,82 @@ def _heal_dependencies(repo_dir: Path) -> CmdResult | None:
     return _npm_install_if_needed(repo_dir)
 
 
+# --- Flutter : `flutter pub get` (réseau, hors secrets) puis `flutter test --no-pub` ---------------------------------
+_FLUTTER_DEPS_MARKER = "opencode-pipeline-flutter-deps"
+_FLUTTER_MANIFESTS = ("pubspec.yaml", "pubspec.lock")
+_PUB_MISSING_RE = re.compile(r"Could not find package|Target of URI doesn't exist|Couldn't resolve the package|"
+                             r"Failed to resolve package|Package .* not found")
+_FLUTTER_HEALED: set[str] = set()
+
+
+def _flutter_fingerprint(repo_dir: Path) -> str | None:
+    """Empreinte de pubspec.yaml + pubspec.lock ; None : impossible, réinstaller."""
+    digest = hashlib.sha256(b"flutter pub get")
+    for name in _FLUTTER_MANIFESTS:
+        path = repo_dir / name
+        digest.update(b"\0" + name.encode() + b"\0")
+        if not path.is_file():
+            digest.update(b"<absent>")
+            continue
+        try:
+            if path.stat().st_size > _MAX_MANIFEST_BYTES:
+                return None
+            digest.update(path.read_bytes())
+        except OSError:
+            return None
+    return digest.hexdigest()
+
+
+def _flutter_pub_get_if_needed(repo_dir: Path, *, force: bool = False) -> CmdResult | None:
+    """`flutter pub get` si .dart_tool/package_config.json manque ou si les manifestes ont changé depuis la dernière
+    réussite. Retourne le résultat en ÉCHEC, ou None. Le code du repo (build hooks, dépendances) est non fiable :
+    environnement sans secrets."""
+    git_dir = repo_dir / ".git"
+    marker = git_dir / _FLUTTER_DEPS_MARKER if git_dir.is_dir() and not git_dir.is_symlink() else None
+    fingerprint = _flutter_fingerprint(repo_dir)
+    try:
+        installed = marker.read_text(encoding="utf-8").strip() if marker and marker.is_file() else None
+    except OSError:
+        installed = None
+    if (not force and (repo_dir / ".dart_tool" / "package_config.json").is_file()
+            and fingerprint is not None and installed == fingerprint):
+        logger.debug("[tests] dépendances pub déjà à jour sur %s", repo_dir.name)
+        return None
+    logger.info("[tests] flutter pub get nécessaire sur %s", repo_dir.name)
+    result = run(["flutter", "pub", "get"], cwd=repo_dir, timeout=600, env=untrusted_env())
+    if not result.ok:
+        logger.error("[tests] flutter pub get a échoué sur %s : %s", repo_dir.name, result.stderr[:300])
+        return result
+    if marker is not None and fingerprint is not None:
+        try:
+            marker.write_text(fingerprint + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.warning("[tests] marqueur pub non écrit sur %s : %s", repo_dir.name, exc)
+    return None
+
+
+def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
+    failure = _flutter_pub_get_if_needed(repo_dir)
+    if failure is not None:
+        return CmdResult(
+            failure.exit_code or 1, failure.stdout,
+            "installation des dépendances pub en échec — tests NON lancés :\n" + failure.stderr[-3000:],
+        )
+    command = ["flutter", "test", "--no-pub"]
+    result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    key = str(repo_dir.resolve())
+    if not result.ok and key not in _FLUTTER_HEALED and _PUB_MISSING_RE.search(f"{result.stdout}\n{result.stderr}"):
+        _FLUTTER_HEALED.add(key)
+        logger.warning("[tests] paquet pub introuvable sur %s : réinstallation, puis nouvel essai (une seule fois)",
+                       repo_dir.name)
+        failure = _flutter_pub_get_if_needed(repo_dir, force=True)
+        if failure is not None:
+            return CmdResult(failure.exit_code or 1, failure.stdout,
+                             "installation des dépendances pub en échec — tests NON lancés :\n" + failure.stderr[-3000:])
+        result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    return result
+
+
 def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
     logger.info("[tests] Lancement des tests sur %s (type=%s, timeout=%ss)", repo_dir.name, repo_type, timeout)
 
@@ -193,6 +269,8 @@ def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
         settings_dir = repo_dir.parent if agent_runner.agent_url() else None
         result = run(["mvn", "-B", "-q", *maven_proxy_args(directory=settings_dir), "test"],
                      cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    elif repo_type == "flutter":
+        result = _run_flutter_tests(repo_dir, timeout)
     elif repo_type == "docs":
         logger.info("[tests] Type 'docs' : aucun test requis, succès forcé")
         result = CmdResult(0, "aucun test requis pour un repo de type docs", "")

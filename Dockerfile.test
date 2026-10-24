@@ -46,6 +46,9 @@ COPY .env.example .env.agent.example .env.logs.example SECURITE_ADVERSARIALE.md 
 # garde anti-dérive du lot 54 exige alors sa copie dans l'image de test (ligne
 # dédiée : le lot 54 verrouille la ligne COPY précédente mot pour mot).
 COPY LOTS.md ./
+# Lot 119 : image agent Flutter et sa surcouche compose, lues par tests/test_lot119_flutter.py.
+# Ligne dédiée (la ligne COPY des fichiers racine ci-dessus est verrouillée mot pour mot, lot 54).
+COPY Dockerfile.agent-flutter docker-compose.flutter.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
 # (exemples ECC_MODEL* du §Lot 31) — copie dédiée, même raisonnement lot 54,
 # exclusion du dockerignore de test levée en parallèle.

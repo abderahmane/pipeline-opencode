@@ -1,0 +1,96 @@
+# Image AGENT pour les projets Flutter (service `agent` seulement ; le pipeline reste sur l'image Alpine).
+# Pourquoi Debian : le SDK Flutter Linux est glibc. Sous Alpine/musl (gcompat), les threads n'ont que 128 Ko de
+# pile par défaut et `flutter test` échoue en « Stack Overflow » dès qu'un MaterialApp + Scaffold se construit.
+# Contenu minimal : node + npm (opencode, ECC, tests node), git, python3 (agent_server, stdlib seule), ripgrep,
+# Flutter. PAS de Java/Maven/Chromium : les repos spring/angular ont besoin de l'image Alpine (Dockerfile).
+#
+#   FLUTTER_VERSION=<x.y.z> FLUTTER_SHA256_AMD64=<sha256> make build-agent-flutter
+#   make check-agent FLUTTER=1      /      make run-agent FLUTTER=1
+#
+# Les outils npm, ECC et leurs dépendances sont les MÊMES que ceux de l'image Alpine (lockfile figé,
+# mêmes ARG — un test refuse toute divergence). Le scan AgentShield de la config ECC reste fait au build
+# de l'image Alpine (même version figée de ecc-universal) ; il n'est pas rejoué ici.
+# Base : tag versionné. Pour figer par empreinte :
+#   docker buildx imagetools inspect node:24.16.0-trixie-slim   puis  FROM node:24.16.0-trixie-slim@sha256:...
+FROM node:24.16.0-trixie-slim
+
+ARG OPENCODE_AI_VERSION=1.18.34
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git tini python3 ripgrep ca-certificates curl unzip xz-utils bash libglu1-mesa \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG OPENCODE_AI_SHA512=sha512-9WUS2T0t4HHDVzXvuwTHF0nvhXvZ9mQ0r+ozCvKdJu0LVoQpOzqAW4qWTC3ygNc5Oedcc7j+Oct24JYlQYnySA==
+ARG ECC_VERSION=2.2.3
+ARG ECC_SHA512=sha512-2xDcL0lCJ9O7GTGm5fNqEZuuWsJOkvIi68/QWTho3DbKFta02EoycXFQh7TCrp4M4YFur0vKQOlOon4jgmJ55A==
+ARG AGENTSHIELD_VERSION=1.6.0
+ARG AGENTSHIELD_SHA512=sha512-lpeHG96DtEn7ofq7Iiyvq29piQOwParaiZOdDB206i4ZeCL4yjwT6xN5BSGI4yhCEAN0eO0f9F9hxHLBuRqf/g==
+ENV NPM_TOOLS_DIR=/opt/npm-tools
+COPY docker/npm-tools/package.json docker/npm-tools/package-lock.json docker/npm-tools/check-lock.js /opt/npm-tools/
+RUN cd /opt/npm-tools \
+ && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && npm rebuild opencode-ai --foreground-scripts \
+ && node check-lock.js \
+ && for b in opencode ecc ecc-install agentshield; do \
+      ln -sf "/opt/npm-tools/node_modules/.bin/$b" "/usr/local/bin/$b"; \
+    done \
+ && ls -l /usr/local/bin/opencode \
+ && readlink -f /usr/local/bin/opencode \
+ && test -x "$(readlink -f /usr/local/bin/opencode)"
+
+ENV OPENCODE_CONFIG_DIR=/opt/ecc/opencode
+RUN mkdir -p "$OPENCODE_CONFIG_DIR" \
+ && if [ -n "$ECC_VERSION" ]; then \
+      ecc-install --target opencode --profile full --enable-hooks \
+      && test -f "$NPM_TOOLS_DIR/node_modules/ecc-universal/.opencode/dist/index.js" \
+      && for c in code-review security build-fix; do \
+           [ -f "$OPENCODE_CONFIG_DIR/command/$c.md" ] \
+           || [ -f "$OPENCODE_CONFIG_DIR/commands/$c.md" ] \
+           || grep -qsE "\"$c\"[[:space:]]*:" "$OPENCODE_CONFIG_DIR/opencode.json" "$OPENCODE_CONFIG_DIR/opencode.jsonc" \
+           || { echo "ECC installé, mais la commande opencode '$c' est introuvable dans $OPENCODE_CONFIG_DIR" >&2; exit 1; }; \
+         done; \
+    fi \
+ && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore' > "$OPENCODE_CONFIG_DIR/.gitignore"
+
+ENV ECC_REFERENCE_DIR=$NPM_TOOLS_DIR/node_modules/ecc-universal/.opencode
+RUN if [ -n "$ECC_VERSION" ]; then \
+      cmp "$ECC_REFERENCE_DIR/package-lock.json" "$OPENCODE_CONFIG_DIR/package-lock.json" \
+      && mkdir -p /opt/ecc/deps \
+      && cp "$OPENCODE_CONFIG_DIR/package.json" "$ECC_REFERENCE_DIR/package-lock.json" /opt/ecc/deps/ \
+      && (cd /opt/ecc/deps && npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/npm-cache-ecc) \
+      && rm -rf /tmp/npm-cache-ecc \
+      && ln -s /opt/ecc/deps/node_modules "$OPENCODE_CONFIG_DIR/node_modules" \
+      && (cd "$OPENCODE_CONFIG_DIR/tools" && node --input-type=module -e "await import('@opencode-ai/plugin/tool')"); \
+    fi
+
+ARG FLUTTER_VERSION
+ARG FLUTTER_SHA256_AMD64
+ARG TARGETARCH
+ENV FLUTTER_ROOT=/opt/flutter \
+    PUB_CACHE=/home/node/.pub-cache \
+    FLUTTER_SUPPRESS_ANALYTICS=true \
+    DART_SUPPRESS_ANALYTICS=true \
+    PATH=/opt/flutter/bin:$PATH
+COPY docker/install_flutter.sh /tmp/install_flutter.sh
+RUN sh /tmp/install_flutter.sh /opt/flutter && rm -f /tmp/install_flutter.sh
+
+WORKDIR /app
+COPY opencode_pipeline/ ./opencode_pipeline/
+COPY smoke_test.py ./
+
+RUN mkdir -p /home/node/.local/share/opencode /home/node/.local/state /home/node/.config/opencode \
+             /home/node/.m2 /home/node/.npm /home/node/.pub-cache \
+ && chown -R node:node /home/node /app \
+ && [ "$(id -u node):$(id -g node)" = "1000:1000" ]
+USER node
+
+RUN opencode debug config >/dev/null 2>&1 || true
+USER root
+RUN mkdir -p /opt/opencode-warm && cp -a /home/node/. /opt/opencode-warm/
+USER node
+
+ARG PERMISSIONS_PROBE=strict
+RUN [ "$PERMISSIONS_PROBE" = "off" ] || python3 smoke_test.py --permissions --mode "$PERMISSIONS_PROBE"
+
+ENTRYPOINT ["tini", "--"]
+CMD ["python3", "-m", "opencode_pipeline.agent_server"]

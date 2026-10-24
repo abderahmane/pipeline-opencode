@@ -77,6 +77,8 @@ Elles doivent passer sans intervention et sans navigateur visible.
   Si le navigateur ne démarre pas (« No usable sandbox », « Cannot start ChromeHeadless »), c'est l'environnement,
   pas le code : ne modifie ni `karma.conf.js`, ni `angular.json`, ni les options de sandbox, et signale-le dans ton résumé.
 - spring : `mvn -B -q test`
+- flutter : `flutter pub get` puis `flutter test` (le pipeline lance `flutter test --no-pub`). Pas d'émulateur ni de
+  `integration_test` : ne modifie pas `pubspec.yaml` ni `analysis_options.yaml` pour faire passer les tests.
 - docs : aucun test. Vérifie toi-même les liens et la syntaxe Markdown.
 
 ## Fin de tâche

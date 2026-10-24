@@ -1,0 +1,23 @@
+# Surcouche Flutter du service agent : image Debian (Dockerfile.agent-flutter) à la place de l'image Alpine.
+#   FLUTTER_VERSION=<x.y.z> FLUTTER_SHA256_AMD64=<sha256> make build-agent-flutter
+#   make check-agent FLUTTER=1     /     make run-agent FLUTTER=1
+# (docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml -f docker-compose.flutter.yml ...)
+# Le conteneur reste en lecture seule : le cache pub et le SDK (flutter l'écrit à l'exécution) vivent sur des volumes
+# nommés, remplis depuis l'image au premier montage. Après un changement de FLUTTER_VERSION ou une reconstruction
+# de l'image du SDK : docker volume rm <projet>_opencode-flutter-sdk (sinon l'ancien SDK reste utilisé).
+services:
+  agent:
+    image: opencode-agent-flutter
+    build:
+      context: .
+      dockerfile: Dockerfile.agent-flutter
+      args:
+        FLUTTER_VERSION: ${FLUTTER_VERSION:?FLUTTER_VERSION requis (ex. 3.35.5)}
+        FLUTTER_SHA256_AMD64: ${FLUTTER_SHA256_AMD64:?FLUTTER_SHA256_AMD64 requis (releases_linux.json, champ sha256)}
+    volumes:
+      - opencode-pub:/home/node/.pub-cache
+      - opencode-flutter-sdk:/opt/flutter
+
+volumes:
+  opencode-pub: {}
+  opencode-flutter-sdk: {}

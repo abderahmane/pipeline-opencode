@@ -164,6 +164,7 @@ _DEPENDENCY_NAMES = frozenset({
     "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
     "gradle.lockfile", "go.mod", "go.sum", "Gemfile", "Gemfile.lock",
     "composer.json", "composer.lock", "renovate.json",
+    "pubspec.yaml", "pubspec.lock",   # Flutter / Dart
     "Cargo.toml", "Cargo.lock", "deno.json", "deno.lock",   # lot 61 : Rust/Deno, comme Go/Ruby
 })
 

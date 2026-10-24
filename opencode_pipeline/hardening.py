@@ -86,6 +86,8 @@ AGENT_ENV_KEEP = frozenset({
     "NPM_CONFIG_LOGLEVEL", "NPM_CONFIG_UPDATE_NOTIFIER", "NPM_CONFIG_FUND",
     "NPM_CONFIG_AUDIT", "NPM_CONFIG_PROGRESS", "NO_UPDATE_NOTIFIER",
     "NODE_NO_WARNINGS", "NODE_COMPILE_CACHE",
+    # Flutter / Dart : emplacements du SDK et du cache pub (aucun identifiant)
+    "FLUTTER_ROOT", "PUB_CACHE", "FLUTTER_SUPPRESS_ANALYTICS", "DART_SUPPRESS_ANALYTICS", "CI",
     # Dossiers standards (état opencode, caches)
     "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
     # Affichage

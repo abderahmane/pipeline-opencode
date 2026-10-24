@@ -20,7 +20,7 @@ from .run_logs import DEFAULT_LOG_BASE_URL, normalize_log_base_url
 @dataclass(frozen=True)
 class RepoConfig:
     name: str
-    type: str  # 'node' | 'angular' | 'spring' | 'docs'
+    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'docs'
     branch: str | None = None  # branche cible ; None -> Config.default_branch
 
 

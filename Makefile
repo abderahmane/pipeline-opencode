@@ -15,7 +15,7 @@ ECC_SHIELD_BUILD ?= strict
 PERMISSIONS_PROBE ?= strict
 BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE)
 
-.PHONY: build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent npm-lock-check logs-up logs-down viewer-test version version-check
+.PHONY: build-agent-flutter build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent npm-lock-check logs-up logs-down viewer-test version version-check
 
 # Lot 106 : la COMMANDE de build elle-même est paramétrable. DÉFAUT INCHANGÉ
 # (build classique) : tout usage local — make build, make smoke, make test,
@@ -184,6 +184,19 @@ check-egress: build egress-up
 
 # Conteneur IA séparé (lot 16) : service agent sans GITLAB_TOKEN (docker-compose.agent.yml)
 COMPOSE_AGENT = $(COMPOSE_EGRESS) -f docker-compose.agent.yml
+# Projets Flutter : make check-agent FLUTTER=1 (agent sur image Debian, docker-compose.flutter.yml)
+FLUTTER ?=
+ifeq ($(FLUTTER),1)
+COMPOSE_AGENT += -f docker-compose.flutter.yml
+AGENT_IMAGE_DEP = build-agent-flutter
+endif
+
+# Avec FLUTTER=1, l'image agent Debian est construite avant le démarrage de l'agent (prérequis seul).
+agent-up: $(AGENT_IMAGE_DEP)
+
+# Construit l'image agent Debian ; FLUTTER_VERSION et FLUTTER_SHA256_AMD64 sont exigés.
+build-agent-flutter:
+	$(COMPOSE_EGRESS) -f docker-compose.agent.yml -f docker-compose.flutter.yml build agent
 
 agent-up: build egress-up
 	$(COMPOSE_AGENT) up -d agent

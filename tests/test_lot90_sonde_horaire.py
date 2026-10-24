@@ -31,7 +31,7 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 WORKFLOW_PIPELINE = RACINE / ".github" / "workflows" / "pipeline.yml"
 
-CRON_HORAIRE = r'cron:\s*"0 \* \* \* \*"'
+CRON_HORAIRE = r'cron:\s*"0 20 \* \* \*"'
 
 
 def _lire(chemin: Path) -> str:
@@ -53,10 +53,11 @@ def _bloc_sonde(texte: str) -> str:
 # ------------------------------------------------------------------ GA-06
 
 
-def test_cron_chaque_debut_d_heure() -> None:
-    """`0 * * * *` : 13 h, 14 h, 15 h… (Dakar = UTC+0) — et plus l'ancienne."""
+def test_cron_une_fois_par_jour_a_20h() -> None:
+    """`0 20 * * *` : une fois par jour à 20 h (Dakar = UTC+0) — et plus l'horaire ni les anciennes."""
     texte = _lire(WORKFLOW_PIPELINE)
-    assert re.search(CRON_HORAIRE, texte), "cron attendu chaque début d'heure (lot 90)"
+    assert re.search(CRON_HORAIRE, texte), "cron attendu une fois par jour à 20 h"
+    assert not re.search(r'cron:\s*"0 \* \* \* \*"', texte), "l'ancien cron horaire doit disparaître"
     assert not re.search(r'cron:\s*"17 \*/2', texte), "l'ancienne cadence 2 h doit disparaître"
     assert not re.search(r'cron:\s*"\*/30', texte), "l'ancienne cadence 30 min doit rester absente"
 
