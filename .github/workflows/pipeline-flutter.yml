@@ -83,6 +83,7 @@ jobs:
       GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE || '' }}
       GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT || '' }}
       GITLAB_REPOS: ${{ vars.GITLAB_REPOS_FLUTTER || '' }}
+      PIPELINE_CGROUP_REQUIRED: ${{ vars.PIPELINE_CGROUP_REQUIRED || 'false' }}
       # Ce run ne traite que les repos Flutter : les autres issues restent status::todo pour `pipeline`.
       REPO_SCOPE_SKIP: 'true'
       FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '' }}
