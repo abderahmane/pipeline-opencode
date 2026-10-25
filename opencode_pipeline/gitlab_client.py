@@ -208,6 +208,32 @@ class GitLabClient:
         logger.info("[GitLab] %d issue(s) %s trouvée(s) sur %s", len(issues), label, project)
         return issues
 
+    def list_open_merge_requests(
+        self, project: str, target_branch: str, author_username: str | None = None,
+    ) -> list[dict] | None:
+        """Lot 122 : MR ouvertes vers `target_branch` (lecture seule), éventuellement celles d'un auteur. Les MR
+        venues d'un fork sont ignorées (même règle que la recherche de MR existante). None : l'API n'a pas
+        répondu — l'appelant ne doit pas conclure « aucune MR » (échec fermé)."""
+        params: dict[str, str | int] = {"state": "opened", "target_branch": target_branch, "per_page": 100}
+        if author_username:
+            params["author_username"] = author_username
+        try:
+            found = self._get_all(self._project_url(project, "/merge_requests"), params=params)
+        except (requests.RequestException, ValueError, GitLabError) as exc:
+            logger.warning("[GitLab] Lecture des MR ouvertes impossible sur %s : %s", project, redact_text(str(exc)))
+            return None
+        if not isinstance(found, list):
+            return None
+        result: list[dict] = []
+        for mr in found:
+            if not isinstance(mr, dict):
+                continue
+            src_pid, tgt_pid = mr.get("source_project_id"), mr.get("target_project_id")
+            if isinstance(src_pid, int) and isinstance(tgt_pid, int) and src_pid != tgt_pid:
+                continue
+            result.append(mr)
+        return result
+
     def get_issue(self, project: str, iid: int) -> dict | None:
         """Récupère une issue précise quel que soit son statut, pour diagnostiquer
         pourquoi elle n'est pas dans list_todo_issues (n'existe pas / mauvais

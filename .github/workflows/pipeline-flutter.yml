@@ -5,7 +5,8 @@
 # l'image Alpine du workflow `pipeline` (StackOverflow dans flutter test — musl). Ici le service `agent` est
 # l'image Debian de Dockerfile.agent-flutter (docker-compose.flutter.yml), le service `pipeline` reste Alpine
 # (mode agent : docker-compose.agent.yml). Mêmes déclencheurs que `pipeline` :
-#   - `schedule` : une fois par jour à 20 h (UTC = Dakar), TOUTES les issues status::todo des repos Flutter ;
+#   - `schedule` : toutes les 45 minutes (mode autonome, lot 122 : une issue par run, la MR est mergée par un
+#     automate externe avant le run suivant) ; sans issue status::todo la sonde saute la construction de l'image ;
 #   - `workflow_dispatch` : à la demande, toutes les issues status::todo ou UNE issue (--issue N, --resume),
 #     dry_run=true par défaut.
 # Les deux workflows se partagent le même projet d'issues : REPO_SCOPE_SKIP=true (posé ici, à poser aussi comme
@@ -20,12 +21,14 @@ name: pipeline-flutter
 
 on:
   schedule:
-    # Une fois par jour à 20 h (UTC ; Dakar = GMT+0 : pas de décalage). La minute
-    # pleine est la plus congestionnée chez GitHub — un retard de quelques
-    # minutes est normal et sans conséquence (le verrou du pipeline rend un
-    # chevauchement sans risque) ; si les retards gênent, décaler la minute
-    # (ex. « 7 20 * * * » pour 20 h 07).
-    - cron: "0 20 * * *"
+    # Toutes les 45 minutes (lot 122, mode autonome). Une expression cron ne sait pas exprimer « toutes les 45 min » :
+    # la grille 00:00, 00:45, 01:30, 02:15, 03:00... se répète toutes les 3 heures — d'où trois entrées.
+    # GitHub peut retarder un déclenchement de quelques minutes, sans conséquence (verrou et concurrence).
+    # Pour un autre rythme, remplacer ces trois lignes (ex. « 7 * * * * » = toutes les heures à la minute 7).
+    # Les crons ne partent que depuis la branche par défaut du dépôt.
+    - cron: "0,45 0-23/3 * * *"
+    - cron: "30 1-23/3 * * *"
+    - cron: "15 2-23/3 * * *"
   workflow_dispatch:
     inputs:
       issue:
@@ -86,6 +89,10 @@ jobs:
       PIPELINE_CGROUP_REQUIRED: ${{ vars.PIPELINE_CGROUP_REQUIRED || 'false' }}
       # Ce run ne traite que les repos Flutter : les autres issues restent status::todo pour `pipeline`.
       REPO_SCOPE_SKIP: 'true'
+      # Mode autonome (lot 122) : ne démarre aucune issue tant qu'une MR du pipeline attend son merge, ni tant
+      # qu'une issue status::error du même repo attend l'opérateur. Variables de dépôt STOP_IF_OPEN_MR / STOP_IF_ERROR.
+      STOP_IF_OPEN_MR: ${{ vars.STOP_IF_OPEN_MR || 'true' }}
+      STOP_IF_ERROR: ${{ vars.STOP_IF_ERROR || 'true' }}
       FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '' }}
       FLUTTER_SHA256_AMD64: ${{ vars.FLUTTER_SHA256_AMD64 || '' }}
       # Mode agent : compose fusionné ; l'agent est l'image Debian Flutter.
@@ -409,6 +416,8 @@ jobs:
             ecrire GITLAB_REPOS "$GITLAB_REPOS"
             ecrire PIPELINE_CGROUP_REQUIRED "$PIPELINE_CGROUP_REQUIRED"
             ecrire REPO_SCOPE_SKIP "$REPO_SCOPE_SKIP"
+            ecrire STOP_IF_OPEN_MR "$STOP_IF_OPEN_MR"
+            ecrire STOP_IF_ERROR "$STOP_IF_ERROR"
             ecrire GIT_DEFAULT_BRANCH "$GIT_DEFAULT_BRANCH"
             ecrire ALLOWED_AUTHORS "$ALLOWED_AUTHORS"
             ecrire SECURITY_PROFILE "$SECURITY_PROFILE"

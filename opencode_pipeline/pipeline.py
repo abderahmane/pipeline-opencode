@@ -585,6 +585,13 @@ def _run_pipeline_locked(
         if not batch:
             logger.info("Aucune tâche à traiter.")
             return _blank_outcome("no_tasks")
+        blocked = _autonomous_block_reason(config, gitlab, batch)
+        if blocked is not None:
+            outcome_name, why, numbers = blocked
+            logger.warning("[AUTONOME] Run suspendu : %s", why)
+            _notify_blocked_once(config, telegram, outcome_name, why, numbers)
+            return _blank_outcome(outcome_name, error=why)
+        _clear_blocked_marker(config)
     logger.info(
         "[ÉTAPE] Lot sélectionné : %d tâche(s) — lignes %s",
         len(batch), [t["row_number"] for t in batch],
@@ -1242,6 +1249,77 @@ def _run_task_guarded(repo_dir: Path, *args: Any, **kwargs: Any) -> tuple[int, s
 
 def _split_repos(value: str | None) -> list[str]:
     return [r.strip() for r in (value or "").split(",") if r.strip()]
+
+
+def _autonomous_block_reason(config: Config, gitlab: Any, batch: list[dict]) -> tuple[str, str, list[int]] | None:
+    """Lot 122 : garde-fous du mode autonome. Retourne (outcome, message, numéros) si le lot ne doit PAS démarrer,
+    None sinon. Lecture seule ; une lecture impossible bloque (échec fermé : mieux vaut sauter un tour que
+    d'empiler du travail sur un état inconnu). N'agit que si STOP_IF_OPEN_MR / STOP_IF_ERROR sont activés."""
+    if not (config.stop_if_open_mr or config.stop_if_error):
+        return None
+    repos = sorted({r for t in batch for r in _split_repos(t.get("Repo"))})
+    if not repos:
+        return None
+
+    if config.stop_if_error:
+        try:
+            errored = gitlab.list_issues_by_label(config.tasks_project, "status::error")
+        except Exception as exc:  # noqa: BLE001
+            return ("blocked_unknown", f"lecture des issues status::error impossible ({redact_text(str(exc))[:200]})", [])
+        blocking = sorted(
+            issue["iid"] for issue in errored
+            if isinstance(issue, dict) and isinstance(issue.get("iid"), int)
+            and set(repos) & {label[len("repo::"):] for label in (issue.get("labels") or []) if label.startswith("repo::")}
+        )
+        if blocking:
+            return ("blocked_error",
+                    "issue(s) status::error à traiter par l'opérateur sur " + ", ".join(repos) + " : "
+                    + ", ".join(f"#{n}" for n in blocking), blocking)
+
+    if config.stop_if_open_mr:
+        try:
+            author = gitlab.current_username() or None
+        except Exception:  # noqa: BLE001
+            author = None   # sans filtre d'auteur : bloque davantage, jamais moins
+        for repo in repos:
+            open_mrs = gitlab.list_open_merge_requests(
+                f"{config.namespace}/{repo}", config.target_branch(repo), author)
+            if open_mrs is None:
+                return ("blocked_unknown", f"lecture des MR ouvertes impossible sur {repo}", [])
+            if open_mrs:
+                iids = sorted(mr["iid"] for mr in open_mrs if isinstance(mr.get("iid"), int))
+                return ("blocked_open_mr",
+                        f"MR ouverte sur {repo} en attente de merge : " + ", ".join(f"!{n}" for n in iids), iids)
+    return None
+
+
+def _notify_blocked_once(config: Config, telegram: Any, outcome: str, message: str, numbers: list[int]) -> None:
+    """Lot 122 : un blocage « status::error » ou « inconnu » demande l'opérateur — une notification Telegram quand
+    l'ensemble bloquant CHANGE (marqueur dans STATE_DIR), pas toutes les 45 minutes. Une MR en attente de merge est
+    l'état normal du mode autonome : journal seulement."""
+    if outcome == "blocked_open_mr":
+        return
+    marker = config.state_root / "autonomous-block.json"
+    signature = json.dumps([outcome, numbers], sort_keys=True)
+    try:
+        if marker.exists() and marker.read_text(encoding="utf-8") == signature:
+            return
+    except OSError:
+        pass
+    _safe("Notification Telegram", telegram.send_message, config.telegram_chat_id,
+          f"⏸️ *Run autonome suspendu* — {message}")
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(signature, encoding="utf-8")
+    except OSError:
+        logger.warning("[AUTONOME] marqueur de notification non écrit (%s)", marker)
+
+
+def _clear_blocked_marker(config: Config) -> None:
+    try:
+        (config.state_root / "autonomous-block.json").unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _split_by_repo_scope(config: Config, tasks: list[dict]) -> tuple[list[dict], list[dict]]:

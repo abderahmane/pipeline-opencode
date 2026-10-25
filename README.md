@@ -3736,8 +3736,8 @@ possession → attach) puis les issues.
 Le workflow `pipeline` tourne dans l'image Alpine, où Flutter ne fonctionne pas (cf. lot 119). Les repos Flutter
 passent donc par un workflow jumeau, `.github/workflows/pipeline-flutter.yml`, en **mode agent** : le service
 `agent` est l'image Debian de `Dockerfile.agent-flutter` (`docker-compose.flutter.yml`), le service `pipeline` reste
-Alpine. Mêmes déclencheurs que `pipeline` : **20 h tous les jours** (toutes les issues `status::todo` des repos
-Flutter) ou **à la demande** depuis l'onglet Actions (toutes les issues, ou une seule avec `issue` = son numéro,
+Alpine. Déclencheurs : **toutes les 45 minutes** (mode autonome, lot 122 ; toutes les issues `status::todo` des repos
+Flutter, une par run) ou **à la demande** depuis l'onglet Actions (toutes les issues, ou une seule avec `issue` = son numéro,
 `resume` et `dry_run` identiques). Même groupe de concurrence : jamais deux runs en même temps.
 
 Variables de dépôt à poser (Settings > Secrets and variables > Actions > Variables), en plus de celles de `pipeline` :
@@ -3761,6 +3761,28 @@ Le workflow amorce la config ECC de l'agent depuis l'image (le compose agent la 
 jeton agent propre au run, prouve l'attach cgroup sur le service `agent` (confinement toujours obligatoire) et
 archive `pipeline-flutter-logs`. Limite : image Debian sans Java ni Chromium — pas de repo Spring/Angular ici.
 Le premier build télécharge le SDK (plusieurs minutes de runner facturées).
+
+## Mode autonome : cron de 45 minutes et garde-fous (lot 122)
+
+Pour une application personnelle dont les MR sont mergées par un automate (n8n, règle GitLab) : `pipeline-flutter` se
+déclenche **toutes les 45 minutes** (trois entrées cron, car une expression unique ne sait pas exprimer ce rythme :
+`0,45 0-23/3`, `30 1-23/3`, `15 2-23/3` — 32 déclenchements par jour, écart constant de 45 min). Sans issue
+`status::todo`, la sonde saute la construction de l'image (environ une minute facturée). Sans milestone, un run traite
+UNE issue (la plus ancienne) ; n'utilisez pas de milestone dans ce mode.
+
+Deux garde-fous évitent d'empiler du travail sur un état incertain. Ils sont lus avant toute écriture ; en cas de
+lecture GitLab impossible, le run est suspendu (échec fermé) :
+
+| Variable (dépôt GitHub / `.env`) | Effet | Défaut |
+|---|---|---|
+| `STOP_IF_OPEN_MR` | aucune issue ne démarre tant qu'une MR ouverte du compte du pipeline attend son merge sur un repo du lot (issue de statut `blocked_open_mr`, simple journal : c'est l'état normal) | `true` dans `pipeline-flutter`, `false` ailleurs |
+| `STOP_IF_ERROR` | aucune issue ne démarre tant qu'une issue `status::error` du même repo attend l'opérateur (`blocked_error`, une notification Telegram par ensemble bloquant) | `true` dans `pipeline-flutter`, `false` ailleurs |
+
+`--issue N` (mode ciblé) ignore ces garde-fous : la demande explicite de l'opérateur prime. Pour reprendre après une
+erreur : corriger l'issue, la remettre en `status::todo` ou la fermer. Coût : 32 runs par jour — un dépôt privé
+consomme vite le quota gratuit de minutes GitHub si l'image Flutter est reconstruite à chaque run (dépôt public : sans
+limite ; sinon runner auto-hébergé ou cache de couches). Le merge automatique de code écrit par une IA reste de la
+responsabilité de l'automate : exiger tests verts, aucun test modifié, diff borné, aucun secret.
 
 ## Cron du workflow `pipeline` : une fois par jour à 20 h (lot 120)
 

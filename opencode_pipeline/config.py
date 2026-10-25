@@ -274,6 +274,16 @@ class Config:
         default_factory=lambda: env_flags.env_bool("REPO_SCOPE_SKIP", False)
     )
 
+    # Lot 122 : garde-fous du mode autonome (cron + merge automatique). Faux par défaut : comportement inchangé.
+    # stop_if_open_mr : ne démarre aucune issue tant qu'une MR ouverte du pipeline attend un merge sur un repo du lot.
+    # stop_if_error : ne démarre aucune issue tant qu'une issue status::error du même repo attend l'opérateur.
+    stop_if_open_mr: bool = field(
+        default_factory=lambda: env_flags.env_bool("STOP_IF_OPEN_MR", False)
+    )
+    stop_if_error: bool = field(
+        default_factory=lambda: env_flags.env_bool("STOP_IF_ERROR", False)
+    )
+
     # Lot 27 : E2E ciblé sur les tâches Angular, indépendant d'ECC/MCP.
     task_e2e_enabled: bool = field(
         default_factory=lambda: env_flags.env_bool("TASK_E2E_ENABLED", False)
