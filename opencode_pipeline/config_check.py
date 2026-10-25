@@ -1353,7 +1353,13 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.extend(check_agent_rules(config))
     results.extend(check_secret_scan(config))
     results.extend(check_egress(config))
-    results.append(check_cgroup_filet())   # lot 112 : VRAI attach, mono-conteneur compris
+    # Lot 112 : VRAI attach, mono-conteneur. Lot 123 : en MODE AGENT, le confinement vit dans le conteneur `agent`
+    # (délégation cgroup du service agent) — le conteneur `pipeline`, volontairement SANS montage cgroup (volumes
+    # !override), n'a aucun sous-groupe à créer : l'y vérifier échouait à tort (« Errno 30, système de fichiers en
+    # lecture seule ») et bloquait un run pourtant sain. L'état réel du filet y est contrôlé par
+    # check_agent_isolation via /health (contrat v3) — même exigence, au bon endroit.
+    if not agent_runner.agent_url():
+        results.append(check_cgroup_filet())
     results.extend(check_agent_isolation(config))
     results.extend(check_git_config_safe(config))
 
