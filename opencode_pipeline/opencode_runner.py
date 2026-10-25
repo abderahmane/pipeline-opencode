@@ -291,8 +291,16 @@ def probe_model(model: str, timeout: int) -> tuple[bool, str]:
     pipeline à portée. Retourne (ok, cause). La réponse n'est pas recopiée (au-delà de
     son existence) : elle contiendrait potentiellement des citations du prompt."""
     prompt = "Réponds uniquement par le mot OK."
+    # Lot 124 : en mode agent, la sonde part dans le service agent, qui refuse tout cwd hors de son espace de travail
+    # (« cwd hors de /data », HTTP 400) — un dossier temporaire du conteneur `pipeline` n'existe d'ailleurs pas chez
+    # lui. Le dossier jetable est donc créé SOUS l'espace partagé (DATA_DIR, /data par défaut) : caché, vide,
+    # supprimé en sortie ; aucun dépôt n'est son cwd.
+    base = (os.environ.get("DATA_DIR", "").strip() or "/data") if agent_runner.agent_url() else None
+    if base is not None and not Path(base).is_dir():
+        # Sans ce garde-fou, FileNotFoundError serait lu plus bas comme « commande opencode introuvable ».
+        return False, f"lancement impossible : espace de travail introuvable ({base}, DATA_DIR)"
     try:
-        with tempfile.TemporaryDirectory(prefix="opencode-probe-") as tmp:
+        with tempfile.TemporaryDirectory(prefix=".opencode-probe-", dir=base) as tmp:
             proc = _run_ai(
                 # Lot 82 (audit IA-07) : prompt EN DERNIER, après « -- » (voir _build_cmd).
                 ["opencode", "run", "--model", model, *effort_arguments(), "--", prompt],
