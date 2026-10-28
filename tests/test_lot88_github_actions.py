@@ -6,7 +6,7 @@ Le dépôt migre sur GitHub (abderahmane/pipeline-opencode, privé) : le
 status::todo doit être automatisé sans serveur dédié. GitHub Actions ne peut
 pas réagir aux événements GitLab — le pipeline EST déjà le poller (sélection
 status::todo, verrou DATA_DIR, idempotence) — donc deux déclencheurs :
-`schedule` (cron) et `workflow_dispatch` (manuel, avec --issue N / --resume /
+`workflow_dispatch` (plus de cron : rythme donné par n8n) (manuel, avec --issue N / --resume /
 DRY_RUN).
 
 Validations (sans nouvelle dépendance — pas de PyYAML dans l'image de test :
@@ -50,16 +50,14 @@ def _lire(chemin: Path) -> str:
 # --------------------------------------------------------------------- GA-01
 
 
-def test_pipeline_present_avec_declencheurs_cron_et_dispatch() -> None:
-    """pipeline.yml déclenché par cron ET dispatch manuel — rien d'autre."""
+def test_pipeline_declenche_par_dispatch_seul_sans_cron() -> None:
+    """pipeline.yml : plus de cron (GitHub retarde ou saute les schedules) — le rythme vient de n8n via
+    `workflow_dispatch` (entrée `sonde`) ; rien d'autre ne le déclenche."""
     texte = _lire(WORKFLOW_PIPELINE)
     assert "workflow_dispatch:" in texte, "lancement manuel (onglet Actions) absent"
-    assert "schedule:" in texte and "cron:" in texte, "polling cron absent"
-    # Lot 90 : cadence ajustée à chaque début d'heure (`0 * * * *`, avec sonde
-    # GitLab en tête de job — lot 89 avait déjà fait passer */30 à 17 */2).
-    assert re.search(r'cron:\s*"0 20 \* \* \*"', texte), (
-        "cron attendu une fois par jour à 20 h"
-    )
+    on = texte.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "schedule:" not in on and "cron:" not in on, "le cron de pipeline.yml doit rester supprimé"
+    assert "sonde:" in on and "inputs.sonde == true" in texte, "entrée `sonde` (appel n8n) attendue"
 
 
 def test_pipeline_pas_de_declenchement_push_ou_pull_request() -> None:

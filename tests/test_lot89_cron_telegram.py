@@ -55,21 +55,14 @@ def _bloc_notification(texte: str) -> str:
 # --------------------------------------------------------------------- GA-04
 
 
-def test_cron_une_fois_par_jour_a_20h() -> None:
-    """Cron une fois par jour à 20 h : les cadences des lots 88 (*/30), 89 (17 */2)
-    et 90 (horaire) ont disparu."""
+def test_cron_supprime_les_anciennes_cadences_restent_absentes() -> None:
+    """Plus aucun cron dans pipeline.yml : les cadences des lots 88 (*/30), 89 (17 */2), 90 (horaire) et le
+    `0 20 * * *` du lot 120 ont disparu — le rythme vient de n8n (`workflow_dispatch`)."""
     texte = _lire(WORKFLOW_PIPELINE)
-    assert re.search(CRON_ATTENDU, texte), (
-        "cron attendu une fois par jour à 20 h"
-    )
+    assert not re.search(r'^\s*- cron:', texte, re.MULTILINE), "pipeline.yml ne doit plus porter de cron"
     assert not re.search(r'cron:\s*"0 \* \* \* \*"', texte), "l'ancien cron horaire doit disparaître"
-    assert not re.search(r'cron:\s*"17 \*/2', texte), (
-        "l'ancienne cadence 2 h (lot 89) doit disparaître"
-    )
-    assert not re.search(r'cron:\s*"\*/30', texte), (
-        "l'ancienne cadence 30 min (coûteuse : image reconstruite à chaque run) "
-        "doit disparaître"
-    )
+    assert not re.search(r'cron:\s*"17 \*/2', texte), "l'ancienne cadence 2 h (lot 89) doit disparaître"
+    assert not re.search(r'cron:\s*"\*/30', texte), "l'ancienne cadence 30 min doit disparaître"
 
 
 def test_workflow_dispatch_conserve_pour_lancement_immediat() -> None:

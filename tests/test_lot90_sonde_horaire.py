@@ -54,9 +54,9 @@ def _bloc_sonde(texte: str) -> str:
 
 
 def test_cron_une_fois_par_jour_a_20h() -> None:
-    """`0 20 * * *` : une fois par jour à 20 h (Dakar = UTC+0) — et plus l'horaire ni les anciennes."""
+    """Le cron `0 20 * * *` (lot 120) est supprimé de pipeline.yml : plus aucun cron, ni l'horaire ni les anciens."""
     texte = _lire(WORKFLOW_PIPELINE)
-    assert re.search(CRON_HORAIRE, texte), "cron attendu une fois par jour à 20 h"
+    assert not re.search(r'^\s*- cron:', texte, re.MULTILINE), "pipeline.yml ne doit plus porter de cron"
     assert not re.search(r'cron:\s*"0 \* \* \* \*"', texte), "l'ancien cron horaire doit disparaître"
     assert not re.search(r'cron:\s*"17 \*/2', texte), "l'ancienne cadence 2 h doit disparaître"
     assert not re.search(r'cron:\s*"\*/30', texte), "l'ancienne cadence 30 min doit rester absente"

@@ -3821,7 +3821,17 @@ remote, copie locale divergente, nom invalide pour git, nom ne commençant pas p
 d'un autre auteur), issue dans un lot de plusieurs tâches (Groupe). Le workflow n8n de revue crée cette issue
 (« Correction 1/2 », deux corrections au plus) quand l'IA refuse une MR, ferme la MR et lance le pipeline sur cette issue.
 
-## Cron du workflow `pipeline` : une fois par jour à 20 h (lot 120)
+## Cron du workflow `pipeline` : supprimé (rythme donné par n8n)
+
+Le workflow `pipeline` n'a **plus de cron** : le `0 20 * * *` du lot 120 est retiré, comme celui de `pipeline-flutter`.
+GitHub applique les schedules en « best effort » (retards de plusieurs heures, déclenchements sautés). Le workflow ne se
+lance donc que par `workflow_dispatch` : à la demande depuis l'onglet Actions, ou par appel d'API (n8n) avec l'entrée
+`sonde=true` (même rôle que pour `pipeline-flutter`, cf. « Mode autonome : déclenchement par n8n ») : la sonde GitLab de
+tête de job saute le run, en quelques secondes facturées, s'il n'y a aucune issue `status::todo`. Sans `sonde`, un
+lancement manuel va toujours au bout. Le changement ne prend effet qu'une fois `pipeline.yml` poussé sur la branche par
+défaut. L'ancien paragraphe (une fois par jour à 20 h, lot 120) est conservé ci-dessous pour l'historique.
+
+### Historique : cron du workflow `pipeline`, une fois par jour à 20 h (lot 120)
 
 À la demande de l'opérateur, le workflow `pipeline` ne se déclenche plus chaque début d'heure mais **une fois par
 jour à 20 h** : `0 20 * * *` (UTC ; Dakar est en GMT+0, 20 h locale = 20 h UTC). Cela remplace le cron horaire du

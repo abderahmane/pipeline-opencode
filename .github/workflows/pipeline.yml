@@ -5,19 +5,15 @@
 # sélectionne les issues ouvertes portant le label `status::todo`, verrou
 # d'exécution dans DATA_DIR, traite puis met à jour les labels — donc deux
 # déclencheurs suffisent :
-#   - `schedule` : cron UNE FOIS PAR JOUR à 20 h (UTC ; Dakar = GMT+0, pas de
-#     décalage). Une SONDE GitLab ouvre le job (quelques secondes) : s'il n'y
-#     a aucune issue status::todo à faire, le run s'arrête là —
-#     ~1 min facturée au lieu de ~15 (chaque run complet reconstruit l'image ~2,5 Go
-#     et le quota d'un dépôt privé n'est pas illimité : 2 000 min/mois en plan
-#     Free). GitHub applique les schedules en « best effort » (un retard de
-#     quelques minutes est normal, davantage à la minute pleine ; le décaler —
-#     ex. « 7 20 * * * » pour 20 h 07 — réduit le risque). Le verrou du
-#     pipeline rend un chevauchement sans risque ; workflow_dispatch reste là
-#     pour un lancement immédiat ;
-#   - `workflow_dispatch` : lancement manuel depuis l'onglet Actions, avec
-#     options pour cibler UNE issue (--issue N), reprendre un run (--resume)
-#     ou rester en DRY_RUN (aucune action distante mutante).
+#   - `schedule` : SUPPRIMÉ. GitHub applique les schedules en « best effort » (retards de plusieurs
+#     heures constatés, déclenchements sautés) : le rythme vient d'un automate externe (n8n) qui appelle
+#     `workflow_dispatch` avec `sonde=true`. Une SONDE GitLab ouvre alors le job (quelques secondes) : s'il n'y
+#     a aucune issue status::todo à faire, le run s'arrête là — ~1 min facturée au lieu de ~15 (chaque run
+#     complet reconstruit l'image ~2,5 Go et le quota d'un dépôt privé n'est pas illimité : 2 000 min/mois en
+#     plan Free). Le verrou du pipeline rend un chevauchement sans risque ;
+#   - `workflow_dispatch` : lancement manuel depuis l'onglet Actions ou par appel d'API (n8n), avec
+#     options pour cibler UNE issue (--issue N), reprendre un run (--resume),
+#     rester en DRY_RUN (aucune action distante mutante) ou lancer la sonde (sonde=true).
 #
 # SECRETES ET VARIABLES (dépôt > Settings > Secrets and variables > Actions) :
 #   Secrets : GITLAB_TOKEN (requis, scope api), TELEGRAM_BOT_TOKEN (optionnel),
@@ -93,13 +89,6 @@
 name: pipeline
 
 on:
-  schedule:
-    # Une fois par jour à 20 h (UTC ; Dakar = GMT+0 : pas de décalage). La minute
-    # pleine est la plus congestionnée chez GitHub — un retard de quelques
-    # minutes est normal et sans conséquence (le verrou du pipeline rend un
-    # chevauchement sans risque) ; si les retards gênent, décaler la minute
-    # (ex. « 7 20 * * * » pour 20 h 07).
-    - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       issue:
@@ -116,6 +105,11 @@ on:
         description: "DRY_RUN=true : aucune action distante mutante (test sans risque)"
         required: false
         default: true
+        type: boolean
+      sonde:
+        description: "Lancer d'abord la sonde GitLab (run sauté s'il n'y a aucune issue status::todo) — posé par n8n"
+        required: false
+        default: false
         type: boolean
 
 permissions:
@@ -235,9 +229,9 @@ jobs:
         # ou saute une heure que l'heure suivante rattrape (poller). En cas
         # d'erreur d'API : run sauté (l'heure suivante retentera) plutôt que
         # de payer un build complet pendant une panne GitLab. Sur
-        # workflow_dispatch la sonde ne tourne PAS (le job va au bout).
+        # workflow_dispatch la sonde ne tourne que si l'entrée `sonde` est vraie (appel n8n) ; sinon le job va au bout.
         id: sonde
-        if: ${{ github.event_name == 'schedule' }}
+        if: ${{ github.event_name == 'schedule' || inputs.sonde == true }}
         run: |
           todo="false"
           if [ -z "$GITLAB_TOKEN" ] || [ -z "$GITLAB_TASKS_PROJECT" ]; then
