@@ -35,7 +35,7 @@ on:
       dry_run:
         description: "DRY_RUN=true : aucune action distante mutante (test sans risque)"
         required: false
-        default: true
+        default: false
         type: boolean
       sonde:
         description: "Sonde GitLab d'abord (run sauté s'il n'y a aucune issue status::todo) — posé par n8n"
