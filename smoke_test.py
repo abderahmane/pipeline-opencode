@@ -163,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     # build (Dockerfile) ; le smoke l'échoue fermé, import réel à l'appui. Ne joue que
     # pour une config qui porte de vrais outils important le plugin.
     tools_dir = os.path.join(ecc_dir, "tools") if ecc_dir else ""
-    if tools_dir and os.path.isdir(tools_dir) and _outils_importent_plugin(tools_dir):
+    if ecc_dir and tools_dir and os.path.isdir(tools_dir) and _outils_importent_plugin(tools_dir):
         ok &= check("config ECC : @opencode-ai/plugin installé (node_modules)",
                     os.path.isfile(os.path.join(ecc_dir, "node_modules", "@opencode-ai", "plugin", "package.json")))
         node = shutil.which("node")

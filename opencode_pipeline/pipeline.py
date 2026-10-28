@@ -62,6 +62,7 @@ from .git_ops import (
     merge_base_tree,
     redact_text,
     undo_agent_git_writes,
+    validate_branch_name,
     write_local_patch,
 )
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
@@ -609,6 +610,16 @@ def _run_pipeline_locked(
         outcome.update(tasks_total=selected_total, tasks_ko=rejected_total)
         return outcome
 
+    before_start = len(batch)
+    batch = _reject_invalid_start_branches(config, gitlab, telegram, batch)
+    rejected_total += before_start - len(batch)
+    if not batch:
+        logger.warning("Aucune tâche avec une branche de départ valide — arrêt avant toute opération Git.")
+        outcome = _blank_outcome("invalid_start_branch")
+        outcome.update(tasks_total=selected_total, tasks_ko=rejected_total)
+        return outcome
+    start_branch = (batch[0].get("StartBranch") or "").strip() if len(batch) == 1 else ""
+
     resume_text = " | ".join((t["Description"] or t["Prompt"])[:150] for t in batch) or "mise a jour"
     touched_repos = sorted({r.strip() for t in batch for r in (t["Repo"] or "").split(",") if r.strip()})
     logger.info("[ÉTAPE] Repos concernés par le lot : %s", touched_repos)
@@ -618,7 +629,13 @@ def _run_pipeline_locked(
     # pour que deux reprises successives tombent sur la même branche. Le nom
     # ne dépend PAS de la description : l'utilisateur peut la modifier entre
     # deux reprises pour préciser ce qu'il attend, la branche reste la même.
-    if resume and target_issue is not None:
+    if start_branch:
+        # Branche de départ explicite (issue de correction après une MR refusée) : le travail repart des commits
+        # déjà poussés sur cette branche ; la MR refusée était fermée, une nouvelle MR s'ouvre sur la même branche.
+        branch_name = start_branch
+        logger.info("[DÉPART] Issue #%s : le travail repart de la branche '%s' du remote",
+                    batch[0]["row_number"], branch_name)
+    elif resume and target_issue is not None:
         previous = history.find_branch_for_issue(config, target_issue)
         branch_name = previous or resume_branch_name(target_issue)
         logger.info(
@@ -641,7 +658,8 @@ def _run_pipeline_locked(
 
     logger.info("[ÉTAPE] Création/checkout des branches sur %s", touched_repos)
     requested_repos = list(touched_repos)
-    touched_repos = _create_branches(config, telegram, touched_repos, branch_name)
+    touched_repos = _create_branches(config, telegram, touched_repos, branch_name,
+                                     **({"start_from_remote": True} if start_branch else {}))
     branch_failures = [
         {"repo_name": r, "status": "branch_failed", "mr_url": None}
         for r in requested_repos if r not in touched_repos
@@ -808,7 +826,8 @@ def _send_run_summary(
 
 
 def _create_branches(
-    config: Config, telegram: TelegramClient, touched_repos: list[str], branch_name: str
+    config: Config, telegram: TelegramClient, touched_repos: list[str], branch_name: str,
+    *, start_from_remote: bool = False,
 ) -> list[str]:
     """Crée/checkout la branche de travail sur chaque repo touché. Retourne la
     liste des repos pour lesquels ça a réussi."""
@@ -822,6 +841,7 @@ def _create_branches(
         result = create_or_checkout_branch(
             repo_dir, branch_name, config.namespace, repo_name, config.gitlab_token,
             base_branch=config.target_branch(repo_name), timeout=config.git_timeout_sec, gitlab_url=config.gitlab_base_url,
+            **({"start_from_remote": True} if start_from_remote else {}),
         )
         if result.ok:
             ok_repos.append(repo_name)
@@ -1088,10 +1108,11 @@ def _run_tasks(
                                              repo=repo_name, issue=row, phase="task")
             prompt = _repo_scoped_prompt(task["Prompt"], repo_name, repo_names) if multi else task["Prompt"]
             prompt = augment_task_prompt(prompt, config, config.repo_type(repo_name), row)
-            if resume:
+            if resume or task.get("StartBranch"):
                 # Lot 32 : en mode reprise, l'IA reçoit le travail déjà présent
                 # sur la branche (commits + diff résumé) pour CONTINUER, pas
-                # recommencer. Rien à résumer (branche neuve) → prompt inchangé.
+                # recommencer. Rien à résumer (branche neuve) → prompt inchangé. Même enrichissement pour une
+                # « Branche de départ » (issue de correction après une MR refusée) : continuer, pas refaire.
                 work = branch_work_summary(repo_dir, config.target_branch(repo_name), branch_name)
                 if work:
                     prompt = f"{prompt}\n\n{work}"
@@ -1360,6 +1381,48 @@ def _repo_dir_problem(config: Config, name: str) -> str | None:
     if candidate.is_symlink() or candidate.resolve() != candidate:
         return "lien symbolique ou chemin hors de DATA_DIR"
     return None
+
+
+_START_BRANCH_PREFIX = "feat_"
+
+
+def _start_branch_problem(task: dict, batch_size: int) -> str | None:
+    """Raison du refus de la « Branche de départ » d'une tâche, ou None si elle est utilisable.
+
+    Refus explicite (jamais de repli silencieux sur la branche principale : tout le travail serait refait de
+    zéro) : tâche dans un lot de plusieurs tâches (une branche de départ ne vaut que pour une tâche seule) ;
+    nom invalide pour git ; branche qui n'est pas une branche du pipeline (préfixe `feat_`) — l'issue ne peut
+    donc pas faire partir le travail d'une branche protégée ou d'un autre auteur."""
+    name = (task.get("StartBranch") or "").strip()
+    if not name:
+        return None
+    if batch_size > 1:
+        return ("« Branche de départ » refusée : la tâche est dans un lot de plusieurs tâches (Groupe) ; une "
+                "branche de départ ne s'applique qu'à une tâche seule — retire le Groupe ou la ligne")
+    try:
+        validate_branch_name(name)
+    except GitCommandError as exc:
+        return f"« Branche de départ » refusée : {exc}"
+    if not name.startswith(_START_BRANCH_PREFIX):
+        return (f"« Branche de départ » refusée : {name[:80]!r} n'est pas une branche du pipeline "
+                f"(le nom doit commencer par `{_START_BRANCH_PREFIX}`)")
+    return None
+
+
+def _reject_invalid_start_branches(
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient, batch: list[dict]
+) -> list[dict]:
+    """Passe en status::error les tâches dont la « Branche de départ » est refusée ; retourne les autres."""
+    valid: list[dict] = []
+    for task in batch:
+        problem = _start_branch_problem(task, len(batch))
+        if problem is None:
+            valid.append(task)
+            continue
+        message = f"Tâche ligne {task['row_number']} : {problem}"
+        logger.error(message)
+        _fail_task(config, gitlab, telegram, task["row_number"], message, "(non créée)")
+    return valid
 
 
 def _reject_invalid_repo_tasks(

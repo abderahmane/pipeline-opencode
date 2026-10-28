@@ -332,3 +332,30 @@ def test_create_merge_request_409_without_open_mr_still_fails(monkeypatch):
     with pytest.raises(requests.HTTPError):
         client.create_merge_request("p", "feat_x", "main", "t", "d", True)
     assert len(posts) == 1
+
+
+# --- « Branche de départ » : repartir d'une branche déjà poussée ----------------------------------------------
+
+def _issue_avec_corps(corps):
+    return {"iid": 9, "title": "Correction", "labels": ["status::todo", "repo::videos-short"],
+            "description": corps, "author": {"username": "bob"}}
+
+
+def test_issue_sans_branche_de_depart_n_a_pas_de_cle():
+    from opencode_pipeline.gitlab_client import issue_to_task
+    task = issue_to_task(_issue_avec_corps("## Description\n\nTexte\n\n## Prompt\n\nFais X"))
+    assert "StartBranch" not in task
+
+
+@pytest.mark.parametrize("ligne", ["Branche de départ : feat_ancien", "branche de depart: feat_ancien",
+                                   "start_branch: feat_ancien", "  Start_Branch :   feat_ancien  "])
+def test_issue_branche_de_depart_lue_hors_des_sections(ligne):
+    from opencode_pipeline.gitlab_client import issue_to_task
+    task = issue_to_task(_issue_avec_corps(f"{ligne}\n\n## Description\n\nTexte\n\n## Prompt\n\nFais X"))
+    assert task["StartBranch"] == "feat_ancien"
+    assert "feat_ancien" not in task["Description"] and "feat_ancien" not in task["Prompt"]
+
+
+def test_branche_de_depart_ne_prend_que_le_premier_mot():
+    from opencode_pipeline.gitlab_client import extract_start_branch
+    assert extract_start_branch("Branche de départ : feat_a && rm -rf /") == ""   # ligne non conforme : ignorée

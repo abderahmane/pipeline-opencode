@@ -85,11 +85,11 @@
 # requis (voir README § lot 88). Les repos GitLab gérés sont clonés dans
 # ./data (monté sur /data) PAR LE WORKFLOW, AVANT le précontrôle (étape
 # « Clone les repos », lot 110) — le pipeline, LUI, ne clone JAMAIS (contrat
-# README : « il ne réécrit pas .git/config et ne reclone pas vos repos »,
+# README : « il ne réécrit pas .git/config et ne reclone pas vos repos » ;
 # repos absents au run = issue missing_repos, échec fermé) ; seul le produit
 # du pipeline (logs déjà rédigés par output_redaction + historique jsonl) est
 # archivé en artifact.
-
+#
 name: pipeline
 
 on:
@@ -133,6 +133,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
+      # Sous-arbre cgroup délégué. SANS TIRET dans le nom : systemd lit le tiret
+      # d'un nom de slice comme une HIÉRARCHIE (« opencode-agent.slice » devient
+      # /opencode.slice/opencode-agent.slice, pas /opencode-agent.slice). Constat
+      # du run réel : le conteneur vivait dans /opencode.slice/opencode-agent.slice/
+      # docker-<id>.scope alors que le répertoire chowné 1000 était
+      # /sys/fs/cgroup/opencode-agent.slice (un AUTRE répertoire, à la racine) :
+      # ancêtre commun = racine (root) → EACCES. Un nom sans tiret désigne un seul
+      # niveau : le répertoire créé et chowné par ce workflow EST le cgroup que
+      # systemd utilise. Surcharge les défauts des docker-compose pour ce job.
+      CGROUP_PARENT: opencodeagent.slice
+      CGROUP_DELEGUE: /sys/fs/cgroup/opencodeagent.slice
       ISSUE_INPUT: ${{ inputs.issue || '' }}
       RESUME_INPUT: ${{ inputs.resume || '' }}
       DRY_RUN_INPUT: ${{ inputs.dry_run == true && 'true' || '' }}
@@ -190,25 +201,6 @@ jobs:
       MR_DRAFT: ${{ vars.MR_DRAFT || 'true' }}
       PUBLISH_TEST_CHANGE_MODE: ${{ vars.PUBLISH_TEST_CHANGE_MODE || 'additions' }}
       LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
-      # ---- Lot 117 (fusion de la correction posée par l'opérateur sur GitHub,
-      # constat du run réel : le conteneur vivait dans
-      # /opencode.slice/opencode-agent.slice/docker-<id>.scope alors que le
-      # répertoire chowné 1000 était /sys/fs/cgroup/opencode-agent.slice — un
-      # AUTRE répertoire, à la racine : ancêtre commun = racine (root) → EACCES
-      # à l'attach) : systemd lit le TIRET d'un nom de slice comme une
-      # HIÉRARCHIE (« opencode-agent.slice » devient /opencode.slice/
-      # opencode-agent.slice, pas /opencode-agent.slice). Un nom SANS tiret
-      # désigne un seul niveau : le répertoire créé et chowné par ce workflow
-      # EST le cgroup que systemd utilise. Surcharge les défauts des
-      # docker-compose (qui restent opencode-agent.slice) pour CE job.
-      CGROUP_PARENT: opencodeagent.slice
-      CGROUP_DELEGUE: /sys/fs/cgroup/opencodeagent.slice
-      # ---- Lot 117 (fusion) : chemins OpenCode DANS l'espace du job au lieu de
-      # $HOME du runner : montés par les compose sur /home/node/.local/share/
-      # opencode et /home/node/.config/opencode puis chownés 1000:1000 (l'UID du
-      # conteneur), ils corrigent l'EACCES constaté sur
-      # /home/node/.local/share/opencode (le $HOME du runner appartient à
-      # l'UID 1001, pas à celui du conteneur).
       OPENCODE_AUTH_DIR: ${{ github.workspace }}/.opencode-auth
       OPENCODE_CONFIG_HOME: ${{ github.workspace }}/.opencode-config
     steps:
@@ -222,7 +214,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
         run: |
           if [ -z "$ALLOWED_AUTHORS" ]; then
-            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement manuel avec dry_run=true reste permis sans elle."
+            echo "::error::ALLOWED_AUTHORS est OBLIGATOIRE (dépôt > Settings > Secrets and variables > Actions > Variables) : ce job lance du code d'IA sur un runner. Posez la liste des comptes GitLab autorisés à déclencher l'IA (séparés par des virgules). Un lancement manuel en dry_run=true est exempté."
             exit 1
           fi
           echo "ALLOWED_AUTHORS posé — filtre d'auteurs actif."
@@ -302,7 +294,15 @@ jobs:
                       ids.add(int(corps))
                   else:
                       noms.add(entree.lstrip("@"))
-
+              # Lot 117 (fusion) : la définition d'autorise et le filtre restent
+              # HORS de la boucle for (parité lot 109) — le fichier GitHub
+              # portait la version re-indentée DANS la boucle : filtrage
+              # cumulatif sur ensembles PARTIELS (une entrée ultérieure ne
+              # rattrapait jamais une issue écartée par une entrée antérieure)
+              # → sonde plus restrictive que l'autorité aval, heures entières
+              # sautées pour toujours. Les ensembles doivent être COMPLETS
+              # avant le filtre (fermeture prouvée au lot 116, ré-appliquée
+              # ici sur la base lot 115 de l'opérateur).
               def autorise(issue):
                   auteur = issue.get("author") or {}
                   ident = auteur.get("id")
@@ -339,41 +339,27 @@ jobs:
           rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h /
 
-      - name: Prépare les chemins OpenCode (lot 117, fusion — corrige EACCES sur /home/node/.local/share/opencode)
+      - name: Prépare les chemins OpenCode (corrige EACCES sur /home/node/.local/share/opencode)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
-        # Les compose montent OPENCODE_AUTH_DIR / OPENCODE_CONFIG_HOME sur
-        # /home/node/.local/share/opencode et /home/node/.config/opencode.
-        # Créés ici dans l'espace du job puis chownés 1000:1000 (l'UID du
-        # conteneur node) : opencode peut y lire auth.json et y écrire sa
-        # configuration — le $HOME du runner (UID 1001) lui était refusé.
-        # Mode 700 : les identifiants ne sont lisibles que par l'UID du
-        # conteneur (et root), pas par les autres comptes du runner.
         run: |
           mkdir -p "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
           sudo chown -R 1000:1000 "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
           sudo chmod -R 700 "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
           ls -ld "$OPENCODE_AUTH_DIR" "$OPENCODE_CONFIG_HOME"
 
-      - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84, corrigé lot 115, slice sans tiret lot 117)
+      - name: Prépare le sous-arbre cgroup délégué au conteneur (lot 84, corrigé lot 115, fusion 117)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
-        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencode-agent.slice,
+        # Le conteneur reçoit CGROUP_DELEGUE (défaut /sys/fs/cgroup/opencodeagent.slice,
         # aligné sur cgroup_parent des compose) monté sur /sys/fs/cgroup en écriture ;
         # sans lui, les commandes de l'agent sont REFUSÉES (échec fermé,
         # PIPELINE_CGROUP_REQUIRED=true).
-        # Lot 117 (fusion de la correction opérateur — constat du run réel) : ce
-        # job surcharge les défauts compose par CGROUP_PARENT/CGROUP_DELEGUE =
-        # opencodeagent.slice (SANS tiret — systemd lit le tiret d'un nom de
-        # slice comme une hiérarchie : le conteneur atterrissait dans
-        # /opencode.slice/opencode-agent.slice/docker-<id>.scope, à côté du
-        # répertoire chowné, ancêtre commun = racine root → EACCES). Les
-        # défauts compose (opencode-agent.slice) restent valables localement.
         # Lot 112 (constat du premier cycle réel : « CgroupRequiredError: attach
         # cgroup impossible », exit 126 à 0,0 s) : le chown du sous-arbre ne suffit
         # PAS — cgroup v2 exige l'écriture sur cgroup.procs de l'ANCÊTRE COMMUN
         # source/destination ; le conteneur vivait dans le scope du démon Docker
         # (hors du sous-arbre), l'ancêtre commun était donc la racine, propriété de
         # root → EACCES. Corrections lot 112 : contrôleurs À LA RACINE ET DANS le
-        # sous-arbre, cgroup_parent des compose.
+        # sous-arbre, cgroup_parent (= opencodeagent.slice) des compose.
         # Lot 113 (constat du deuxième run réel : la preuve lot 112 a fermé le run
         # — mkdir OK, EACCES à l'écriture du pid, ALORS que le montage pointait le
         # bon sous-arbre chowné) : doc noyau, l'EACCES désigne l'écriture refusée
@@ -395,26 +381,27 @@ jobs:
         #   3. diagnostics affichés (pilote, cgroup-parent effectif, contrôleurs,
         #      uid du sous-arbre) — l'étape de preuve (après build) vérifiera le
         #      placement RÉEL du conteneur (cat /proc/self/cgroup) avant la sonde.
-        # Lot 115 (constat du troisième run réel — pipeline #14 : la preuve ferme
-        # toujours le run, refus fail-closed, message d'annotation STATIQUE
-        # identique pour les exits 3 et 1 — indiscernable depuis les seules
-        # annotations) : le chown posé ICI pouvait être perdu avant la preuve
-        # (~15 min de build : systemd matérialise la slice au PREMIER scope créé
-        # dedans et peut recycler une slice redevenue vide — et « systemctl
-        # start » sur une slice n'est pas une matérialisation durable). Ici :
+        # Lot 115 (constat du troisième run réel — pipeline #14) : le chown posé
+        # ICI pouvait être perdu avant la preuve (~15 min de build : systemd
+        # matérialise la slice au PREMIER scope créé dedans et peut recycler une
+        # slice redevenue vide — « systemctl start » sur une slice n'est pas une
+        # matérialisation durable) et rien ne REFUSAIT une possession perdue.
         #   4. matérialisation DURABLE par un GARDIEN : un scope transient
         #      (systemd-run --slice) entre dans la slice pour tout le job —
         #      systemd ne recycle pas une slice peuplée, le chown posé ensuite
         #      tient jusqu'aux runs réels (précontrôle, pipeline) ;
         #   5. contrôleurs PUIS chown PUIS VÉRIFICATION fail-closed (stat lu en
         #      retour) : la préparation REFUSE si le sous-arbre n'appartient pas
-        #      à 1000 — l'étape de preuve ré-affirme le chown et le re-vérifie
-        #      juste avant la sonde (maillon 1 bis) et la sonde REFUSE un
-        #      montage non possédé (exit 4) — chaque échec porte désormais son
-        #      MAILLON dans les annotations (PLACEMENT 3 / POSSESSION 4 /
-        #      ATTACH 1 / code inattendu = infrastructure).
+        #      à 1000 — l'étape de preuve ré-affirme et re-vérifie (maillon
+        #      1 bis) et la sonde REFUSE un montage non possédé (exit 4).
+        # Lot 117 (fusion) : le gardien remplace « systemctl start »
+        # (matérialisation fragile) et les garanties lot 115 sont ré-appliquées
+        # SUR la forme du correctif opérateur (slice SANS tiret, surcharge job).
         run: |
           sudo mkdir -p /sys/fs/cgroup/opencodeagent.slice
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control > /dev/null || true
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           sudo python3 -c "
           import json, pathlib
           p = pathlib.Path('/etc/docker/daemon.json')
@@ -436,18 +423,17 @@ jobs:
           else
             echo "systemd absent — pas de gardien ; la vérification de possession ci-dessous reste bloquante"
           fi
-          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control > /dev/null || true
-          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control > /dev/null || true
           sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
           uid_dir=$(sudo stat -c %u /sys/fs/cgroup/opencodeagent.slice 2>/dev/null || echo '?')
           uid_procs=$(sudo stat -c %u /sys/fs/cgroup/opencodeagent.slice/cgroup.procs 2>/dev/null || echo '?')
-          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null) uid_répertoire=$uid_dir uid_cgroup.procs=$uid_procs (attendu : 1000)"
+          echo "sous-arbre délégué : contrôleurs=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control 2>/dev/null || true) controllers=$(cat /sys/fs/cgroup/opencodeagent.slice/cgroup.controllers 2>/dev/null || true) uid_répertoire=$uid_dir uid_cgroup.procs=$uid_procs (attendu : 1000)"
           if [ "$uid_dir" != "1000" ] || [ "$uid_procs" != "1000" ]; then
             echo "::error::La préparation n'a pas pu donner le sous-arbre à l'UID du conteneur (uid répertoire=$uid_dir, cgroup.procs uid=$uid_procs, attendu : 1000) — l'attach cgroup serait refusé plus bas (ancêtre commun non possédé). Corrigez la possession (sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice) et vérifiez le gardien (systemctl status opencode-agent-keeper)."
             exit 1
           fi
           echo "pilote cgroup de docker : $(docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}')"
           echo "cgroup-parent du démon : $(python3 -c 'import json; print(json.load(open("/etc/docker/daemon.json", encoding="utf-8")).get("cgroup-parent",""))' 2>/dev/null)"
+          echo "montage cgroup : $(mount | grep cgroup | head -20 || true)"
 
       - name: Génère le .env depuis les secrets et variables du dépôt
         if: ${{ steps.sonde.outputs.todo != 'false' }}
@@ -465,7 +451,7 @@ jobs:
             ecrire GITLAB_TOKEN "$GITLAB_TOKEN"
             ecrire TELEGRAM_BOT_TOKEN "$TELEGRAM_BOT_TOKEN"
             # Lot 89 : sans lui les notifications internes du pipeline
-            # (début, MR, fin) étaient silencieusement ignorées.
+            # (début, MR, fin) restent silencieusement ignorées.
             ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"
             ecrire GITLAB_URL "$GITLAB_URL"
             ecrire GITLAB_NAMESPACE "$GITLAB_NAMESPACE"
@@ -515,20 +501,24 @@ jobs:
         # Équivaut côté runner à `opencode auth login` : opencode lit ses
         # identifiants dans le dossier monté sur /home/node/.local/share/opencode.
         # Secret vide = aucune écriture (autre méthode d'auth de votre côté).
-        # Lot 117 (fusion) : auth.json est écrit dans OPENCODE_AUTH_DIR (l'espace
-        # du job chowné 1000, voir l'étape « Prépare les chemins OpenCode ») au
-        # lieu du $HOME du runner — le conteneur (uid 1000) peut le LIRE.
-        # Le secret passe PAR STDIN (sudo tee) : jamais dans un argv ni dans une
-        # chaîne double-quotée (le JSON d'auth contient des guillemets qui
-        # casserait une interpolation imbriquée) ni sur la ligne de commande.
+        # Lot 117 (fusion) : le dossier appartient à l'uid 1000 (étape
+        # « Prépare les chemins OpenCode ») — l'écriture passe par un fichier
+        # provisoire dans RUNNER_TEMP (HORS workspace : jamais uploadé en
+        # artifact, jamais commité) puis `sudo install`. Le secret ne transite
+        # JAMAIS par un argv : printf est un builtin (expansion dans le bash de
+        # l'étape), install ne voit que des chemins — la règle d'en-tête
+        # (« les valeurs transitent par env:, jamais par interpolation directe
+        # dans un script ») reste vraie ; le `sudo sh -c "...$SECRET..."` du
+        # fichier GitHub exposerait la valeur dans /proc/<pid>/cmdline (lisible
+        # par tous). Fermeture prouvée au lot 116, ré-appliquée ici.
         if: ${{ steps.sonde.outputs.todo != 'false' && env.OPENCODE_AUTH_JSON != '' }}
         run: |
-          sudo mkdir -p "$OPENCODE_AUTH_DIR"
-          printf '%s' "$OPENCODE_AUTH_JSON" | sudo tee "$OPENCODE_AUTH_DIR/auth.json" > /dev/null
-          sudo chown 1000:1000 "$OPENCODE_AUTH_DIR/auth.json"
-          sudo chmod 600 "$OPENCODE_AUTH_DIR/auth.json"
-          echo "auth.json écrit ($(stat -c %s "$OPENCODE_AUTH_DIR/auth.json") octets, uid 1000, mode 600)."
-          echo "empreinte auth.json (12 premiers car. du SHA-256, à comparer avec le fichier local) : $(sudo sha256sum "$OPENCODE_AUTH_DIR/auth.json" | cut -c1-12)"
+          umask 077
+          provisoire="$RUNNER_TEMP/auth-json-provisoire"
+          printf '%s' "$OPENCODE_AUTH_JSON" > "$provisoire"
+          sudo install -m 600 -o 1000 -g 1000 "$provisoire" "$OPENCODE_AUTH_DIR/auth.json"
+          rm -f "$provisoire"
+          echo "auth.json écrit dans $OPENCODE_AUTH_DIR (600, uid 1000) — jamais uploadé en artifact."
 
       - name: Clone les repos dans data/ (le pipeline ne clone JAMAIS lui-même)
         # Lot 110 — l'étape « Précontrôle (--check-config dans le réseau filtré) »
@@ -618,7 +608,7 @@ jobs:
             fi
             echo "Clone de '$nom' dans data/$nom…"
             if ! PIPELINE_GIT_TOKEN="$GITLAB_TOKEN" git clone --quiet "$base/$nom.git" "data/$nom"; then
-              echo "::error::Clone impossible pour '$nom' ($base/$nom.git) — vérifiez GITLAB_REPOS, GITLAB_NAMESPACE, GITLAB_URL et le scope du GITLAB_TOKEN. Le détail git est dans le log : le token n'y figure jamais (ni URL, ni argv)."
+              echo "::error::Clone impossible pour '$nom' ($base/$nom.git) — vérifiez GITLAB_REPOS, GITLAB_NAMESPACE, GITLAB_URL et le scope du GITLAB_TOKEN. Le détail git est dans le log : l'URL et le token ne s'impriment pas."
               echec=1
             fi
           done <<REPOS
@@ -634,7 +624,7 @@ jobs:
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: make build
 
-      - name: Preuve de l'attach cgroup réel (conditions conteneur, lot 117)
+      - name: Preuve de l'attach cgroup réel (conditions conteneur, lot 115, fusion 117)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         # Lot 112 : la preuve exécute la MÊME sonde que le précontrôle
         # (cgroups.readiness : sous-groupe créé, enfant jetable attaché POUR DE
@@ -664,9 +654,7 @@ jobs:
         # {{.CgroupVersion}}' ; vérifier que cgroup_parent du service et
         # CGROUP_DELEGUE désignent le MÊME sous-arbre (make cgroup-setup côté
         # hôte) ; cat /proc/1/cgroup dans le conteneur doit montrer
-        # .../opencodeagent.slice/... (nom SANS tiret — lot 117 : systemd lit
-        # le tiret d'un nom de slice comme une hiérarchie ; les défauts compose
-        # restent opencode-agent.slice, surchargés ici par les env du job).
+        # .../opencodeagent.slice/...
         # Lot 114 (constat du premier run réel lot 113 : « KeyError: 'pipeline' »
         # à la ligne 3 du bloc Python, 0 s — la preuve mourait AVANT tout
         # diagnostic) : le service pipeline est déclaré sous profiles: [run]
@@ -680,50 +668,75 @@ jobs:
         # le bloc Python nomme ses échecs sur stderr (JSON invalide ou service
         # absent, avec la liste des services vus et le remède) au lieu d'un
         # KeyError brut.
+        # Correctif ultérieur (troisième run réel : preuve rouge, détail tronqué
+        # dans l'annotation GitHub — la CAUSE n'était lisible nulle part) :
+        #   - le script exécuté DANS le conteneur passe par un heredoc (stdin,
+        #     `-T`) au lieu d'un `python3 -c "…"` en double guillemets : plus
+        #     aucun échappement shell/f-string fragile, la valeur attendue
+        #     passe par l'environnement (PARENT_ATTENDU) ;
+        #   - il ne s'arrête plus au premier constat : placement, propriété du
+        #     montage, contenu du sous-arbre, montages cgroup, profil LSM et
+        #     sonde d'attach sont TOUS imprimés avant le verdict (exit 3 =
+        #     placement, exit 1 = attach), et un os.stat qui échoue est
+        #     imprimé au lieu de tuer le script par un traceback ;
+        #   - l'état du sous-arbre est réaffirmé JUSTE avant la preuve
+        #     (idempotent : mkdir -p, contrôleurs, chown) ;
+        #   - en cas d'échec, les diagnostics HÔTE (pilote, daemon.json,
+        #     propriété du sous-arbre, état de la slice systemd, montages
+        #     cgroup2) sont imprimés dans le log, avant l'annotation d'erreur.
         # Lot 115 (constat du troisième run réel — pipeline #14 : le run ferme
-        # toujours sur cette preuve, « Process completed with exit code 1 »,
-        # annotation « Attach cgroup impossible ... (bloquant sécurité n°4) ») :
-        # le message « ::error:: » était STATIQUE — identique pour l'exit 3
-        # (placement) et l'exit 1 (attach) — l'annotation seule ne disait pas
-        # QUEL maillon avait refusé ; et deux maillons n'étaient pas garantis :
-        # le chown de la préparation pouvait être perdu avant la sonde (~15 min
-        # de build : systemd matérialise la slice au PREMIER scope créé dedans
-        # et peut recycler une slice redevenue vide), et la propriété du
-        # montage n'était qu'AFFICHÉE, jamais refusée. Ici :
+        # toujours sur cette preuve, annotation STATIQUE identique pour les
+        # exits 3 et 1 — indiscernable) et lot 117 (fusion) : les maillons
+        # manquants du correctif opérateur sont ré-appliqués SUR sa forme
+        # heredoc :
         #   1 bis. POSSESSION HÔTE (avant le conteneur) : le chown est
         #      ré-affirmé (répertoire + cgroup.procs) puis VÉRIFIÉ par lecture
         #      (stat) — refus nommé si le sous-arbre n'appartient toujours pas
-        #      à 1000 ; l'ancêtre commun d'un attach est garanti possédé AU
-        #      MOMENT de la sonde, plus au moment de la préparation ;
-        #   2. POSSESSION CONTENEUR : possession_montage() (cgroups) REFUSE un
-        #      montage qui n'appartient pas à l'UID (exit 4 nommé) — le lot 113
-        #      l'affichait sans le faire respecter ; PIPELINE_CGROUP_ROOT est
-        #      lu dans l'environnement (la même racine que le code du pipeline) ;
-        #   3. chaque échec porte désormais son MAILLON dans les annotations
+        #      à 1000 (le chown de la préparation peut être perdu pendant le
+        #      build, ~15 min) ;
+        #   2 bis. POSSESSION CONTENEUR : possession_montage() (cgroups, lot
+        #      115) REFUSE un montage qui n'appartient pas à l'UID — exit 4
+        #      NOMMÉ, entre le placement (3) et l'attach (1) ;
+        #   3 bis. chaque échec porte son MAILLON dans les annotations
         #      (PLACEMENT code 3 / POSSESSION code 4 / ATTACH code 1 / code
-        #      inattendu = infrastructure) — plus jamais la même annotation
-        #      pour deux échecs différents ; le succès est aussi nommé.
+        #      inattendu = infrastructure) — le succès est aussi nommé.
         run: |
+          sudo mkdir -p /sys/fs/cgroup/opencodeagent.slice
+          echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/opencodeagent.slice/cgroup.subtree_control > /dev/null || true
+          sudo chown -R 1000:1000 /sys/fs/cgroup/opencodeagent.slice
+          diagnostics_hote() {
+            echo "::group::Diagnostics hôte (cgroup)"
+            docker info --format 'pilote={{.CgroupDriver}} version={{.CgroupVersion}}' || true
+            echo "daemon.json :"; sudo cat /etc/docker/daemon.json || true
+            ls -ldn /sys/fs/cgroup/opencodeagent.slice || true
+            ls -ln /sys/fs/cgroup/opencodeagent.slice | head -40 || true
+            stat -c '%n uid=%u mode=%a' /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/opencodeagent.slice/cgroup.procs || true
+            systemctl status opencodeagent.slice --no-pager 2>&1 | head -15 || true
+            systemctl status opencode-agent-keeper --no-pager 2>&1 | head -8 || true
+            grep cgroup2 /proc/mounts || true
+            echo "::endgroup::"
+          }
           CFG=$(mktemp)
           docker compose -f docker-compose.egress.yml --profile run config --format json > "$CFG"
-          if ! LUS=$(python3 -c "
+          if ! LUS=$(python3 - "$CFG" << 'PYCONFIG'
           import json, sys
           try:
               cfg = json.load(open(sys.argv[1]))
           except json.JSONDecodeError as err:
-              print(f\"::error::docker compose config n'a pas produit de JSON lisible ({err}) — l'alignement cgroup_parent/CGROUP_DELEGUE ne peut pas être lu\", file=sys.stderr)
+              print(f"::error::docker compose config n'a pas produit de JSON lisible ({err}) — l'alignement cgroup_parent/CGROUP_DELEGUE ne peut pas être lu", file=sys.stderr)
               raise SystemExit(2)
           services = cfg.get('services') or {}
           if 'pipeline' not in services:
               vus = ', '.join(sorted(services)) or 'aucun'
-              print(\"::error::service 'pipeline' ABSENT de la config résolue (services vus : \" + vus + \") — le service est déclaré sous profiles: [run] dans docker-compose.egress.yml et « docker compose config » n'active PAS les profils tout seul (contrairement à « run », qui active le profil du service ciblé) : la preuve appelle désormais config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé\", file=sys.stderr)
+              print("::error::service 'pipeline' ABSENT de la config résolue (services vus : " + vus + ") — il est déclaré sous profiles: [run] dans docker-compose.egress.yml ; la preuve appelle désormais config AVEC --profile run ; si ce message réapparaît, le service a peut-être été renommé", file=sys.stderr)
               raise SystemExit(2)
           svc = services['pipeline']
           vols = svc.get('volumes') or []
           mont = [v.get('source', '') for v in vols if isinstance(v, dict) and v.get('target') == '/sys/fs/cgroup']
           print(svc.get('cgroup_parent', ''))
           print(mont[0] if mont else '')
-          " "$CFG"); then
+          PYCONFIG
+          ); then
             echo "::error::Preuve interrompue AVANT tout diagnostic — lecture de la config résolue impossible (détail nommé au-dessus : JSON invalide ou service 'pipeline' absent des services résolus)."
             exit 1
           fi
@@ -732,7 +745,7 @@ jobs:
           MONTAGE=$(echo "$LUS" | sed -n 2p)
           echo "cgroup_parent résolu : $PARENT — montage CGROUP_DELEGUE résolu : $MONTAGE"
           if [ -z "$PARENT" ] || [ -z "$MONTAGE" ] || [ "$MONTAGE" != "/sys/fs/cgroup/$PARENT" ]; then
-            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach serait hors du sous-arbre chowné 1000, EACCES garanti. Alignez les deux (ce job surcharge les défauts compose : CGROUP_PARENT=opencodeagent.slice, lot 117 — le tiret d'un nom de slice est une HIÉRARCHIE pour systemd) ou corrigez .env."
+            echo "::error::cgroup_parent ($PARENT) et CGROUP_DELEGUE ($MONTAGE) ne désignent PAS le MÊME sous-arbre (attendu : /sys/fs/cgroup/<cgroup_parent>) — l'ancêtre commun d'un attach cgroup est hors du bon sous-arbre ; la preuve est refusée avant la suite. Alignez les deux (surcharge job : opencodeagent.slice) ou corrigez .env."
             exit 1
           fi
           echo "— Maillon 1 bis (lot 115) : ré-affirmation de la possession côté hôte — le chown de la préparation peut avoir été perdu (matérialisation systemd de la slice au premier scope créé, recyclage d'une slice redevenue vide, ~15 min de build entre les deux) —"
@@ -744,31 +757,73 @@ jobs:
             echo "::error::POSSESSION HÔTE REFUSÉE (lot 115) : le sous-arbre /sys/fs/cgroup/$PARENT n'appartient PAS à 1000 APRÈS re-chown (uid répertoire=$uid_dir, cgroup.procs uid=$uid_procs) — l'ancêtre commun d'un attach ne serait pas possédé, EACCES garanti. Diagnostics : docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}' ; gardien actif ? (systemctl status opencode-agent-keeper) ; make cgroup-setup côté hôte."
             exit 1
           fi
-          if docker compose -f docker-compose.egress.yml run --rm --no-deps pipeline \
-              python3 -c "
-          from pathlib import Path
+          if docker compose -f docker-compose.egress.yml run --rm --no-deps -T \
+              -e PARENT_ATTENDU="$PARENT" pipeline python3 - << 'PYPREUVE'
           import os
-          from opencode_pipeline import cgroups
-          attendu = '$PARENT'
-          racine = os.environ.get('PIPELINE_CGROUP_ROOT', '/sys/fs/cgroup')
+          import sys
+          from pathlib import Path
+
+          attendu = os.environ.get('PARENT_ATTENDU', '')
+
+          def lire(chemin):
+              try:
+                  return Path(chemin).read_text().strip()
+              except OSError as err:
+                  return f'<illisible : {err}>'
+
+          def propriete(chemin):
+              try:
+                  st = os.stat(chemin)
+                  return f'{chemin} uid={st.st_uid} gid={st.st_gid} mode={oct(st.st_mode & 0o777)}'
+              except OSError as err:
+                  return f'{chemin} : {err}'
+
+          print(f'processus : uid={os.getuid()} gid={os.getgid()}')
+          brut = lire('/proc/self/cgroup')
+          print(f'/proc/self/cgroup : {brut}')
           chemin = ''
-          for ligne in Path('/proc/self/cgroup').read_text().splitlines():
+          for ligne in brut.splitlines():
               if ligne.startswith('0::'):
                   chemin = ligne[3:].strip()
-          ok_possession, message_possession = cgroups.possession_montage(racine)
           print(f'cgroup du conteneur : 0::{chemin} (attendu : 0::/{attendu}/...)')
+          for fichier in ('/sys/fs/cgroup', '/sys/fs/cgroup/cgroup.procs', '/sys/fs/cgroup/cgroup.subtree_control'):
+              print('propriété : ' + propriete(fichier))
+          try:
+              print('contenu du montage : ' + ', '.join(sorted(os.listdir('/sys/fs/cgroup'))[:40]))
+          except OSError as err:
+              print(f'contenu du montage illisible : {err}')
+          print('montages cgroup : ' + ' | '.join(l for l in lire('/proc/self/mountinfo').splitlines() if 'cgroup' in l))
+          print(f"profil LSM : {lire('/proc/self/attr/current')}")
+          placement_ok = f'/{attendu}/' in f'/{chemin}/'
+          if not placement_ok:
+              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : ancêtre commun racine -> EACCES.')
+          racine = os.environ.get('PIPELINE_CGROUP_ROOT', '/sys/fs/cgroup')
+          try:
+              from opencode_pipeline import cgroups
+              ok_possession, message_possession = cgroups.possession_montage(racine)
+          except Exception as err:
+              ok_possession, message_possession = False, f'possession_montage() a levé {type(err).__name__}: {err}'
           print(message_possession)
-          if f'/{attendu}/' not in f'/{chemin}/':
-              print(f'ECHEC PLACEMENT : le conteneur ne réside PAS dans le sous-arbre délégué (0::{chemin} au lieu de 0::/{attendu}/...) — cgroup_parent non appliqué par le moteur docker : vérifiez le pilote (docker info --format \"{{{{.CgroupDriver}}}} {{{{.CgroupVersion}}}}\") et cgroup-parent dans /etc/docker/daemon.json (étape de préparation, lot 113)')
+          if not placement_ok:
+              sys.stdout.flush()
               raise SystemExit(3)
           if not ok_possession:
+              sys.stdout.flush()
               raise SystemExit(4)
-          pret, detail = cgroups.readiness()
+          try:
+              from opencode_pipeline import cgroups
+              pret, detail = cgroups.readiness()
+          except Exception as err:
+              pret, detail = False, f'readiness() a levé {type(err).__name__}: {err}'
           print(detail)
-          raise SystemExit(0 if pret else 1)"; then
+          sys.stdout.flush()
+          raise SystemExit(0 if pret else 1)
+          PYPREUVE
+          then
             echo "Preuve complète (lot 115) : alignement résolu, placement réel, possession du montage, attach réel — filet opérationnel, le run peut démarrer."
           else
             code=$?
+            diagnostics_hote
             case "$code" in
               3)
                 echo "::error::PLACEMENT REFUSÉ (code 3) : le conteneur de sonde ne réside PAS dans le sous-arbre délégué (détail au-dessus : « cgroup du conteneur : 0::... ») — cgroup_parent n'a pas été appliqué par le moteur : vérifiez le pilote (docker info --format '{{.CgroupDriver}} {{.CgroupVersion}}') et cgroup-parent dans /etc/docker/daemon.json (étape de préparation) ; cat /proc/1/cgroup dans le conteneur doit montrer .../opencodeagent.slice/..."
@@ -797,24 +852,12 @@ jobs:
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: docker compose -f docker-compose.egress.yml run --rm pipeline python3 main.py --check-config
 
-      - name: Diagnostic IA (avant le run)
-        # Cause réelle derrière « Unexpected server error » : fournisseurs
-        # reconnus par opencode (noms seulement, jamais les clés) puis un appel
-        # du modèle avec logs, dans les conditions exactes du run (même image,
-        # même réseau filtré). Jamais bloquant. Relire la sortie avant de la
-        # partager : les logs peuvent contenir des détails de requête.
-        if: ${{ steps.sonde.outputs.todo != 'false' }}
-        continue-on-error: true
-        run: |
-          echo "::group::Fournisseurs reconnus par opencode"
-          docker compose -f docker-compose.egress.yml run --rm --no-deps pipeline opencode auth list 2>&1 | tail -20 || true
-          echo "::endgroup::"
-          echo "::group::Appel du modèle avec logs"
-          docker compose -f docker-compose.egress.yml run --rm pipeline \
-            opencode run --print-logs -m "$MODEL_DEV" "réponds : ok" 2>&1 | tail -60 || true
-          echo "::endgroup::"
-
       - name: Lance le pipeline (issues status::todo → MR testées)
+        # Lot 117 (fusion) : condition rétablie en != 'false' — le fichier
+        # GitHub portait « != 'resolve' » (toujours vrai : le step serait parti
+        # MÊME quand la sonde saute le run, avec docker-compose.egress.yml
+        # absent (checkout sauté) → job rouge chaque heure, sans rien à faire ;
+        # fermeture prouvée au lot 116, ré-appliquée ici).
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: |
           CMD="python3 main.py"

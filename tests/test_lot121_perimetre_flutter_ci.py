@@ -109,11 +109,13 @@ def _bloc(texte: str, debut: str, fin: str) -> str:
     return texte[texte.index(debut):texte.index(fin, texte.index(debut))]
 
 
-def test_memes_declencheurs_que_pipeline():
-    # Lot 122 : le cron de pipeline-flutter est la grille de 45 minutes (mode autonome) ; le déclenchement manuel
-    # (issue / resume / dry_run) reste identique à celui de `pipeline`.
-    assert _bloc(FLUTTER, "  workflow_dispatch:", "permissions:") == _bloc(PRINCIPAL, "  workflow_dispatch:", "permissions:")
-    assert 'cron: "0,45 0-23/3 * * *"' in FLUTTER
+def test_declencheurs_flutter_dispatch_seul_avec_sonde():
+    on = _bloc(FLUTTER, "on:\n", "permissions:")
+    assert "schedule:" not in on and "cron:" not in on   # le rythme vient de n8n (workflow_dispatch)
+    assert "workflow_dispatch:" in on
+    for entree in ("issue:", "resume:", "dry_run:", "sonde:"):
+        assert entree in on
+    assert "inputs.sonde == true" in FLUTTER
 
 
 def test_meme_groupe_de_concurrence_pas_d_annulation():

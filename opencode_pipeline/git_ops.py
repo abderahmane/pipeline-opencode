@@ -495,9 +495,15 @@ def validate_branch_name(name: str) -> str:
 
 
 def create_or_checkout_branch(
-    repo_dir: Path, branch: str, namespace: str, repo_name: str, token: str, base_branch: str = "main", timeout: float = 300, *, gitlab_url: str = DEFAULT_GITLAB_URL
+    repo_dir: Path, branch: str, namespace: str, repo_name: str, token: str, base_branch: str = "main", timeout: float = 300, *, gitlab_url: str = DEFAULT_GITLAB_URL,
+    start_from_remote: bool = False,
 ) -> CmdResult:
-    """Refuse un dépôt sale, met à jour base_branch et prépare la branche sans effacement local."""
+    """Refuse un dépôt sale, met à jour base_branch et prépare la branche sans effacement local.
+
+    start_from_remote=True : `branch` existe déjà sur le remote (poussée par un run précédent, MR refusée puis
+    fermée) et le travail REPART de ses commits : récupérée par `git fetch`, créée localement depuis FETCH_HEAD
+    ou avancée en fast-forward si elle existe déjà. Branche absente du remote, ou copie locale divergente : échec
+    explicite (jamais de repli silencieux sur la branche principale, qui referait tout le travail de zéro)."""
     logger.info("[git] Préparation de la branche '%s' sur %s (%s, base %s)", branch, repo_name, repo_dir, base_branch)
     try:   # lot 72 : un nom option-like (« -… ») serait lu comme une option par git
         validate_branch_name(branch)
@@ -538,19 +544,44 @@ def create_or_checkout_branch(
             logger.error("[git] Échec sur %s lors de '%s'", repo_name, _redact(step))
             return result
 
-    # Réutilise la branche si elle existe déjà (utile pour rejouer un run sur le
-    # même groupe de tâches), sinon la crée.
-    result = run(["git", "checkout", "--no-overwrite-ignore", branch], cwd=repo_dir, may_fail=True, timeout=timeout)
-    if result.exit_code == 124:
-        return result  # un timeout ne prouve pas que la branche est absente
-    if not result.ok:
-        logger.info("[git] Branche '%s' inexistante sur %s, création", branch, repo_name)
-        result = run(["git", "checkout", "--no-overwrite-ignore", "-b", branch], cwd=repo_dir, timeout=timeout)
+    if start_from_remote:
+        result = run(["git", "fetch", remote, branch], cwd=repo_dir, env=_git_auth_env(token, gitlab_url), timeout=timeout)
         if not result.ok:
-            logger.error("[git] Impossible de créer la branche '%s' sur %s", branch, repo_name)
-            return result
+            logger.error("[git] Branche de départ '%s' introuvable sur le remote de %s", branch, repo_name)
+            return CmdResult(result.exit_code or 1, result.stdout,
+                             f"branche de départ '{branch}' introuvable sur le remote de {repo_name} : "
+                             + (result.stderr or "").strip()[-300:])
+        local = run(["git", "checkout", "--no-overwrite-ignore", branch], cwd=repo_dir, may_fail=True, timeout=timeout)
+        if local.exit_code == 124:
+            return local
+        if local.ok:
+            result = run(["git", "merge", "--ff-only", "FETCH_HEAD"], cwd=repo_dir, timeout=timeout)
+            if not result.ok:
+                logger.error("[git] Copie locale de '%s' divergente du remote sur %s", branch, repo_name)
+                return CmdResult(result.exit_code or 1, result.stdout,
+                                 f"la copie locale de la branche '{branch}' a divergé du remote de {repo_name} : "
+                                 "fast-forward impossible. " + (result.stderr or "").strip()[-300:])
+        else:
+            result = run(["git", "checkout", "--no-overwrite-ignore", "-b", branch, "FETCH_HEAD"],
+                         cwd=repo_dir, timeout=timeout)
+            if not result.ok:
+                logger.error("[git] Impossible de créer '%s' depuis le remote sur %s", branch, repo_name)
+                return result
+        logger.info("[git] Branche de départ '%s' reprise depuis le remote sur %s", branch, repo_name)
     else:
-        logger.info("[git] Branche '%s' existante réutilisée sur %s", branch, repo_name)
+        # Réutilise la branche si elle existe déjà (utile pour rejouer un run sur le
+        # même groupe de tâches), sinon la crée.
+        result = run(["git", "checkout", "--no-overwrite-ignore", branch], cwd=repo_dir, may_fail=True, timeout=timeout)
+        if result.exit_code == 124:
+            return result  # un timeout ne prouve pas que la branche est absente
+        if not result.ok:
+            logger.info("[git] Branche '%s' inexistante sur %s, création", branch, repo_name)
+            result = run(["git", "checkout", "--no-overwrite-ignore", "-b", branch], cwd=repo_dir, timeout=timeout)
+            if not result.ok:
+                logger.error("[git] Impossible de créer la branche '%s' sur %s", branch, repo_name)
+                return result
+        else:
+            logger.info("[git] Branche '%s' existante réutilisée sur %s", branch, repo_name)
 
     result = run(["git", "merge", "--no-overwrite-ignore", base_branch, "--no-edit"], cwd=repo_dir, timeout=timeout)
     if result.ok:

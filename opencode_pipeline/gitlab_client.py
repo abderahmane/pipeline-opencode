@@ -669,6 +669,19 @@ def _extract_section(body: str, name: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+# Branche de départ (optionnelle) : une ligne « Branche de départ : feat_xxx » (ou « start_branch: feat_xxx »)
+# placée HORS des sections Description/Prompt. Le travail repart de cette branche du remote (déjà poussée par un
+# run précédent) au lieu de la branche principale. Valeur validée plus loin (pipeline._start_branch_problem).
+_START_BRANCH_RE = re.compile(r"^[ \t]*(?:branche de d[ée]part|start_branch)[ \t]*:[ \t]*(\S+)[ \t]*$",
+                              re.IGNORECASE | re.MULTILINE)
+
+
+def extract_start_branch(body: str) -> str:
+    """Valeur de la ligne « Branche de départ : … » du corps d'une issue, ou ''."""
+    match = _START_BRANCH_RE.search(body or "")
+    return match.group(1) if match else ""
+
+
 def issue_to_task(issue: dict) -> dict | None:
     """Convertit une issue GitLab brute en tâche exploitable par le pipeline.
 
@@ -709,6 +722,7 @@ def issue_to_task(issue: dict) -> dict | None:
         # (set_status_confirmed) pour que l'approbation porte sur le texte réellement
         # exécuté, pas sur celui chargé quelques minutes plus tôt.
         "TextFingerprint": issue_text_fingerprint(issue),
+        **({"StartBranch": extract_start_branch(body)} if extract_start_branch(body) else {}),
         **({"AuthorId": author_obj["id"]} if author_obj.get("id") is not None else {}),
         **({"AuthorState": author_obj["state"]} if author_obj.get("state") else {}),
     }

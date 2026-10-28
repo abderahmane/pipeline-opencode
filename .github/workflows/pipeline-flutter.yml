@@ -5,7 +5,8 @@
 # l'image Alpine du workflow `pipeline` (StackOverflow dans flutter test — musl). Ici le service `agent` est
 # l'image Debian de Dockerfile.agent-flutter (docker-compose.flutter.yml), le service `pipeline` reste Alpine
 # (mode agent : docker-compose.agent.yml). Mêmes déclencheurs que `pipeline` :
-#   - `schedule` : une fois par jour à 20 h (UTC = Dakar), TOUTES les issues status::todo des repos Flutter ;
+#   - `schedule` : SUPPRIMÉ — GitHub retarde ou saute les cron. Le rythme vient d'un workflow n8n qui appelle
+#     `workflow_dispatch` (sonde=true, dry_run=false, issue vide = TOUTES les issues status::todo des repos Flutter) ;
 #   - `workflow_dispatch` : à la demande, toutes les issues status::todo ou UNE issue (--issue N, --resume),
 #     dry_run=true par défaut.
 # Les deux workflows se partagent le même projet d'issues : REPO_SCOPE_SKIP=true (posé ici, à poser aussi comme
@@ -19,16 +20,6 @@
 name: pipeline-flutter
 
 on:
-  schedule:
-    # MODE TEST : un run toutes les 45 min (32 par jour), à intervalles réguliers.
-    # « */45 » donnerait :00, :45, :00… (écarts 45 puis 15 min) ; le motif de
-    # 45 min se répète toutes les 3 h, d'où ces trois lignes. Un retard de
-    # quelques minutes est normal chez GitHub ; le verrou (concurrency) évite
-    # tout chevauchement. Retour au mode production : une seule ligne
-    # « 0 20 * * * » (une fois par jour à 20 h UTC = Dakar).
-    - cron: "0,45 0,3,6,9,12,15,18,21 * * *"
-    - cron: "30 1,4,7,10,13,16,19,22 * * *"
-    - cron: "15 2,5,8,11,14,17,20,23 * * *"
   workflow_dispatch:
     inputs:
       issue:
@@ -45,6 +36,11 @@ on:
         description: "DRY_RUN=true : aucune action distante mutante (test sans risque)"
         required: false
         default: true
+        type: boolean
+      sonde:
+        description: "Sonde GitLab d'abord (run sauté s'il n'y a aucune issue status::todo) — posé par n8n"
+        required: false
+        default: false
         type: boolean
 
 permissions:
@@ -88,6 +84,11 @@ jobs:
       GITLAB_REPOS: ${{ vars.GITLAB_REPOS_FLUTTER || '' }}
       # Ce run ne traite que les repos Flutter : les autres issues restent status::todo pour `pipeline`.
       REPO_SCOPE_SKIP: 'true'
+      # Mode autonome : aucune issue ne démarre tant qu'une MR du pipeline attend son merge (STOP_IF_OPEN_MR) ou
+      # qu'une issue status::error du même repo attend l'opérateur (STOP_IF_ERROR). Vrais par défaut ICI (faux dans
+      # Config) ; surchargeables par une variable de dépôt. `--issue N` (mode ciblé) ignore ces garde-fous.
+      STOP_IF_OPEN_MR: ${{ vars.STOP_IF_OPEN_MR || 'true' }}
+      STOP_IF_ERROR: ${{ vars.STOP_IF_ERROR || 'true' }}
       FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '' }}
       FLUTTER_SHA256_AMD64: ${{ vars.FLUTTER_SHA256_AMD64 || '' }}
       # Mode agent : compose fusionné ; l'agent est l'image Debian Flutter.
@@ -182,9 +183,9 @@ jobs:
         # ou saute une heure que l'heure suivante rattrape (poller). En cas
         # d'erreur d'API : run sauté (l'heure suivante retentera) plutôt que
         # de payer un build complet pendant une panne GitLab. Sur
-        # workflow_dispatch la sonde ne tourne PAS (le job va au bout).
+        # workflow_dispatch la sonde ne tourne que si l'entrée `sonde` est vraie (appel n8n) ; sinon le job va au bout.
         id: sonde
-        if: ${{ github.event_name == 'schedule' }}
+        if: ${{ github.event_name == 'schedule' || inputs.sonde == true }}
         run: |
           todo="false"
           if [ -z "$GITLAB_REPOS" ]; then
@@ -410,6 +411,8 @@ jobs:
             ecrire GITLAB_TASKS_PROJECT "$GITLAB_TASKS_PROJECT"
             ecrire GITLAB_REPOS "$GITLAB_REPOS"
             ecrire REPO_SCOPE_SKIP "$REPO_SCOPE_SKIP"
+            ecrire STOP_IF_OPEN_MR "$STOP_IF_OPEN_MR"
+            ecrire STOP_IF_ERROR "$STOP_IF_ERROR"
             ecrire GIT_DEFAULT_BRANCH "$GIT_DEFAULT_BRANCH"
             ecrire ALLOWED_AUTHORS "$ALLOWED_AUTHORS"
             ecrire SECURITY_PROFILE "$SECURITY_PROFILE"

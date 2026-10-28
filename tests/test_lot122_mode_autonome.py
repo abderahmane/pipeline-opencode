@@ -3,21 +3,20 @@
 Deux opt-in (faux par défaut dans Config, vrais par défaut dans le workflow `pipeline-flutter`) :
 - STOP_IF_OPEN_MR : aucune issue ne démarre tant qu'une MR ouverte du pipeline attend son merge ;
 - STOP_IF_ERROR : aucune issue ne démarre tant qu'une issue status::error du même repo attend l'opérateur.
-Une lecture GitLab impossible bloque (échec fermé). Le cron 45 minutes couvre bien 32 déclenchements par jour.
+Une lecture GitLab impossible bloque (échec fermé). Le rythme de 45 minutes n'est plus un cron GitHub : n8n appelle `workflow_dispatch` (sonde=true).
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import requests
+from test_pipeline_flow import FakeGitLab, FakeTelegram, _run
 
 from opencode_pipeline import history, pipeline
 from opencode_pipeline.gitlab_client import GitLabClient
-
-from test_pipeline_flow import FakeGitLab, FakeTelegram, _run
 
 REPO = Path(__file__).resolve().parent.parent
 FLUTTER = (REPO / ".github" / "workflows" / "pipeline-flutter.yml").read_text(encoding="utf-8")
@@ -243,19 +242,12 @@ def _ecart(champ: str, borne_haute: int) -> set[int]:
     return valeurs
 
 
-def test_cron_45_minutes_exact():
-    crons = _crons()
-    assert len(crons) == 3
-    instants = sorted(
-        h * 60 + m
-        for c in crons
-        for h in _ecart(c.split()[1], 23)
-        for m in _ecart(c.split()[0], 59)
-    )
-    assert len(instants) == 32 and len(set(instants)) == 32
-    ecarts = {b - a for a, b in zip(instants, instants[1:] + [instants[0] + 1440])}
-    assert ecarts == {45}
-    assert all(c.split()[2:] == ["*", "*", "*"] for c in crons)
+def test_plus_de_cron_le_rythme_vient_de_n8n():
+    # GitHub retarde ou saute les cron (écarts de 3 h constatés) : le rythme de 45 minutes vient désormais d'un
+    # workflow n8n qui appelle `workflow_dispatch` avec `sonde=true` (la sonde saute le run sans issue à faire).
+    assert _crons() == []
+    assert "schedule:" not in FLUTTER.split("permissions:")[0].split("\non:\n", 1)[1]
+    assert "inputs.sonde == true" in FLUTTER
 
 
 def test_workflow_variables_des_garde_fous():

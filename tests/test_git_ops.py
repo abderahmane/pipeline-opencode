@@ -443,3 +443,85 @@ def test_commit_keeps_secrets_out_but_commits_the_real_change(tmp_path):
     assert ".env.local" not in committed and "server.key" not in committed
     assert (tmp_path / ".env.local").exists()  # resté sur le disque
     assert excluded_untracked_files(tmp_path) == [".env.local", "server.key"]
+
+
+# ---------------------------------------------------------------------------
+# create_or_checkout_branch(start_from_remote=True) — repartir d'une branche
+# déjà poussée (MR refusée puis fermée) au lieu de la branche principale.
+# ---------------------------------------------------------------------------
+
+def _push_branch_with_work(seed, bare, name="feat_ancien"):
+    _git(seed, "checkout", "-q", "-b", name)
+    (seed / "travail.txt").write_text("travail du run précédent")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "travail")
+    _git(seed, "push", "-q", str(bare), name)
+    _git(seed, "checkout", "-q", "main")
+
+
+def test_start_from_remote_reprend_les_commits_de_la_branche(tmp_path, monkeypatch):
+    bare, seed, work = _setup_remote_and_clone(tmp_path, monkeypatch)
+    _push_branch_with_work(seed, bare)
+
+    result = create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True)
+
+    assert result.ok, result.stderr
+    assert _git(work, "rev-parse", "--abbrev-ref", "HEAD") == "feat_ancien"
+    assert (work / "travail.txt").read_text() == "travail du run précédent"   # PAS repartie de zéro
+
+
+def test_start_from_remote_integre_aussi_les_nouveautes_de_main(tmp_path, monkeypatch):
+    bare, seed, work = _setup_remote_and_clone(tmp_path, monkeypatch)
+    _push_branch_with_work(seed, bare)
+    (seed / "nouveau.txt").write_text("arrivé sur main entre-temps")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "nouveau")
+    _git(seed, "push", "-q", str(bare), "main")
+
+    assert create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True).ok
+    assert (work / "travail.txt").exists() and (work / "nouveau.txt").exists()
+
+
+def test_start_from_remote_branche_absente_echoue_sans_repli_sur_main(tmp_path, monkeypatch):
+    bare, seed, work = _setup_remote_and_clone(tmp_path, monkeypatch)
+
+    result = create_or_checkout_branch(work, "feat_inconnue", "ns", "repo", "token", start_from_remote=True)
+
+    assert not result.ok
+    assert "introuvable sur le remote" in result.stderr
+    assert _git(work, "branch", "--list", "feat_inconnue") == ""   # aucune branche créée depuis main
+
+
+def test_start_from_remote_avance_une_copie_locale_en_retard(tmp_path, monkeypatch):
+    bare, seed, work = _setup_remote_and_clone(tmp_path, monkeypatch)
+    _push_branch_with_work(seed, bare)
+    assert create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True).ok
+    _git(work, "checkout", "-q", "main")
+    # le remote avance (nouveau commit sur la branche)
+    _git(seed, "checkout", "-q", "feat_ancien")
+    (seed / "suite.txt").write_text("suite")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "suite")
+    _git(seed, "push", "-q", str(bare), "feat_ancien")
+
+    assert create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True).ok
+    assert (work / "suite.txt").exists()
+
+
+def test_start_from_remote_copie_locale_divergente_refusee(tmp_path, monkeypatch):
+    bare, seed, work = _setup_remote_and_clone(tmp_path, monkeypatch)
+    _push_branch_with_work(seed, bare)
+    assert create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True).ok
+    (work / "local.txt").write_text("commit local jamais poussé")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "local")
+    _git(work, "checkout", "-q", "main")
+    _git(seed, "checkout", "-q", "feat_ancien")
+    (seed / "distant.txt").write_text("d")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "distant")
+    _git(seed, "push", "-q", str(bare), "feat_ancien")
+
+    result = create_or_checkout_branch(work, "feat_ancien", "ns", "repo", "token", start_from_remote=True)
+
+    assert not result.ok and "divergé" in result.stderr

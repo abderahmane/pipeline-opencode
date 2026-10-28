@@ -3736,9 +3736,9 @@ possession → attach) puis les issues.
 Le workflow `pipeline` tourne dans l'image Alpine, où Flutter ne fonctionne pas (cf. lot 119). Les repos Flutter
 passent donc par un workflow jumeau, `.github/workflows/pipeline-flutter.yml`, en **mode agent** : le service
 `agent` est l'image Debian de `Dockerfile.agent-flutter` (`docker-compose.flutter.yml`), le service `pipeline` reste
-Alpine. Déclencheurs : **toutes les 45 minutes** (mode autonome, lot 122 ; toutes les issues `status::todo` des repos
-Flutter, une par run) ou **à la demande** depuis l'onglet Actions (toutes les issues, ou une seule avec `issue` = son numéro,
-`resume` et `dry_run` identiques). Même groupe de concurrence : jamais deux runs en même temps.
+Alpine. Déclencheur : **`workflow_dispatch` uniquement** (plus de cron GitHub, cf. « Mode autonome » ci-dessous) : à la demande
+depuis l'onglet Actions (toutes les issues, ou une seule avec `issue` = son numéro, `resume` et `dry_run` identiques), ou par
+appel d'API (n8n) avec `sonde=true`. Même groupe de concurrence : jamais deux runs en même temps.
 
 Variables de dépôt à poser (Settings > Secrets and variables > Actions > Variables), en plus de celles de `pipeline` :
 
@@ -3762,13 +3762,17 @@ jeton agent propre au run, prouve l'attach cgroup sur le service `agent` (confin
 archive `pipeline-flutter-logs`. Limite : image Debian sans Java ni Chromium — pas de repo Spring/Angular ici.
 Le premier build télécharge le SDK (plusieurs minutes de runner facturées).
 
-## Mode autonome : cron de 45 minutes et garde-fous (lot 122)
+## Mode autonome : déclenchement par n8n et garde-fous
 
-Pour une application personnelle dont les MR sont mergées par un automate (n8n, règle GitLab) : `pipeline-flutter` se
-déclenche **toutes les 45 minutes** (trois entrées cron, car une expression unique ne sait pas exprimer ce rythme :
-`0,45 0-23/3`, `30 1-23/3`, `15 2-23/3` — 32 déclenchements par jour, écart constant de 45 min). Sans issue
-`status::todo`, la sonde saute la construction de l'image (environ une minute facturée). Sans milestone, un run traite
-UNE issue (la plus ancienne) ; n'utilisez pas de milestone dans ce mode.
+Pour une application personnelle dont les MR sont mergées par un automate (n8n, règle GitLab) : `pipeline-flutter` n'a
+**plus de cron**. GitHub retarde ou saute les déclenchements planifiés (écarts de plus de 3 h constatés) ; le rythme est
+donc donné par n8n, qui appelle `POST /repos/<proprio>/<dépôt>/actions/workflows/pipeline-flutter.yml/dispatches` avec
+`{"ref":"main","inputs":{"issue":"","resume":"false","dry_run":"false","sonde":"true"}}` : toutes les 45 minutes
+(filet de sécurité) **et** juste après chaque merge de MR (le run suivant démarre sans attendre). L'entrée `sonde=true`
+exécute la sonde GitLab de tête de job : sans issue `status::todo`, le run saute la construction de l'image (quelques
+secondes facturées) ; sans `sonde`, un `workflow_dispatch` manuel va toujours au bout. Le jeton GitHub de n8n n'a besoin
+que du droit « Actions : lecture et écriture » sur ce dépôt. Sans milestone, un run traite UNE issue (la plus
+ancienne) ; n'utilisez pas de milestone dans ce mode.
 
 Deux garde-fous évitent d'empiler du travail sur un état incertain. Ils sont lus avant toute écriture ; en cas de
 lecture GitLab impossible, le run est suspendu (échec fermé) :
@@ -3779,10 +3783,29 @@ lecture GitLab impossible, le run est suspendu (échec fermé) :
 | `STOP_IF_ERROR` | aucune issue ne démarre tant qu'une issue `status::error` du même repo attend l'opérateur (`blocked_error`, une notification Telegram par ensemble bloquant) | `true` dans `pipeline-flutter`, `false` ailleurs |
 
 `--issue N` (mode ciblé) ignore ces garde-fous : la demande explicite de l'opérateur prime. Pour reprendre après une
-erreur : corriger l'issue, la remettre en `status::todo` ou la fermer. Coût : 32 runs par jour — un dépôt privé
+erreur : corriger l'issue, la remettre en `status::todo` ou la fermer. Coût : un run toutes les 45 minutes — un dépôt privé
 consomme vite le quota gratuit de minutes GitHub si l'image Flutter est reconstruite à chaque run (dépôt public : sans
 limite ; sinon runner auto-hébergé ou cache de couches). Le merge automatique de code écrit par une IA reste de la
 responsabilité de l'automate : exiger tests verts, aucun test modifié, diff borné, aucun secret.
+
+## Repartir d'une branche existante : « Branche de départ »
+
+Après une MR refusée (revue automatique, tests), refaire le travail depuis `main` risque de tourner en rond. Une issue
+peut donc demander de **continuer** une branche déjà poussée par le pipeline : une ligne, placée avant `## Description`
+(ni la description ni le prompt ne la contiennent) :
+
+```
+Branche de départ : feat_ajout-export_261028010203_ab12cd34
+```
+
+(variante `start_branch: …`). Le pipeline récupère cette branche sur GitLab et continue dessus : créée localement depuis
+le remote, ou avancée en fast-forward si une copie locale existe ; `main` y est fusionnée comme pour toute branche
+réutilisée ; le prompt reçoit le résumé des commits déjà présents (comme `--resume`). La MR refusée doit avoir été
+**fermée** : une nouvelle MR s'ouvre sur la même branche (une MR encore ouverte serait réutilisée). Refus explicites
+(l'issue passe en `status::error` avec une note, jamais de repli silencieux sur `main`) : branche introuvable sur le
+remote, copie locale divergente, nom invalide pour git, nom ne commençant pas par `feat_` (aucune branche protégée ni
+d'un autre auteur), issue dans un lot de plusieurs tâches (Groupe). Le workflow n8n de revue crée cette issue
+(« Correction 1/2 », deux corrections au plus) quand l'IA refuse une MR, ferme la MR et lance le pipeline sur cette issue.
 
 ## Cron du workflow `pipeline` : une fois par jour à 20 h (lot 120)
 
