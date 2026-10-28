@@ -46,7 +46,7 @@ def test_pub_get_puis_flutter_test_no_pub(tmp_path):
     with mock.patch.object(tests_runner, "run", _fake({}, calls)):
         result = tests_runner.run_tests(repo, "flutter", 60)
     assert result.ok
-    assert calls == [["flutter", "pub", "get"], ["flutter", "test", "--no-pub"]]
+    assert calls == [["flutter", "pub", "get"], ["flutter", "analyze", "--no-pub"], ["flutter", "test", "--no-pub"]]
 
 
 def test_pub_get_saute_si_manifestes_inchanges(tmp_path):
@@ -55,7 +55,7 @@ def test_pub_get_saute_si_manifestes_inchanges(tmp_path):
         tests_runner.run_tests(repo, "flutter", 60)
         calls.clear()
         tests_runner.run_tests(repo, "flutter", 60)
-        assert calls == [["flutter", "test", "--no-pub"]]
+        assert calls == [["flutter", "analyze", "--no-pub"], ["flutter", "test", "--no-pub"]]
         calls.clear()
         (repo / "pubspec.yaml").write_text("name: app2\n", encoding="utf-8")
         tests_runner.run_tests(repo, "flutter", 60)
@@ -68,6 +68,16 @@ def test_echec_pub_get_ne_lance_pas_les_tests(tmp_path):
     with mock.patch.object(tests_runner, "run", _fake({"flutter pub get": bad}, calls)):
         result = tests_runner.run_tests(repo, "flutter", 60)
     assert not result.ok and "tests NON lancés" in result.stderr
+    assert ["flutter", "test", "--no-pub"] not in calls
+
+
+def test_analyze_en_echec_ne_lance_pas_flutter_test(tmp_path):
+    repo, calls = _projet(tmp_path), []
+    bad = CmdResult(1, "info - Unused import - lib/a.dart:1:8 - unused_import", "")
+    with mock.patch.object(tests_runner, "run", _fake({"flutter analyze --no-pub": bad}, calls)):
+        result = tests_runner.run_tests(repo, "flutter", 60)
+    assert not result.ok
+    assert "flutter analyze en échec" in result.stderr and "unused_import" in result.stderr
     assert ["flutter", "test", "--no-pub"] not in calls
 
 

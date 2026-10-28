@@ -3829,7 +3829,8 @@ installée : celle du lockfile ECC de référence (voir `/opt/ecc/deps/package-l
 
 `GITLAB_REPOS=videos-short:flutter` (format `nom:type[:branche]`). Pour un repo `flutter`, le pipeline lance
 `flutter pub get` (relancé seulement si `pubspec.yaml`/`pubspec.lock` changent ; une réparation automatique sur
-« Could not find package »), puis `flutter test --no-pub`, sans aucun secret. Pas d'émulateur ni de
+« Could not find package »), puis `flutter analyze --no-pub` (même exigence que `.gitlab-ci.yml` : le moindre
+message, info comprise, fait échouer ; `flutter test` n'est alors pas lancé), puis `flutter test --no-pub`, sans aucun secret. Pas d'émulateur ni de
 `integration_test`.
 
 **Image agent Debian dédiée.** Le SDK Flutter Linux est glibc. Sous Alpine (musl, même avec `gcompat`) les

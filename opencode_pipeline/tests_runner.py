@@ -161,7 +161,7 @@ def _heal_dependencies(repo_dir: Path) -> CmdResult | None:
     return _npm_install_if_needed(repo_dir)
 
 
-# --- Flutter : `flutter pub get` (réseau, hors secrets) puis `flutter test --no-pub` ---------------------------------
+# --- Flutter : `flutter pub get` (réseau, hors secrets), `flutter analyze --no-pub`, puis `flutter test --no-pub` ---------------------------------
 _FLUTTER_DEPS_MARKER = "opencode-pipeline-flutter-deps"
 _FLUTTER_MANIFESTS = ("pubspec.yaml", "pubspec.lock")
 _PUB_MISSING_RE = re.compile(r"Could not find package|Target of URI doesn't exist|Couldn't resolve the package|"
@@ -215,6 +215,21 @@ def _flutter_pub_get_if_needed(repo_dir: Path, *, force: bool = False) -> CmdRes
     return None
 
 
+def _run_flutter_analyze(repo_dir: Path, timeout: int) -> CmdResult:
+    """`flutter analyze --no-pub` : même exigence que le .gitlab-ci.yml du repo (le moindre message — erreur,
+    avertissement ou info — donne un code de sortie non nul)."""
+    result = run(["flutter", "analyze", "--no-pub"], cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    if result.ok:
+        logger.info("[tests] flutter analyze : SUCCÈS sur %s", repo_dir.name)
+        return result
+    logger.error("[tests] flutter analyze : ÉCHEC sur %s", repo_dir.name)
+    return CmdResult(
+        result.exit_code or 1, result.stdout,
+        "flutter analyze en échec — flutter test NON lancé (corrige d'abord ces messages) :\n"
+        + result.stdout[-3000:] + ("\n" + result.stderr[-1000:] if result.stderr else ""),
+    )
+
+
 def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
     failure = _flutter_pub_get_if_needed(repo_dir)
     if failure is not None:
@@ -222,6 +237,9 @@ def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
             failure.exit_code or 1, failure.stdout,
             "installation des dépendances pub en échec — tests NON lancés :\n" + failure.stderr[-3000:],
         )
+    analysis = _run_flutter_analyze(repo_dir, timeout)
+    if not analysis.ok:
+        return analysis
     command = ["flutter", "test", "--no-pub"]
     result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
     key = str(repo_dir.resolve())
