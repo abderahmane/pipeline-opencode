@@ -256,6 +256,20 @@ Notes :
   `make smoke HARDEN=`.
 - `make check-env` et `make viewer-test` ne construisent rien : ils tournent sur
   l'hôte, sans Docker.
+- **`make check-config` et `make check-agent` en local (projet Flutter).** Ces deux commandes valident la config
+  *telle que le job GitHub la rencontre* ; sur un poste, des échecs sont attendus tant que l'environnement n'est pas
+  monté, et ne signalent pas un défaut du code :
+  - `❌ DATA_DIR accessible en écriture — Read-only file system: '/data'` et `❌ Repos présents dans DATA_DIR —
+    manquant(s)` : `make check-config` tourne dans le conteneur durci (système de fichiers en lecture seule) sans
+    volume pour `/data`, donc sans vos repos. Le pipeline ne clone jamais les repos lui-même : sur GitHub, le job les
+    clone avant le précontrôle (section « Le job pipeline clone les repos avant le précontrôle »). En local, montez un
+    dossier contenant les repos clonés sur `/data`, ou ignorez ces deux lignes.
+  - `❌ Outil 'flutter' installé` / `❌ Outil 'dart' installé` : Flutter n'est que dans l'image Debian de l'agent
+    (voir « Projets Flutter »), jamais dans l'image Alpine de `check-config`. Pour `check-agent` :
+    `FLUTTER_VERSION=… FLUTTER_SHA256_AMD64=… make build-agent-flutter` puis `make check-agent FLUTTER=1`
+    (sur Mac, `PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent` pour ce test local).
+  - La validation qui fait foi pour un projet Flutter est le workflow `pipeline-flutter` (`workflow_dispatch` en
+    `dry_run`) : il clone les repos, construit l'image Debian et lance ce même `--check-config` dans l'agent.
 - Renvois détaillés : « Tests dans l'image réelle » (`make test`/`smoke`),
   « Réseau sortant filtré » (egress), « Conteneur IA séparé » (agent),
   « Lockfile npm et Renovate » (npm-lock-check), « Visualiser les logs en direct »
