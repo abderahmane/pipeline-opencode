@@ -16,6 +16,7 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
+from .env_flags import env_bool
 from .output_redaction import SecretLogFilter
 
 
@@ -56,7 +57,10 @@ def configure_logging(default_level: str = "INFO") -> str:
     normal, mais utile en tests), remplace le handler précédent plutôt que
     d'empiler des handlers dupliqués.
     """
-    level_name = os.environ.get("LOG_LEVEL", default_level).upper()
+    # DEV_MODE : DEBUG par défaut ; une LOG_LEVEL explicite garde la priorité.
+    if not os.environ.get("LOG_LEVEL", "").strip() and env_bool("DEV_MODE", False):
+        default_level = "DEBUG"
+    level_name = (os.environ.get("LOG_LEVEL", "").strip() or default_level).upper()
     level = getattr(logging, level_name, logging.INFO)
     log_format = os.environ.get("LOG_FORMAT", "text").strip().lower()
 
@@ -71,5 +75,8 @@ def configure_logging(default_level: str = "INFO") -> str:
     root.setLevel(level)
     root.handlers.clear()
     root.addHandler(handler)
+    # Les bibliothèques réseau en DEBUG noient le journal (une ligne par connexion) sans rien apprendre.
+    for noisy in ("urllib3", "urllib3.connectionpool"):
+        logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
 
     return level_name

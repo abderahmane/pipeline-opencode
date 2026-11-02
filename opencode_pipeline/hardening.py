@@ -157,7 +157,8 @@ def commandes_affichees() -> bool:
     comme avant, mais une valeur malformée lève ValueError au lieu d'être ignorée
     en silence ; Config() valide déjà la variable au démarrage, ce lecteur n'est
     donc qu'un second rempart fail-closed."""
-    return env_flags.env_bool("SHOW_COMMANDS", False)
+    # DEV_MODE (devmode.py) implique l'affichage des commandes : tout voir pour déboguer.
+    return env_flags.env_bool("SHOW_COMMANDS", False) or env_flags.env_bool("DEV_MODE", False)
 
 
 def deny_proc_inspection() -> bool:

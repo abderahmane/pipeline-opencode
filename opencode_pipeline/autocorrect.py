@@ -28,12 +28,40 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from . import budgets, ecc, env_failure, resources, run_logs, tests_runner
+from . import (
+    budgets,
+    devmode,
+    ecc,
+    env_failure,
+    env_flags,
+    resources,
+    run_logs,
+    tests_runner,
+)
 from .autocorrect_guard import ChangedTestFile, changed_test_files
 from .config import Config
 from .git_ops import CmdResult
 
 logger = logging.getLogger(__name__)
+
+
+EXIT_TIMEOUT = 124
+
+
+def timeout_reason(result: CmdResult, timeout_sec: int) -> str | None:
+    """Cause lisible si les tests ont été coupés par leur délai (code 124), sinon None.
+
+    Un délai dépassé n'est pas un échec de test : c'est le plus souvent l'outil (Dart/Flutter, Karma,
+    Maven) qui reste figé. Demander à l'IA de « corriger » du code n'y change rien, coûte jusqu'à
+    TIMEOUT_DEV_SEC par tentative et risque de dégrader du code sain. Le défaut était connu : la boucle
+    lançait une correction IA après chaque timeout. AUTOCORRECT_ON_TIMEOUT=true rétablit l'ancien
+    comportement (par exemple si les tests de VOTRE projet bouclent réellement à l'infini)."""
+    if result.ok or result.exit_code != EXIT_TIMEOUT:
+        return None
+    if env_flags.env_bool("AUTOCORRECT_ON_TIMEOUT", False):
+        return None
+    return (f"délai des tests dépassé ({timeout_sec} s, code 124) : outil de test probablement figé, "
+            "pas d'auto-correction (AUTOCORRECT_ON_TIMEOUT=true pour corriger quand même)")
 
 
 class AutocorrectOutcome(NamedTuple):
@@ -131,6 +159,11 @@ def test_with_autocorrect(
         logger.error("[autocorrect] %s : panne d'environnement (%s) — pas d'auto-correction", repo_name, env.reason)
         return AutocorrectOutcome(result, 0, (), None, env.reason)
 
+    timed_out = timeout_reason(result, config.timeout_test_sec)
+    if timed_out:
+        logger.error("[autocorrect] %s : %s", repo_name, timed_out)
+        return AutocorrectOutcome(result, 0, (), None, timed_out)
+
     # /build-fix d'ECC (node/angular) si activé ; None : prompt de correction maison.
     fix_command = ecc.build_fix_command(config, repo_type)
     # Lot 31 : modèle de la boucle de correction — ECC_MODEL_BUILD_FIX ou ECC_MODEL
@@ -190,6 +223,11 @@ def test_with_autocorrect(
         )
         fix_log_file = run_logs.allocate_log(config.log_dir, f"fix_{repo_name}_{attempt}",
                                              repo=repo_name, phase="autocorrect")
+        devmode.log_step("Correction IA %d/%d sur %s : commande ECC=%s, modèle=%s",
+                         attempt, config.test_fix_max_attempts, repo_name, fix_command or "aucune (prompt maison)",
+                         fix_model, log=logger)
+        devmode.log_prompt(f"de correction {attempt}/{config.test_fix_max_attempts} ({repo_name})", fix_prompt,
+                           log=logger)
 
         # Le temps déjà écoulé grignote le budget restant pour cette tentative :
         # on ne laisse jamais un seul essai dépasser ce qui reste du budget
@@ -256,6 +294,11 @@ def test_with_autocorrect(
                     "[autocorrect] %s : tests tués faute de mémoire après la tentative %d (%s) — arrêt",
                     repo_name, attempt, oom,
                 )
+                break
+            timed_out = timeout_reason(result, retest_timeout)
+            if timed_out:
+                logger.error("[autocorrect] %s : %s — arrêt après la tentative %d", repo_name, timed_out, attempt)
+                env_failure_reason = timed_out
                 break
             env = env_failure.classify_env_failure(result)
             if env:

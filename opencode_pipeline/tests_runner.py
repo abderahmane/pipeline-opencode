@@ -6,10 +6,11 @@ import logging
 import os
 import re
 import subprocess
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import agent_runner
+from . import agent_runner, devmode
 from .egress import maven_proxy_args
 from .git_ops import CmdResult, redact_text
 from .git_ops import run as _local_run
@@ -24,18 +25,35 @@ KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "flutter", "do
 
 def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
         env: Mapping[str, str] | None = None) -> CmdResult:
-    """Lot 16 : npm/mvn (code du repo) dans le service agent si AGENT_RUNNER_URL est posé."""
+    """Lot 16 : npm/mvn (code du repo) dans le service agent si AGENT_RUNNER_URL est posé.
+
+    Chaque commande est journalisée AVANT (lancement) et APRÈS (code de sortie et durée) : un blocage se lit
+    comme « lancement » sans « terminé » dans les logs, et la fin de la sortie est affichée au timeout."""
     def clean(text: str) -> str:
         return redact_text(redact_known(text, env or {}))
 
+    label = " ".join(cmd[:4])
+    started = time.monotonic()
+    logger.info("[tests] lancement : %s (repo=%s, timeout=%ss)", " ".join(cmd), cwd.name, timeout)
+
+    def done(result: CmdResult) -> CmdResult:
+        logger.info("[tests] terminé : %s -> code %s en %.1f s", label, result.exit_code, time.monotonic() - started)
+        if not result.ok and devmode.enabled():
+            tail = (result.stdout or result.stderr or "").strip()[-1500:]
+            devmode.log_step("fin de sortie de « %s » :\n%s", label, tail, log=logger)
+        return result
+
     if not agent_runner.agent_url():
         result = _local_run(cmd, cwd=cwd, timeout=timeout, may_fail=may_fail, env=env)
-        return CmdResult(result.exit_code, clean(result.stdout or ""), clean(result.stderr or ""))
+        return done(CmdResult(result.exit_code, clean(result.stdout or ""), clean(result.stderr or "")))
     try:
         proc = agent_runner.run_remote(cmd, cwd=cwd, timeout=timeout, env=env, capture_output=True, text=True)
-        return CmdResult(proc.returncode, clean(proc.stdout or ""), clean(proc.stderr or ""))
+        return done(CmdResult(proc.returncode, clean(proc.stdout or ""), clean(proc.stderr or "")))
     except subprocess.TimeoutExpired as exc:
-        return CmdResult(124, clean(str(exc.output or "")), clean(str(exc.stderr or "")) + "\n[timeout dépassé]")
+        output = clean(str(exc.output or ""))
+        logger.warning("[tests] délai dépassé après %.1f s : %s ; fin de la sortie : %s",
+                       time.monotonic() - started, label, output[-1500:].strip() or "(aucune sortie)")
+        return done(CmdResult(124, output, clean(str(exc.stderr or "")) + "\n[timeout dépassé]"))
     except FileNotFoundError as exc:
         return CmdResult(127, "", clean(str(exc)))
     except (OSError, ValueError) as exc:
@@ -230,6 +248,25 @@ def _run_flutter_analyze(repo_dir: Path, timeout: int) -> CmdResult:
     )
 
 
+def flutter_test_concurrency() -> int:
+    """Nombre de suites `flutter test` lancées en parallèle (FLUTTER_TEST_CONCURRENCY, défaut 1).
+
+    Constat d'exploitation : avec la concurrence par défaut, `flutter test` reste figé dans le conteneur
+    agent (outil Dart et frontend_server en attente, aucun flutter_tester lancé) ; avec --concurrency=1
+    la suite passe en environ une minute. 1 est donc le défaut ; une valeur invalide donne 1."""
+    raw = os.environ.get("FLUTTER_TEST_CONCURRENCY", "").strip()
+    if not raw:
+        return 1
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 16:
+        logger.warning("[tests] FLUTTER_TEST_CONCURRENCY invalide (1 à 16 attendu) : 1 utilisé")
+        return 1
+    return value
+
+
 def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
     failure = _flutter_pub_get_if_needed(repo_dir)
     if failure is not None:
@@ -240,7 +277,7 @@ def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
     analysis = _run_flutter_analyze(repo_dir, timeout)
     if not analysis.ok:
         return analysis
-    command = ["flutter", "test", "--no-pub"]
+    command = ["flutter", "test", "--no-pub", f"--concurrency={flutter_test_concurrency()}"]
     result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
     key = str(repo_dir.resolve())
     if not result.ok and key not in _FLUTTER_HEALED and _PUB_MISSING_RE.search(f"{result.stdout}\n{result.stderr}"):

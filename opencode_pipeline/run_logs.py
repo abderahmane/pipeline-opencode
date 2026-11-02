@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_LOG_BASE_URL = "http://localhost:7000/"
 LOG_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}\.log$")
@@ -46,6 +50,40 @@ def viewer_url(base: str, *, name: str | None = None, run_id: str | None = None)
             raise ValueError("Identifiant de run invalide")
         params["run"] = run_id
     return base + ("?" + urlencode(params) if params else "")
+
+
+def log_locations(path: Path, *, base_url: str | None = None,
+                  environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Où lire un fichier de log : chemin complet dans le conteneur, chemin sur l'HÔTE et lien file://
+    (si HOST_DATA_DIR donne le dossier de l'hôte monté sur DATA_DIR), lien de la visionneuse web.
+
+    Le pipeline voit ses logs sous /data/.pipeline-logs ; sur le serveur ils sont dans le dossier des
+    repos (REPOS_DIR, ./data par défaut). Sans HOST_DATA_DIR on ne peut que citer le chemin du conteneur."""
+    env = os.environ if environ is None else environ
+    path = Path(path)
+    found: dict[str, str] = {"conteneur": str(path)}
+    raw_host = env.get("HOST_DATA_DIR", "").strip()
+    host_root = Path(raw_host).expanduser() if raw_host else None
+    if host_root is not None and host_root.is_absolute():
+        try:
+            relative = path.relative_to(env.get("DATA_DIR", "/data").rstrip("/") or "/data")
+        except ValueError:
+            relative = None
+        if relative is not None:
+            host = host_root / relative
+            found["hôte"] = str(host)
+            found["fichier"] = host.as_uri()
+    try:
+        found["visionneuse"] = viewer_url(base_url or env.get("LOG_BASE_URL") or DEFAULT_LOG_BASE_URL, name=path.name)
+    except ValueError:
+        pass
+    return found
+
+
+def describe_log(path: Path, *, base_url: str | None = None,
+                 environ: Mapping[str, str] | None = None) -> str:
+    """Une ligne lisible : « conteneur=… | hôte=… | fichier=file://… | visionneuse=http://… »."""
+    return " | ".join(f"{k}={v}" for k, v in log_locations(path, base_url=base_url, environ=environ).items())
 
 
 @dataclass
@@ -102,6 +140,7 @@ def allocate_log(log_dir: Path, stem: str, *, repo: str | None = None,
             continue
         os.close(fd)
         register_log(path, repo=repo, issue=issue, phase=phase)
+        logger.info("[logs] Fichier de log (%s) : %s", phase, describe_log(path))
         return path
     raise OSError("Impossible de réserver un log unique")
 

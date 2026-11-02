@@ -180,6 +180,172 @@ python main.py
 Nécessite `git`, `opencode` (CLI) et `npm`/`mvn` selon les types de projets
 gérés, installés et accessibles dans le `PATH`.
 
+## Déploiement : en local ou sur un VPS (node, angular, spring boot, flutter)
+
+### Comment les pièces s'assemblent
+
+Un run met en jeu trois conteneurs (`docker-compose.egress.yml` + `docker-compose.agent.yml`, plus `docker-compose.flutter.yml` pour Flutter) :
+
+| Conteneur | Rôle | Secrets |
+|---|---|---|
+| `pipeline` | lit les issues GitLab, lance l'IA, les tests, commit, push, crée la MR | `GITLAB_TOKEN`, Telegram |
+| `agent` | exécute `opencode`, `npm`, `mvn`, `flutter` sur les repos (HTTP interne, une commande à la fois) | clés du fournisseur IA seulement |
+| `egress-proxy` | filtre le réseau sortant (allowlist Squid) | aucun |
+
+Ce qu'il faut toujours fournir :
+
+1. **Les repos, clonés à la main** dans `REPOS_DIR` (défaut `./data`, monté sur `/data`). Le pipeline ne clone jamais : `./data/<nom>` doit exister, avec un remote `origin` utilisable.
+2. **Un projet GitLab d'issues** (`GITLAB_TASKS_PROJECT`) où chaque issue porte `status::todo` et un label `repo::<nom>` ; `GITLAB_REPOS=<nom>:<type>[:<branche>]` déclare les repos gérés (types : `node`, `angular`, `spring`, `flutter`).
+3. **`.env`** (secrets du pipeline) et **`.env.agent`** (clés du fournisseur IA, jamais `GITLAB_TOKEN`), à partir de `.env.example` et `.env.agent.example`. `AGENT_RUNNER_TOKEN` (`openssl rand -hex 32`) est exigé.
+4. **L'authentification OpenCode** de l'agent : le dossier `~/.opencode-auth` (ou `OPENCODE_AUTH_DIR`) est monté dans l'agent ; il doit contenir les identifiants du fournisseur de modèles (`opencode auth login`, voir « Automatisation GitHub Actions »). Le modèle se choisit avec `MODEL_DEV` (et `MODEL_FIX` pour les corrections).
+5. **Un hôte cgroup v2** et `make cgroup-setup` : sans sous-arbre cgroup possédé par l'UID 1000, l'agent **refuse toute commande** (code 126) et le run finit en « aucun changement ». Voir « Dépannage » plus bas.
+
+Les types se répartissent sur **deux images d'agent** qu'on ne mélange pas dans un même run :
+
+| Type | Image de l'agent | Outils de test | Commande |
+|---|---|---|---|
+| `node` | Alpine (`Dockerfile`) | `npm` | `make run-agent` |
+| `angular` | Alpine | `npm`, Chromium headless (Karma) ; E2E de tâche optionnel (`TASK_E2E_ENABLED`) | `make run-agent` |
+| `spring` | Alpine | OpenJDK 21, `mvn test` | `make run-agent` |
+| `flutter` | Debian (`Dockerfile.agent-flutter`, SDK Flutter) | `flutter analyze --no-pub`, `flutter test --no-pub --concurrency=1` | `make run-agent FLUTTER=1` |
+
+Un projet qui mélange Flutter et les autres types utilise **deux fichiers d'environnement** et deux passages ; posez `REPO_SCOPE_SKIP=true` pour qu'un run ignore (sans erreur) les issues des repos de l'autre run.
+
+### Déployer en local (poste de développement)
+
+**Avec Docker (recommandé, même comportement que le serveur)**
+
+```bash
+git clone <ce dépôt> pipeline-opencode && cd pipeline-opencode
+mkdir -p data && git clone <url du repo cible> data/<nom>        # un clone par repo géré
+cp .env.example .env && cp .env.agent.example .env.agent         # puis remplir les deux fichiers
+# dans .env : GITLAB_TOKEN, GITLAB_NAMESPACE, GITLAB_TASKS_PROJECT, GITLAB_REPOS=<nom>:<type>,
+#             ALLOWED_AUTHORS, AGENT_RUNNER_TOKEN, DRY_RUN=true (premier essai), DEV_MODE=true
+make cgroup-setup            # une fois par démarrage de l'hôte (sudo)
+make check-agent             # valide la config, l'agent, le cgroup, les outils : attendu tout vert
+make run-agent               # un passage (DRY_RUN=true : aucun push, aucune MR)
+```
+
+Sur **Docker Desktop (macOS, Windows)** le cgroup v2 délégable n'existe pas : posez `PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`. Le filet de sécurité est alors réduit (arrêt des processus par groupe) : réservez ce choix aux essais locaux.
+
+**Sans Docker** : `pip install -r requirements.txt`, `cp .env.example .env`, puis `python main.py --check-config` et `python main.py`. Il faut dans le `PATH` : `git`, `opencode`, et selon les types `npm`/`node`, `mvn`/`java`, `flutter`/`dart`. L'IA tourne alors sans le confinement de l'agent : usage de debug seulement.
+
+### Déployer sur un VPS
+
+Prérequis : Linux x86_64 avec cgroup v2 (`stat -fc %T /sys/fs/cgroup` affiche `cgroup2fs`), Docker et le plugin Compose, `git`, `make`, `sudo`, de la marge mémoire (Flutter et les suites de tests en consomment beaucoup : un `exit_code=-9` sans autre explication est souvent la mémoire) et un accès sortant vers GitLab, le fournisseur IA et les registres de paquets.
+
+**1. Préparer l'hôte (une fois)**
+
+```bash
+git clone <ce dépôt> /workspace/pipeline-opencode && cd /workspace/pipeline-opencode
+mkdir -p data && git clone <url> data/<nom>     # un clone par repo géré
+sudo chown -R 1000:1000 data                    # l'IA écrit en UID 1000 (sinon : « index.lock Permission denied »)
+make cgroup-setup                               # crée /sys/fs/cgroup/opencode-agent.slice, chown 1000:1000
+openssl rand -hex 32                            # valeur de AGENT_RUNNER_TOKEN
+```
+
+**2. Un fichier d'environnement par type de projet** : `.env.node`, `.env.angular`, `.env.spring`, `.env.flutter`, chacun copié depuis `.env.example`, avec **ses propres** `GITLAB_REPOS` et ses réglages. Ces fichiers sont ignorés par git (`.env.*`). `passage.sh` copie le bon en `.env` avant chaque passage. Les clés du fournisseur IA vont dans `.env.agent`.
+
+| Réglage | node / angular / spring | flutter |
+|---|---|---|
+| `GITLAB_REPOS` | `api:node`, `web:angular`, `back:spring` | `videos-short:flutter` |
+| `TIMEOUT_DEV_SEC` | 1800 | 900 (une tentative ratée coûte au plus 15 min) |
+| `TIMEOUT_TEST_SEC` | 900 | 1200 |
+| `TASK_E2E_ENABLED` | `true` seulement pour Angular, avec `TASK_E2E_BASE_URL` | `false` |
+| Autres | `REPO_SCOPE_SKIP=true` si un autre run couvre les autres types | `FLUTTER_VERSION`, `FLUTTER_SHA256_AMD64` (voir ci-dessous), `REPO_SCOPE_SKIP=true` |
+
+**3. Flutter : construire l'image de l'agent**
+
+`FLUTTER_VERSION` et `FLUTTER_SHA256_AMD64` sont lus dans `.env` (donc dans `.env.flutter`). `<sha256>` est le champ `sha256` de la version dans `https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json`.
+
+```bash
+echo 'FLUTTER_VERSION=3.x.y'        >> .env.flutter
+echo 'FLUTTER_SHA256_AMD64=<sha256>' >> .env.flutter
+install -m 600 .env.flutter .env && make build && make build-agent-flutter
+make check-agent FLUTTER=1          # tout doit passer avant le premier passage
+```
+
+Après un changement de `FLUTTER_VERSION`, supprimez le volume du SDK : `docker volume rm opencode-pipeline_opencode-flutter-sdk`, sinon l'ancien SDK reste utilisé.
+
+Particularités Flutter, toutes déjà gérées par le pipeline :
+- `flutter test` est lancé avec `--concurrency=1` (`FLUTTER_TEST_CONCURRENCY`, défaut 1), **y compris quand c'est l'IA qui le lance** : l'image de l'agent installe une enveloppe `docker/flutter-wrapper.sh` devant `flutter`. Constat d'exploitation : avec la concurrence par défaut, `flutter test` reste figé dans le conteneur (l'outil Dart attend `frontend_server`, aucun `flutter_tester` ne démarre) ; avec `--concurrency=1`, 450 tests passent en environ une minute. Le mécanisme exact du blocage n'est pas établi.
+- Un `flutter test` actif depuis plus de `AGENT_FLUTTER_TEST_MAX_SEC` (600 s) est tué par l'agent.
+- Un timeout des tests (code 124) ne déclenche plus de « correction » par l'IA : un outil figé n'est pas un bug de code (`AUTOCORRECT_ON_TIMEOUT=true` rétablit l'ancien comportement).
+- Ne mettez pas `.gitlab-ci.yml` dans le périmètre d'une issue : le pipeline refuse de pousser les fichiers de CI (`push bloqué — .gitlab-ci.yml (modifié, ci)`). Ces fichiers se modifient à la main.
+- Pour iOS, le pipeline n'a ni Mac ni Xcode : il prépare les fichiers (`Info.plist`, `PrivacyInfo.xcprivacy`) mais le build et les essais sur appareil se font sur un Mac.
+
+**4. Lancer des passages**
+
+Deux scripts à la racine encapsulent tout (verrou, fichier d'environnement, cgroup, agent, passage) :
+
+```bash
+bash passage.sh flutter                        # UN passage (node, angular, spring, flutter)
+PASSAGE_BUILD=1 bash passage.sh flutter        # reconstruit d'abord les images (après une mise à jour du code)
+setsid nohup bash boucle.sh flutter 240 > /workspace/boucle.log 2>&1 &   # un passage toutes les 240 s
+pgrep -af boucle.sh                            # la boucle tourne-t-elle ?
+pkill -f boucle.sh                             # l'arrêter (le passage en cours se termine)
+```
+
+`passage.sh` : prend le verrou `/tmp/pipeline.lock` (un seul passage à la fois), installe `.env.<type>` en `.env`, **rejoue `make cgroup-setup` si le sous-arbre cgroup n'appartient plus à l'UID 1000** (l'agent recréé perd ce droit), renseigne `HOST_DATA_DIR` pour les liens de logs, démarre l'agent puis lance `docker compose run --rm pipeline`. Ne lancez pas plusieurs boucles du même type ; une boucle par type au plus. Pour le rythme automatique, deux options : cette boucle, ou un déclenchement externe (n8n, cron) qui appelle `passage.sh` ; voir « Mode autonome ».
+
+**5. Premier passage réel** : `DRY_RUN=true` d'abord (aucun push), vérifiez les logs (section suivante), puis passez `DRY_RUN=false` et placez **une seule** issue en `status::todo`. Les suivantes restent en `status::backlog` ; un automate (n8n) les promeut après chaque merge.
+
+### Mode développement : tout voir dans les logs
+
+`DEV_MODE=true` dans `.env` (ou `.env.<type>`). Sans changer le comportement, il active :
+
+- le niveau de log `DEBUG` (sauf `LOG_LEVEL` explicite) et l'affichage de **chaque commande** exécutée ;
+- l'écriture **en entier** de chaque prompt envoyé à l'IA, après masquage des secrets : directives ECC préfixées, prompt de la tâche, prompt de correction (borné par `DEV_PROMPT_MAX_CHARS`, 20000 par défaut). Lignes `[DEV] Prompt … ----- début du prompt -----` ;
+- une ligne `[DEV]` pour chaque étape notable (directives ECC, correction n/N, commande et modèle) ;
+- côté agent, à chaque battement de 30 s : durée, octets reçus, processus (`nom:état`) et **les derniers caractères de la sortie de l'IA** (`[agent][DEV] dernière sortie : …`), donc ce que l'IA est en train de faire ;
+- l'affichage de la commande complète de chaque requête (`[agent] début : …`).
+
+Les prompts viennent des issues et peuvent contenir des informations internes : n'activez pas ce mode sur une instance partagée ni avec des logs exportés.
+
+**Où sont les logs, avec le chemin complet**
+
+Chaque fichier de log réservé est annoncé au moment de sa création :
+
+```
+[logs] Fichier de log (dev) : conteneur=/data/.pipeline-logs/run-…-issue-136-videos-short-….log | hôte=/workspace/pipeline-opencode/data/.pipeline-logs/run-….log | fichier=file:///workspace/pipeline-opencode/data/.pipeline-logs/run-….log | visionneuse=http://localhost:7000/?name=…
+```
+
+et le début de chaque run rappelle le dossier (`[logs] Dossier des logs : …`). Le chemin « hôte » et le lien `file://` apparaissent quand `HOST_DATA_DIR` est connu ; `passage.sh` le pose tout seul. Si vous lancez `docker compose` à la main, posez `HOST_DATA_DIR=/chemin/absolu/de/REPOS_DIR` dans `.env`. Le lien « visionneuse » suppose le visualiseur de logs (`make logs-up`) et `LOG_BASE_URL`.
+
+Commandes utiles :
+
+```bash
+tail -f data/.pipeline-logs/run-*issue-136*.log                            # le log d'une tâche, en direct
+F="-f docker-compose.egress.yml -f docker-compose.agent.yml -f docker-compose.flutter.yml"
+docker compose $F logs -f agent                                            # battements, garde d'inactivité, arrêts
+docker compose $F logs --since 30m agent 2>&1 | grep -iE "inactif|arrêt pour|NON lancée|flutter test figé"
+```
+
+### Surveillance de l'agent
+
+| Variable (`.env`) | Défaut | Effet |
+|---|---|---|
+| `AGENT_AI_STALL_SEC` | 300 | `opencode run` est arrêté (le pipeline réessaie, `OPENCODE_MAX_TRIES`) quand **aucun fichier du repo n'a changé** depuis N s **et** qu'aucune sortie n'est apparue depuis `AGENT_AI_QUIET_SEC` s. Les fichiers créés (tests compris) comptent ; les fichiers ignorés par git (`build/`, `.dart_tool/`) ne comptent pas. 0 = désactivé. |
+| `AGENT_AI_QUIET_SEC` | 120 | silence de sortie exigé en plus ; 0 = ne regarder que les fichiers |
+| `AGENT_FLUTTER_TEST_MAX_SEC` | 600 | un `flutter test` actif plus longtemps est tué ; 0 = désactivé |
+| `FLUTTER_TEST_CONCURRENCY` | 1 | suites de tests en parallèle |
+
+Si la garde coupe une IA qui travaillait vraiment (écriture de test, puis longue réflexion), augmentez `AGENT_AI_STALL_SEC` ; le message `opencode inactif : aucun fichier modifié depuis N s et aucune sortie depuis M s` donne les durées mesurées. Après toute modification de ces variables, recréez l'agent (`docker compose $F up -d agent`) puis rejouez `make cgroup-setup`.
+
+### Dépannage
+
+| Symptôme | Cause probable | Geste |
+|---|---|---|
+| `aucun changement à pousser` sans que l'IA ait rien fait | l'agent a refusé toute commande : `confinement cgroup indisponible … Permission denied` (code 126, `commande NON lancée`) | `make cgroup-setup`, puis relancer ; `passage.sh` le fait seul |
+| `push bloqué — .gitlab-ci.yml (modifié, ci)` | l'IA a modifié un fichier de CI (par exemple des `--dart-define`) | faire ce changement à la main ; interdire les fichiers de CI dans le prompt de l'issue |
+| `[tests] lancement : flutter test …` sans ligne `terminé` | `flutter test` figé | `AGENT_FLUTTER_TEST_MAX_SEC` le tue ; vérifier `FLUTTER_TEST_CONCURRENCY=1` et que l'image de l'agent est à jour (`make build-agent-flutter`) |
+| `opencode inactif … arrêt pour nouvelle tentative` | garde d'inactivité | augmenter `AGENT_AI_STALL_SEC` si l'IA travaillait |
+| `Tâche en échec (… exit_code=-9)` | processus tué (garde d'inactivité, ou mémoire) | chercher la ligne `inactif` dans les logs de l'agent, sinon `dmesg -T \| grep -i "killed process"` |
+| `Tâche en échec` répété, sortie plate, 15 min perdues | requête du modèle restée sans réponse | changer de modèle (`MODEL_DEV`) ; la garde d'inactivité réessaie plus vite |
+| `index.lock … Permission denied` | clones appartenant à root | `sudo chown -R 1000:1000 data` |
+| `Un passage est déjà en cours` | verrou `/tmp/pipeline.lock` tenu par un autre passage | `pgrep -af "passage.sh\|boucle.sh"` |
+| issue restée `status::in_progress` après un arrêt brutal | run interrompu | remettre `status::todo` à la main |
+
 ## Usage
 
 ```bash

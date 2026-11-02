@@ -35,6 +35,13 @@ services:
       AGENT_READ_TIMEOUT_SEC: ${AGENT_READ_TIMEOUT_SEC:-5}
       AGENT_REQUEST_DEADLINE_SEC: ${AGENT_REQUEST_DEADLINE_SEC:-15}
       AGENT_WRITE_TIMEOUT_SEC: ${AGENT_WRITE_TIMEOUT_SEC:-10}
+      # Surveillance des commandes longues et mode développement (README « Dépannage », « Mode développement »).
+      # Valeurs lues depuis .env (interpolation compose) ; le service agent n'a toujours pas le .env lui-même.
+      DEV_MODE: ${DEV_MODE:-false}
+      FLUTTER_TEST_CONCURRENCY: ${FLUTTER_TEST_CONCURRENCY:-1}
+      AGENT_FLUTTER_TEST_MAX_SEC: ${AGENT_FLUTTER_TEST_MAX_SEC:-600}
+      AGENT_AI_STALL_SEC: ${AGENT_AI_STALL_SEC:-300}
+      AGENT_AI_QUIET_SEC: ${AGENT_AI_QUIET_SEC:-120}
       HTTPS_PROXY: http://egress-proxy:3128
       HTTP_PROXY: http://egress-proxy:3128
       https_proxy: http://egress-proxy:3128
@@ -86,6 +93,9 @@ services:
     depends_on: [egress-proxy, agent]
     environment:
       AGENT_RUNNER_URL: http://agent:8765
+      # Dossier de l'HÔTE monté sur /data : sert à afficher le chemin complet et le lien des fichiers de log
+      # (passage.sh le pose ; vide = seul le chemin du conteneur est affiché).
+      HOST_DATA_DIR: ${HOST_DATA_DIR:-}
       AGENT_RUNNER_TOKEN: ${AGENT_RUNNER_TOKEN:?AGENT_RUNNER_TOKEN requis dans .env (openssl rand -hex 32)}
       STATE_DIR: /state
     # En mode agent, opencode, npm et mvn tournent dans `agent` : le pipeline n'a besoin que des repos,

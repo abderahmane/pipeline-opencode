@@ -73,6 +73,11 @@ ENV FLUTTER_ROOT=/opt/flutter \
     PATH=/opt/flutter/bin:$PATH
 COPY docker/install_flutter.sh /tmp/install_flutter.sh
 RUN sh /tmp/install_flutter.sh /opt/flutter && rm -f /tmp/install_flutter.sh
+# `flutter` du service agent : enveloppe qui impose --concurrency=N à `flutter test` (docker/flutter-wrapper.sh).
+# Hors du volume /opt/flutter (le SDK vit sur un volume nommé) : elle suit l'image, pas le volume.
+COPY docker/flutter-wrapper.sh /opt/flutter-wrap/flutter
+RUN chmod 0755 /opt/flutter-wrap/flutter
+ENV PATH=/opt/flutter-wrap:$PATH
 
 WORKDIR /app
 COPY opencode_pipeline/ ./opencode_pipeline/

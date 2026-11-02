@@ -9,6 +9,25 @@ La source unique du numéro de version est `pyproject.toml` (lue par
 posé sur le commit de publication. Le détail lot par lot (verdicts et preuves)
 vit dans `LOTS.md` ; cet historique n'est pas répété ici.
 
+## Non publié (prochaine version)
+
+### Ajouté
+- Mode développement `DEV_MODE=true` : niveau DEBUG, commandes affichées, prompts envoyés à l'IA écrits en entier
+  (secrets masqués), étapes `[DEV]`, dernière sortie de l'IA à chaque battement de l'agent.
+- Chemin complet des logs : ligne `[logs] Fichier de log …` (chemin conteneur, chemin hôte, lien `file://`, visionneuse)
+  à chaque log réservé ; `HOST_DATA_DIR` (posé par `passage.sh`).
+- Service agent : battement toutes les 30 s (durée, octets, processus), chien de garde `flutter test`
+  (`AGENT_FLUTTER_TEST_MAX_SEC`), garde d'inactivité de `opencode run` (`AGENT_AI_STALL_SEC`, `AGENT_AI_QUIET_SEC`),
+  cause d'un code 126 écrite dans les logs de l'agent.
+- Flutter : `flutter test --concurrency=N` (`FLUTTER_TEST_CONCURRENCY`, défaut 1), y compris pour les appels de l'IA
+  (enveloppe `docker/flutter-wrapper.sh` dans l'image agent) ; journaux `[tests] lancement / terminé`.
+- `passage.sh` et `boucle.sh` : un passage ou une boucle par type de projet, avec verrou et rejeu automatique de
+  `make cgroup-setup`.
+- README : section « Déploiement : en local ou sur un VPS (node, angular, spring boot, flutter) ».
+
+### Modifié
+- Un timeout des tests (code 124) ne lance plus de correction par l'IA (`AUTOCORRECT_ON_TIMEOUT=true` rétablit l'ancien comportement).
+
 ## [1.0.0] - 2026-10-20
 
 Première version stable. La promotion suit la règle posée à la rc : le tag

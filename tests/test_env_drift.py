@@ -40,6 +40,7 @@ _INDIRECT_CONSUMED = {
     "OPENAI_API_KEY": "clé provider IA consommée par opencode DANS le conteneur agent",
     "LOG_HISTORY_FILE": "interpolation ${...} de docker-compose.logs.yml (chemin de l'historique)",
     "LOG_VIEWER_PUBLISH_PORT": "interpolation ${...} des ports de docker-compose.logs.yml",
+    "DEV_PROMPT_MAX_CHARS": "devmode.PROMPT_MAX_ENV (mode développement : longueur maximale d'un prompt journalisé)",
     "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
 }
 

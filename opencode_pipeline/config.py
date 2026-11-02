@@ -645,6 +645,10 @@ class Config:
             # elle refuse désormais le démarrage comme toute autre valeur hors
             # dialecte. Défaut inchangé : absent ou vide = désactivé.
             ("SHOW_COMMANDS", False),
+            # Mode développement (devmode.py) et correction IA sur timeout des tests
+            # (autocorrect.py) : mêmes règles strictes que les autres drapeaux.
+            ("DEV_MODE", False),
+            ("AUTOCORRECT_ON_TIMEOUT", False),
         ):
             env_flags.env_bool(name, default)
 

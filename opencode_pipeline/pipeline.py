@@ -25,6 +25,7 @@ from . import (
     autocorrect,
     budgets,
     costs,
+    devmode,
     history,
     model_fallback,
     rate_limit,
@@ -299,6 +300,15 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         mode_txt += f" (tâche fichier {local_task['row_number']!r}, livraison locale)"
     local = local_task is not None
     logger.info("========== DÉBUT DU RUN (dry_run=%s%s) ==========", config.dry_run, mode_txt)
+    logger.info("[logs] Dossier des logs : %s", run_logs.describe_log(config.log_dir, base_url=config.log_base_url))
+    if devmode.enabled():
+        logger.info(
+            "[DEV] DEV_MODE actif : niveau de log %s, commandes et prompts complets (masqués) dans les logs, "
+            "agent=%s, modèle dev=%s, correction=%s, timeouts dev/test=%ss/%ss",
+            logging.getLevelName(logging.getLogger().level),
+            "oui" if os.environ.get("AGENT_RUNNER_URL") else "non (exécution locale)",
+            config.model_dev, config.model_fix, config.timeout_dev_sec, config.timeout_test_sec,
+        )
 
     gitlab: GitlabSink
     if local:

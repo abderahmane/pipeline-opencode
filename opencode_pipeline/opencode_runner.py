@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import agent_runner, env_flags
+from . import agent_runner, devmode, env_flags
 from .agent_permissions import agent_permission_env
 from .bounded_log import BoundedLog, output_limits, read_tail
 from .git_ops import (
@@ -671,6 +671,8 @@ def run_task(
         model, repo_dir, timeout, max_tries, log_file, len(prompt),
     )
     logger.debug("[IA] Prompt complet envoyé : %r", "[prompt non journalisé]")
+    # DEV_MODE : le prompt envoyé à l'IA est écrit en entier (masqué) ; sinon il reste hors des logs.
+    devmode.log_prompt(f"envoyé à opencode (modèle {model}{', commande ' + command if command else ''})", prompt)
     if commandes_affichees():   # lot 30 : débogage opt-in, redigé et tronqué
         logger.info("[IA] Commande exécutée : %s (cwd=%s)",
                     _commande_affichable(_build_cmd(prompt, chaine[0], command)), repo_dir)

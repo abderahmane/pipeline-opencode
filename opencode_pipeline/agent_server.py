@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import cgroups
+from . import cgroups, devmode
 from .agent_runner import TOKEN_ENV, is_denied_env
 from .hardening import INTERNAL_SECRET_ENV_VARS, SECRET_ENV_VARS
 from .output_redaction import SecretStream, redact_known
@@ -41,6 +41,7 @@ MAX_BODY = 1024 * 1024
 MIN_TOKEN_LEN = 32
 # Une seule commande globale : le subreaper nettoie à l'échelle du processus.
 _EXECUTION = threading.Lock()
+_ACTIVE: dict[str, Any] = {}   # flux de sortie de la commande en cours (lus par le battement)
 DEFAULT_CONNECTIONS = 8
 DEFAULT_READ_TIMEOUT = 5.0
 DEFAULT_REQUEST_DEADLINE = 15.0
@@ -226,12 +227,191 @@ class _OutputTail:
         return bytes(self.tail).decode("utf-8", "replace")
 
 
+# --- Surveillance des commandes longues (battement, chien de garde flutter, garde d'inactivité IA) -------------
+HEARTBEAT_SEC = 30
+DEFAULT_FLUTTER_TEST_MAX_SEC = 600.0
+DEFAULT_AI_STALL_SEC = 300.0
+DEFAULT_AI_QUIET_SEC = 120.0
+_SEEN: dict[int, float] = {}
+
+
+def _env_float(name: str, default: float) -> float:
+    """Réglage numérique de l'environnement du service ; valeur invalide ou négative : défaut."""
+    try:
+        value = float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and value >= 0 else default
+
+
+def _process_table() -> dict[int, tuple[int, str, str, list[bytes]]]:
+    """Processus du conteneur lus dans /proc : pid -> (parent, nom, état, arguments).
+    Le chien de garde et le battement ne dépendent d'aucun outil (ps, docker top) : /proc seul."""
+    table: dict[int, tuple[int, str, str, list[bytes]]] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8", errors="replace") as fh:
+                data = fh.read()
+            rest = data[data.rindex(")") + 2:].split()
+            name = data[data.index("(") + 1:data.rindex(")")]
+            with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                args = fh.read().split(b"\0")
+            table[int(entry)] = (int(rest[1]), name, rest[0], args)
+        except (OSError, ValueError, IndexError):
+            continue
+    return table
+
+
+def _tree(table: Mapping[int, tuple[int, str, str, list[bytes]]], roots: set[int]) -> set[int]:
+    """Les racines données et tous leurs descendants."""
+    found = set(roots)
+    changed = True
+    while changed:
+        changed = False
+        for pid, (ppid, _name, _state, _args) in table.items():
+            if pid not in found and ppid in found:
+                found.add(pid)
+                changed = True
+    return found
+
+
+def _descendants() -> str:
+    """Descendants du serveur sous la forme « nom:état » : diagnostic du battement (qui tourne, qui dort)."""
+    table = _process_table()
+    found = _tree(table, {os.getpid()}) - {os.getpid()}
+    return ", ".join(sorted(f"{table[p][1]}:{table[p][2]}" for p in found if p in table)) or "aucun"
+
+
+def _kill_pids(pids: set[int]) -> None:
+    for victim in sorted(pids, reverse=True):   # enfants d'abord
+        try:
+            os.kill(victim, 9)
+        except OSError:
+            pass
+
+
+def _kill_descendants() -> None:
+    """Tue la commande en cours et tous ses descendants (jamais le serveur lui-même)."""
+    _kill_pids(_tree(_process_table(), {os.getpid()}) - {os.getpid()})
+
+
+def _kill_stuck_flutter_tests(max_age: float) -> None:
+    """Filet : un `flutter test` (outil Dart + compilateur) vu depuis plus de max_age s est tué.
+    Une suite normale dure environ une minute ; au-delà l'outil est figé et la commande appelante
+    (IA ou pipeline) attendrait jusqu'à son timeout. L'âge est mesuré depuis la première observation
+    du processus (les durées de ps ne sont pas fiables dans tous les conteneurs). max_age <= 0 : désactivé."""
+    if max_age <= 0:
+        return
+    now = time.monotonic()
+    table = _process_table()
+    tests = {pid for pid, (_p, _n, _s, args) in table.items()
+             if any(a.endswith(b"flutter_tools.snapshot") for a in args) and b"test" in args}
+    for gone in [p for p in _SEEN if p not in tests]:
+        del _SEEN[gone]
+    for pid in sorted(tests):
+        first = _SEEN.setdefault(pid, now)
+        if now - first <= max_age:
+            continue
+        victims = _tree(table, {pid})
+        logger.warning("[agent] flutter test figé depuis %d s : arrêt des processus %s",
+                       int(now - first), sorted(victims))
+        _kill_pids(victims)
+
+
+def _repo_fingerprint(cwd: Path) -> str | None:
+    """Empreinte de l'état du dépôt : sortie de `git status` (fichiers non suivis compris, fichiers ignorés
+    exclus) + heure de modification du plus récent des fichiers listés. Elle change dès qu'un fichier est créé,
+    modifié ou supprimé ; None si git est inutilisable (la garde ne conclut alors à aucune inactivité)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-c", f"safe.directory={cwd}", "--no-optional-locks", "status", "--porcelain",
+             "--untracked-files=all"],
+            cwd=cwd, capture_output=True, text=True, timeout=15,
+            env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "/tmp"),
+                 "GIT_OPTIONAL_LOCKS": "0"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    newest = 0
+    for line in proc.stdout.splitlines():
+        name = line[3:].split(" -> ")[-1].strip('"')
+        try:
+            newest = max(newest, os.stat(cwd / name).st_mtime_ns)
+        except OSError:
+            pass
+    return f"{proc.stdout}|{newest}"
+
+
+def _is_ai_run(cmd: list[str]) -> bool:
+    return len(cmd) >= 2 and Path(cmd[0]).name == "opencode" and cmd[1] == "run"
+
+
+def _output_tail(stream: Any, size: int = 400) -> str:
+    """Derniers caractères reçus (déjà masqués par SecretStream), sur une ligne : DEV_MODE seulement."""
+    if stream is None:
+        return ""
+    shown = bytes(stream.tail[-size:]).decode("utf-8", "replace").replace("\n", " ⏎ ").strip()
+    # Le masqueur de secrets retient les derniers octets le temps de vérifier qu'ils n'en contiennent pas un.
+    held = len(getattr(getattr(stream, "redactor", None), "pending", b""))
+    return shown + (f" (+{held} o retenus pour le masquage des secrets)" if held else "")
+
+
 def execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, str], merge: bool) -> dict[str, Any]:
     if not _EXECUTION.acquire(blocking=False):
         raise AgentBusy("une commande est déjà en cours")
+    stop = threading.Event()
+    is_ai = _is_ai_run(cmd)
+    flutter_limit = _env_float("AGENT_FLUTTER_TEST_MAX_SEC", DEFAULT_FLUTTER_TEST_MAX_SEC)
+    stall = _env_float("AGENT_AI_STALL_SEC", DEFAULT_AI_STALL_SEC) if is_ai else 0.0
+    quiet = _env_float("AGENT_AI_QUIET_SEC", DEFAULT_AI_QUIET_SEC)
+    dev = devmode.enabled()
+
+    def _beat() -> None:
+        """Toutes les HEARTBEAT_SEC : durée, octets reçus, processus (nom:état) ; applique le chien de garde
+        `flutter test` et, pour `opencode run`, la garde d'inactivité (ni fichier modifié depuis AGENT_AI_STALL_SEC
+        secondes NI sortie depuis AGENT_AI_QUIET_SEC secondes : la commande est tuée, le pipeline réessaie)."""
+        started = time.monotonic()
+        last_fp = _repo_fingerprint(cwd) if stall > 0 else None
+        last_change = last_out_change = started
+        last_total = 0
+        while not stop.wait(HEARTBEAT_SEC):
+            _kill_stuck_flutter_tests(flutter_limit)
+            now = time.monotonic()
+            out, err = _ACTIVE.get("out"), _ACTIVE.get("err")
+            total = getattr(out, "total", 0)
+            if total != last_total:
+                last_total, last_out_change = total, now
+            logger.info("[agent] en cours depuis %d s : sortie=%s o, erreur=%s o ; processus : %s",
+                        int(now - started), getattr(out, "total", "?"),
+                        getattr(err, "total", "fusionnée"), _descendants())
+            if dev:
+                logger.info("[agent][DEV] dernière sortie : %s", _output_tail(out) or "(rien reçu)")
+            if stall <= 0:
+                continue
+            fingerprint = _repo_fingerprint(cwd)
+            if fingerprint is None or fingerprint != last_fp:
+                # git inutilisable (None) : on ne sait PAS si des fichiers changent, donc jamais d'inactivité conclue.
+                last_fp, last_change = fingerprint, now
+            if now - last_change >= stall and (quiet <= 0 or now - last_out_change >= quiet):
+                reason = (f"opencode inactif : aucun fichier modifié depuis {int(now - last_change)} s et aucune "
+                          f"sortie depuis {int(now - last_out_change)} s : arrêt pour nouvelle tentative")
+                logger.warning("[agent] %s", reason)
+                _ACTIVE["killed"] = reason
+                _kill_descendants()
+                last_change = last_out_change = now   # laisse au pipeline le temps de relancer
+
+    beat = threading.Thread(target=_beat, daemon=True)
+    beat.start()
     try:
         return _execute(cmd, cwd, timeout, env, merge)
     finally:
+        stop.set()
+        beat.join(timeout=5)   # pas de fil de surveillance résiduel d'une commande à l'autre
+        _ACTIVE.clear()
         _EXECUTION.release()
 
 
@@ -276,6 +456,7 @@ def _execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str,
     except BaseException:
         out.finish()
         raise
+    _ACTIVE["out"], _ACTIVE["err"] = out, err
     result: dict[str, Any] = {"returncode": 0, "timed_out": False, "not_found": False}
     error = ""
     try:
@@ -302,12 +483,18 @@ def _execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str,
     except OSError as exc:
         result["returncode"] = 126
         error = str(exc)
+        # La commande n'a JAMAIS été lancée (cgroup délégué absent, droits...) : la cause doit se lire dans
+        # les logs du service ET dans le log de la tâche, pas se déduire d'un « aucun changement ».
+        logger.error("[agent] commande NON lancée (code 126) : %s — %s", cmd[0], error)
     finally:
         try:
             out.finish()
         finally:
             if err is not None:
                 err.finish()
+    killed = _ACTIVE.get("killed")
+    if killed and not error:
+        error = f"[agent] {killed}"   # le pipeline l'écrit dans le log de la tâche, préfixé [AGENT]
     capture_error = out.error or (err.error if err is not None else None)
     if capture_error:
         result["returncode"] = 126
@@ -442,10 +629,15 @@ class _Handler(BaseHTTPRequestHandler):
             logger.warning("[agent] requête refusée : %s", exc)
             return self._reply(400, {"error": str(exc)})
         logger.info("[agent] %s (cwd=%s, timeout=%s)", cmd[0], cwd, timeout)
+        shown = " ".join(cmd) if devmode.enabled() else " ".join(cmd[:6])[:160]
+        logger.info("[agent] début : %s", redact_known(shown, os.environ, env))
+        t_start = time.monotonic()
         try:
             result = execute(cmd, cwd, timeout, env, merge)
         except AgentBusy:
             return self._reply(503, {"error": "une commande est déjà en cours ; aucune commande mise en attente"})
+        logger.info("[agent] fin : %s -> code %s en %.1f s", cmd[0], result.get("returncode"),
+                    time.monotonic() - t_start)
         self._reply(200, result)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002

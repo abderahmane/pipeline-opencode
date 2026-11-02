@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from . import budgets
+from . import budgets, devmode
 from .config import Config
 from .git_ops import (
     GitCommandError,
@@ -231,6 +231,7 @@ def augment_prompt_with_ecc(prompt: str, config: Config) -> str:
     if not directives:
         return prompt
 
+    devmode.log_step("Directives ECC préfixées au prompt de la tâche : %s", " | ".join(directives), log=logger)
     return "\n".join(directives) + "\n\n" + prompt
 
 
