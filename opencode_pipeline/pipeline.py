@@ -31,6 +31,7 @@ from . import (
     rate_limit,
     run_logs,
     run_state,
+    statuses,
 )
 from .agentshield import (
     ShieldOutcome,
@@ -886,19 +887,19 @@ def _diagnose_target_issue(
     if issue is None:
         return (
             f"L'issue #{target_issue} n'existe pas dans {config.tasks_project} "
-            f"(lignes status::todo disponibles : {available})"
+            f"(lignes {statuses.TODO} disponibles : {available})"
         )
 
     labels = issue.get("labels") or []
-    status_labels = [label for label in labels if label.startswith("status::")]
-    current_status = status_labels[0] if status_labels else "(aucun label status::*)"
+    status_labels = [label for label in labels if statuses.LABELS.is_status(label)]
+    current_status = status_labels[0] if status_labels else f"(aucun label de statut, ex. {statuses.TODO})"
 
     if issue.get("state") == "closed":
         return f"L'issue #{target_issue} existe mais est FERMÉE (statut : {current_status})."
 
     return (
-        f"L'issue #{target_issue} existe mais n'est pas status::todo "
-        f"(statut actuel : {current_status}) — seules les tâches status::todo peuvent être lancées "
+        f"L'issue #{target_issue} existe mais n'est pas {statuses.TODO} "
+        f"(statut actuel : {current_status}) — seules les tâches {statuses.TODO} peuvent être lancées "
         f"(lignes disponibles : {available})."
     )
 
@@ -1063,8 +1064,8 @@ def _run_tasks(
             # Lot 73 : l'empreinte du texte approuvé est revérifiée sur l'issue RELUE —
             # le texte exécuté doit être celui que la provenance (lot 17) a approuvé.
             gitlab.set_status_confirmed(
-                config.tasks_project, row, "status::in_progress",
-                ["status::todo", "status::to_test", "status::error"],
+                config.tasks_project, row, statuses.IN_PROGRESS,
+                [statuses.TODO, statuses.TO_TEST, statuses.ERROR],
                 expected_text_fingerprint=task.get("TextFingerprint"),
             )
             empreinte = task.get("TextFingerprint")
@@ -1081,7 +1082,7 @@ def _run_tasks(
             message = redact_text(str(exc))
             logger.error("Tâche #%s : %s", row, message)
             _safe("Retour en todo (texte modifié)", gitlab.set_status, config.tasks_project,
-                  row, "status::todo", ["status::in_progress"])
+                  row, statuses.TODO, [statuses.IN_PROGRESS])
             _safe("Poster note texte modifié", gitlab.post_note, config.tasks_project, row,
                   f"{message}\n\nRemettez la tâche en `status::todo` : la version corrigée "
                   "du texte sera exécutée au prochain run.")
@@ -1191,7 +1192,7 @@ def _run_tasks(
                 run_state.mark(config, run_state.PHASE_AGENT_FINISHED, issue=row,
                                detail="interrompu par un signal (travail partiel possible)")
                 _safe("Statut → todo (interruption)", gitlab.set_status, config.tasks_project,
-                      row, "status::todo", ["status::in_progress"])
+                      row, statuses.TODO, [statuses.IN_PROGRESS])
                 raise
             except Exception as exc:
                 logger.exception("Tâche #%s : exception IA sur %s", row, repo_name)
@@ -1294,7 +1295,7 @@ def _autonomous_block_reason(config: Config, gitlab: Any, batch: list[dict]) -> 
 
     if config.stop_if_error:
         try:
-            errored = gitlab.list_issues_by_label(config.tasks_project, "status::error")
+            errored = gitlab.list_issues_by_label(config.tasks_project, statuses.ERROR)
         except Exception as exc:  # noqa: BLE001
             return ("blocked_unknown", f"lecture des issues status::error impossible ({redact_text(str(exc))[:200]})", [])
         blocking = sorted(
@@ -1453,12 +1454,12 @@ def _reject_invalid_repo_tasks(
     return valid
 
 
-_ERROR_FROM_LABELS = ["status::todo", "status::in_progress", "status::to_test"]
+_ERROR_FROM_LABELS = statuses.ERROR_FROM
 
 
 def _mark_task_error(config: Config, gitlab: GitlabSink, row: int, note: str | None) -> None:
     """Passe l'issue en status::error (et poste `note` si fournie)."""
-    _safe("Statut → error", gitlab.set_status, config.tasks_project, row, "status::error", _ERROR_FROM_LABELS)
+    _safe("Statut → error", gitlab.set_status, config.tasks_project, row, statuses.ERROR, _ERROR_FROM_LABELS)
     if note:
         _safe("Poster note erreur", gitlab.post_note, config.tasks_project, row,
               note + "\n\n" + run_logs.task_log_links(config.log_base_url, row))
@@ -1528,7 +1529,7 @@ def _confirm_to_test_after_publish(
                 + ("\n".join(lignes) if lignes else "- (aucun changement à publier)"))
         try:
             gitlab.set_status_confirmed(
-                config.tasks_project, row, "status::to_test", ["status::in_progress"],
+                config.tasks_project, row, statuses.TO_TEST, [statuses.IN_PROGRESS],
             )
             _safe("Poster note publication", gitlab.post_note, config.tasks_project, row, note)
             confirmees += 1
@@ -1556,7 +1557,7 @@ def _recover_orphaned_tasks(config: Config, gitlab: GitlabSink, telegram: Telegr
     """
     cutoff = datetime.now(UTC) - timedelta(minutes=config.lock_stale_minutes)
     issues = gitlab.list_issues_by_label(
-        config.tasks_project, "status::in_progress", updated_before=cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        config.tasks_project, statuses.IN_PROGRESS, updated_before=cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     rows = [i["iid"] for i in issues]
     if not rows:
@@ -1581,8 +1582,8 @@ def _fail_task(
 ) -> None:
     _safe(
         "Statut → error",
-        gitlab.set_status, config.tasks_project, row, "status::error",
-        ["status::todo", "status::in_progress", "status::to_test"],
+        gitlab.set_status, config.tasks_project, row, statuses.ERROR,
+        statuses.ERROR_FROM,
     )
     log_links = run_logs.task_log_links(config.log_base_url, row)
     _safe(
@@ -1621,7 +1622,7 @@ def _requeue_rate_limited(
                    row, config.rate_limit_backoff_sec)
     _safe(
         "Statut → todo (limite de débit)", gitlab.set_status, config.tasks_project,
-        row, "status::todo", ["status::in_progress"],
+        row, statuses.TODO, [statuses.IN_PROGRESS],
     )
     log_links = run_logs.task_log_links(config.log_base_url, row)
     _safe(

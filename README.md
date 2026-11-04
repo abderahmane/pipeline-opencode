@@ -512,6 +512,23 @@ quand tu veux la rejouer. Le cas « tué brutalement » est détecté au run
 suivant pour les issues restées en `status::in_progress` depuis plus de
 `LOCK_STALE_MINUTES`.
 
+### Changer les libellés de statut
+
+Les quatre statuts lus et posés par le pipeline se règlent dans le `.env` (défauts : les labels ci-dessus) :
+
+```
+STATUS_LABEL_TODO=statut::a_faire
+STATUS_LABEL_IN_PROGRESS=statut::en_cours
+STATUS_LABEL_TO_TEST=statut::a_tester
+STATUS_LABEL_ERROR=statut::erreur
+```
+
+Règles : quatre libellés distincts (la casse ne compte pas), non vides, sans virgule. Une valeur invalide
+arrête le démarrage avec un message qui nomme la variable. Les labels `backlog`, `done`… ne sont jamais lus
+ni posés : ils restent libres (utilise le même nom partout, par exemple dans ton workflow n8n de relecture).
+Les notes GitLab et les alertes Telegram affichent les libellés choisis. Tout le tableau ci-dessus se lit avec
+tes libellés à la place de `status::…`. Avec plusieurs `.env.<type>`, chaque type peut avoir ses propres libellés.
+
 Quand une tâche échoue, **tout son repo est écarté** pour ce run (on ne teste
 ni ne pousse du code issu d'une tâche en erreur) : les autres tâches du lot sur
 ce même repo sont donc écartées aussi, sans lancer l'IA pour rien.

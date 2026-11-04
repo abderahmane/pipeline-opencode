@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import requests
 
+from . import statuses
 from .git_ops import redact_text
 from .gitlab_url import DEFAULT_GITLAB_URL, api_url, normalize_gitlab_url, valid_web_url
 from .output_redaction import redact_known
@@ -185,13 +186,13 @@ class GitLabClient:
 
     @retry(max_tries=3, wait_seconds=2, retry_on=is_transient_http_error)
     def list_todo_issues(self, project: str) -> list[dict]:
-        logger.info("[GitLab] Lecture des issues status::todo sur %s", project)
+        logger.info("[GitLab] Lecture des issues %s sur %s", statuses.TODO, project)
         url = self._project_url(project, "/issues")
-        params: dict[str, str | int] = {"state": "opened", "labels": "status::todo", "per_page": 100}
+        params: dict[str, str | int] = {"state": "opened", "labels": statuses.TODO, "per_page": 100}
         issues = self._get_all(url, params)
         logger.info(
-            "[GitLab] %d issue(s) status::todo trouvée(s) : %s",
-            len(issues), [i.get("iid") for i in issues],
+            "[GitLab] %d issue(s) %s trouvée(s) : %s",
+            len(issues), statuses.TODO, [i.get("iid") for i in issues],
         )
         return issues
 
@@ -375,6 +376,7 @@ class GitLabClient:
            backoff_factor=_RETRY_BACKOFF_FACTOR, jitter=_RETRY_JITTER, retry_after=True,
            retry_after_max=_RETRY_AFTER_MAX_SEC)
     def post_note(self, project: str, iid: int, body: str) -> None:
+        body = statuses.localize(body)
         body = redact_text(redact_known(body, {"GITLAB_TOKEN": self.token}))
         if self.dry_run:
             logger.info("[DRY RUN] post_note(issue=%s): %s", iid, body[:200].replace("\n", " "))
@@ -394,7 +396,7 @@ class GitLabClient:
         elles doivent être visibles du relecteur, au moment où il décide du merge.
         Même discipline que post_note : redaction, dry-run, retries limités aux cas
         où GitLab n'a certainement pas traité la requête (pas de doublon)."""
-        body = redact_text(redact_known(body, {"GITLAB_TOKEN": self.token}))
+        body = redact_text(redact_known(statuses.localize(body), {"GITLAB_TOKEN": self.token}))
         if self.dry_run:
             logger.info("[DRY RUN] post_merge_request_note(mr=%s!%s): %s", project, mr_iid, body[:200].replace("\n", " "))
             return
@@ -685,11 +687,11 @@ def extract_start_branch(body: str) -> str:
 def issue_to_task(issue: dict) -> dict | None:
     """Convertit une issue GitLab brute en tâche exploitable par le pipeline.
 
-    Retourne None si l'issue n'a pas (ou plus) le label status::todo.
+    Retourne None si l'issue n'a pas (ou plus) le label « todo » (STATUS_LABEL_TODO).
     """
     labels = issue.get("labels") or []
-    if "status::todo" not in labels:
-        logger.debug("[GitLab] Issue #%s ignorée (pas status::todo, labels=%s)", issue.get("iid"), labels)
+    if statuses.TODO not in labels:
+        logger.debug("[GitLab] Issue #%s ignorée (pas %s, labels=%s)", issue.get("iid"), statuses.TODO, labels)
         return None
 
     repos = [label[len("repo::"):] for label in labels if label.startswith("repo::")]

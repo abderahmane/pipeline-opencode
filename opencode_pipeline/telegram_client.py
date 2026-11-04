@@ -23,6 +23,7 @@ from typing import Any
 
 import requests
 
+from . import statuses
 from .git_ops import redact_text
 
 logger = logging.getLogger(__name__)
@@ -163,7 +164,7 @@ class TelegramClient:
         False sinon : dry-run, token ou chat absent, message supprimé par le rate-limit,
         ou échec d'envoi. Un appelant qui doit savoir si l'alerte est partie (watchdog)
         se fie à cette valeur."""
-        text = redact_text(redact_token(text, self.bot_token))
+        text = redact_text(redact_token(statuses.localize(text), self.bot_token))
         if self.dry_run:
             logger.info("[DRY RUN] Telegram → %s: %s", chat_id, text[:200].replace("\n", " "))
             return False

@@ -18,9 +18,11 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
+from . import statuses
+
 logger = logging.getLogger(__name__)
 
-TODO_LABEL = "status::todo"
+TODO_LABEL = statuses.TODO
 ID_PREFIX = "id:"
 _EDIT_NOTES = (
     (re.compile(r"^\s*changed the description\b", re.I), "description modifiée"),

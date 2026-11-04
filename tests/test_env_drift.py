@@ -41,6 +41,10 @@ _INDIRECT_CONSUMED = {
     "LOG_HISTORY_FILE": "interpolation ${...} de docker-compose.logs.yml (chemin de l'historique)",
     "LOG_VIEWER_PUBLISH_PORT": "interpolation ${...} des ports de docker-compose.logs.yml",
     "DEV_PROMPT_MAX_CHARS": "devmode.PROMPT_MAX_ENV (mode développement : longueur maximale d'un prompt journalisé)",
+    "STATUS_LABEL_TODO": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
+    "STATUS_LABEL_IN_PROGRESS": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
+    "STATUS_LABEL_TO_TEST": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
+    "STATUS_LABEL_ERROR": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
     "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
 }
 

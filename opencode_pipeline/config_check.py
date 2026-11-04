@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import requests
 
-from . import agent_runner, cgroups, env_flags
+from . import agent_runner, cgroups, env_flags, statuses
 from .agent_permissions import (
     agent_rules_path,
     decide,
@@ -341,11 +341,11 @@ def check_profile_enforcement(
                                       "minimal recommandé — README « Sécurité »)")
     if gitlab_authors and not state["authors"]:
         _refus("auteurs d'issues non restreints",
-               "ALLOWED_AUTHORS vide : n'importe quelle issue status::todo ferait exécuter du code par l'IA — "
+               f"ALLOWED_AUTHORS vide : n'importe quelle issue {statuses.TODO} ferait exécuter du code par l'IA — "
                "lister les comptes GitLab de confiance")
     if gitlab_authors and not state["provenance"]:
         _refus("provenance des issues désactivée",
-               "ISSUE_PROVENANCE_CHECK=false : un membre non listé peut reposer status::todo ou réécrire "
+               f"ISSUE_PROVENANCE_CHECK=false : un membre non listé peut reposer {statuses.TODO} ou réécrire "
                "la description d'une issue autorisée")
     if not state["secret_scan"]:
         _refus("scan de secrets désactivé ou non bloquant",
@@ -413,7 +413,7 @@ def check_allowed_authors(config: Config) -> CheckResult:
     if not config.allowed_authors:
         return CheckResult(
             label, False,
-            "vide — n'importe quel auteur d'une issue status::todo peut faire exécuter du code par "
+            f"vide — n'importe quel auteur d'une issue {statuses.TODO} peut faire exécuter du code par "
             "l'IA ; liste ici les comptes GitLab de confiance",
             critical=False,
         )
@@ -421,7 +421,7 @@ def check_allowed_authors(config: Config) -> CheckResult:
     provenance = getattr(config, "issue_provenance_check", True)
     notes = []
     if not provenance:
-        notes.append("ISSUE_PROVENANCE_CHECK=false : un membre non listé peut reposer status::todo "
+        notes.append(f"ISSUE_PROVENANCE_CHECK=false : un membre non listé peut reposer {statuses.TODO} "
                      "ou réécrire la description d'une issue autorisée")
     if names and not ids:
         notes.append("comptes identifiés par nom seulement ; id:<n> résiste à un renommage")
