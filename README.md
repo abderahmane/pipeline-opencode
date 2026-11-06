@@ -755,6 +755,8 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
 | `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
+| `ISSUE_TRACKER` | `gitlab` | `gitlab` ou `jira` : où sont les issues. Voir « Issues sur Jira » |
+| `JIRA_URL`, `JIRA_PROJECT`, `JIRA_EMAIL`, `JIRA_TOKEN` | _(vides)_ | Site Jira (HTTPS), clé du projet, e-mail du compte (Cloud ; vide = Data Center) et token. `JIRA_TOKEN` est un secret retiré de l'environnement de l'IA et des tests |
 | `GITHUB_REPOS` | _(vide)_ | Repos de `GITLAB_REPOS` dont le code est sur GitHub.com (clone/push et Pull Requests) ; les issues et statuts restent sur GitLab. Voir « Repos de code sur GitHub » |
 | `GITHUB_OWNER` | `GITLAB_NAMESPACE` | Propriétaire GitHub des dépôts de `GITHUB_REPOS` |
 | `GITHUB_TOKEN` | _(vide)_ | Token GitHub (fine-grained : Contents + Pull requests en lecture/écriture, limité aux dépôts). Secret : retiré de l'environnement de l'IA et des tests |
@@ -6391,3 +6393,18 @@ Les issues et leurs statuts (`status::todo`, etc.) restent sur GitLab ; seul le 
 Le pipeline pousse la branche sur GitHub, ouvre une **Pull Request** (brouillon si `MR_DRAFT`) et y poste les notes de revue ; une PR déjà ouverte pour la branche est réutilisée, jamais dupliquée. Les repos absents de `GITHUB_REPOS` restent sur GitLab, sans changement.
 
 Limites : GitHub Enterprise n'est pas géré ; la suppression de la branche à la fusion se règle dans le dépôt GitHub (« Automatically delete head branches ») ; les workflows n8n de revue, fusion et promotion lisent des MR GitLab et doivent être adaptés pour les PR GitHub.
+
+
+## Issues sur Jira
+
+Avec `ISSUE_TRACKER=jira`, les issues viennent d'un projet Jira (Cloud ou Data Center) ; le code (clone, push, MR ou PR) reste sur GitLab ou GitHub.
+
+- **Statuts = labels Jira** : `status::todo`, `status::in_progress`, etc. (mêmes libellés, paramétrables, sans espace). Pour lancer une tâche, ajoute le label `status::todo` et un label `repo::<nom>` à l'issue.
+- **Format de l'issue** : identique à GitLab. La description contient les titres `## Description` et `## Prompt` (dans l'éditeur Jira, un titre de niveau 2 suffit).
+- **Clé d'issue** : un seul projet (`JIRA_PROJECT=VID`) ; l'issue `VID-12` est l'issue `12` pour le pipeline (`--issue 12`).
+- **Comptes** : `ALLOWED_AUTHORS` contient des `accountId` Jira (Cloud) ou des noms d'utilisateur (Data Center). La provenance est contrôlée dans l'historique Jira : qui a posé `status::todo`, qui a modifié en dernier la description et le titre.
+- **Authentification** : Jira Cloud = `JIRA_EMAIL` + token API ; Data Center = jeton personnel (sans `JIRA_EMAIL`). Le compte du token doit pouvoir parcourir le projet, modifier les issues (labels), commenter et joindre des fichiers.
+- **Notes et captures** : les notes du pipeline sont postées en commentaires (markdown converti en syntaxe Jira) ; les captures E2E sont jointes à l'issue.
+- `--check-config` contrôle la configuration, le compte et le projet.
+
+Limites : un seul projet Jira ; pas de champ « jalon » (le groupe d'une tâche est vide) ; les workflows n8n (revue, fusion, promotion) lisent des issues GitLab et doivent être adaptés pour lire les labels Jira.

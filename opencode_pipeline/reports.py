@@ -44,7 +44,7 @@ def _issue_link(config: Config, iid: int) -> str:
     """Lien markdown vers l'issue source. La MR vit dans le dépôt ciblé alors que
     l'issue vit dans tasks_project : une référence « #N » pointerait vers l'issue
     N du DÉPÔT, souvent inexistante — l'URL complète est obligatoire."""
-    return f"[#{iid}]({config.gitlab_base_url}/{config.tasks_project}/-/issues/{iid})"
+    return f"[#{iid}]({config.issue_url(iid)})"
 
 
 def mr_review_summary_section(

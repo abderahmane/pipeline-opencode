@@ -134,7 +134,43 @@ def check_github(config: Config) -> list[CheckResult]:
     return results
 
 
+def check_jira(config: Config) -> list[CheckResult]:
+    """ISSUE_TRACKER=jira : configuration complète, libellés de statut valides pour Jira, compte et projet accessibles."""
+    if config.issue_tracker == "gitlab":
+        return []
+    if config.issue_tracker != "jira":
+        return [CheckResult("Tracker d'issues", False, "ISSUE_TRACKER doit valoir gitlab ou jira")]
+    missing = [name for name, value in (("JIRA_URL", config.jira_url), ("JIRA_PROJECT", config.jira_project),
+                                        ("JIRA_TOKEN", config.jira_token)) if not value]
+    if missing:
+        return [CheckResult("Jira", False, ", ".join(missing) + " absent")]
+    from .jira_client import JiraClient
+    try:
+        client = JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email)
+    except ValueError as exc:
+        return [CheckResult("Jira", False, str(exc))]
+    results: list[CheckResult] = []
+    spaced = [label for label in statuses.LABELS.all if any(c.isspace() for c in label)]
+    if spaced:
+        results.append(CheckResult("Jira : libellés de statut", False,
+                                   "un label Jira ne peut pas contenir d'espace : " + ", ".join(spaced)))
+    try:
+        me = client._request("get", "/rest/api/2/myself", timeout=10)
+        if me.status_code != 200:
+            return [*results, CheckResult("Token Jira", False, f"HTTP {me.status_code}")]
+        results.append(CheckResult("Token Jira", True, "valide — connecté en tant que " + (me.json().get("displayName") or "?")
+                                   + (" (Cloud)" if client.cloud else " (Data Center)")))
+        proj = client._request("get", "/rest/api/2/project/" + quote(config.jira_project, safe=""), timeout=10)
+        results.append(CheckResult("Projet Jira", proj.status_code == 200,
+                                   config.jira_project if proj.status_code == 200 else f"HTTP {proj.status_code} (clé introuvable ou sans accès)"))
+    except requests.RequestException as exc:
+        results.append(CheckResult("Token Jira", False, f"erreur réseau : {type(exc).__name__}"))
+    return results
+
+
 def check_gitlab_project(config: Config, token_ok: bool) -> CheckResult:
+    if config.issue_tracker == "jira":
+        return CheckResult("Projet GitLab (tasks_project)", True, "non utilisé : issues sur Jira")
     if not token_ok:
         return CheckResult("Projet GitLab (tasks_project)", False, "ignoré (token GitLab invalide)")
     try:
@@ -1376,6 +1412,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.append(token_check)
     results.append(check_gitlab_project(config, token_ok=token_check.ok))
     results.extend(check_github(config))
+    results.extend(check_jira(config))
 
     results.append(check_telegram_bot(config))
     results.append(check_telegram_chat_id(config))

@@ -332,6 +332,12 @@ class Config:
         default_factory=lambda: env_flags.env_bool("ISSUE_PROVENANCE_CHECK", True)
     )
     gitlab_token: str = field(default_factory=lambda: os.environ.get("GITLAB_TOKEN", ""))
+    # Tracker des issues : "gitlab" (défaut) ou "jira" (Cloud ou Data Center). Les statuts restent des labels Jira.
+    issue_tracker: str = field(default_factory=lambda: os.environ.get("ISSUE_TRACKER", "").strip().lower() or "gitlab")
+    jira_url: str = field(default_factory=lambda: os.environ.get("JIRA_URL", "").strip())
+    jira_project: str = field(default_factory=lambda: os.environ.get("JIRA_PROJECT", "").strip())
+    jira_email: str = field(default_factory=lambda: os.environ.get("JIRA_EMAIL", "").strip())
+    jira_token: str = field(default_factory=lambda: os.environ.get("JIRA_TOKEN", ""))
     # Repos de CODE hébergés sur GitHub (sous-ensemble de GITLAB_REPOS, séparés par des virgules) : clone/push et
     # Pull Requests y vont ; les issues et leurs statuts restent sur GitLab. Propriétaire par défaut : GITLAB_NAMESPACE.
     github_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("GITHUB_REPOS", "").split(",") if r.strip()])
@@ -783,6 +789,12 @@ class Config:
         pendant le run, supprimé à la fin propre. Présent au démarrage = run précédent
         tué ; le run suivant l'archive dans l'historique (outcome « interrupted »)."""
         return self.state_root / ".pipeline-run-state.json"
+
+    def issue_url(self, iid: int) -> str:
+        """Lien (markdown) vers l'issue source, selon le tracker."""
+        if self.issue_tracker == "jira":
+            return f"{self.jira_url.rstrip('/')}/browse/{self.jira_project}-{iid}"
+        return f"{self.gitlab_base_url}/{self.tasks_project}/-/issues/{iid}"
 
     def is_github(self, name: str) -> bool:
         return name in self.github_repos

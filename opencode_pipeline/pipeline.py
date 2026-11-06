@@ -69,6 +69,7 @@ from .git_ops import (
 )
 from .forge import ForgeRouter
 from .github_client import GitHubClient
+from .jira_client import JiraClient
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
 from .hardening import write_state_file
 from .issue_trust import author_rejection, filter_issue_provenance, parse_allowlist
@@ -321,8 +322,12 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         gitlab = local_sink
     else:
         gitlab = GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
-        if config.github_repos:
-            gitlab = ForgeRouter(gitlab, GitHubClient(config.github_token, dry_run=config.dry_run), config.github_project_map())
+        if config.github_repos or config.issue_tracker == "jira":
+            jira = (JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email, dry_run=config.dry_run)
+                    if config.issue_tracker == "jira" else None)
+            gitlab = ForgeRouter(
+                gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
+                config.github_project_map(), issues=jira)
     telegram = TelegramClient(
         config.telegram_bot_token, dry_run=config.dry_run,
         max_messages_per_run=config.telegram_max_messages_per_run,

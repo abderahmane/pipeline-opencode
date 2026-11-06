@@ -213,10 +213,12 @@ def check_git_repos(config: Config) -> list[CheckResult]:
 def check_gitlab_readonly(config: Config) -> list[CheckResult]:
     if not config.gitlab_token:
         return [CheckResult("Accès GitLab", False, "GITLAB_TOKEN absent")]
-    if not config.tasks_project.strip():
+    jira = config.issue_tracker == "jira"
+    if not jira and not config.tasks_project.strip():
         return [CheckResult("Accès GitLab", False, "TASKS_PROJECT absent")]
     results = []
-    for label, path in (("GitLab token", "/user"),
+    # Issues sur Jira : le projet de tâches n'est pas un projet GitLab (voir check_jira_readonly).
+    for label, path in (("GitLab token", "/user"),) if jira else (("GitLab token", "/user"),
                          ("GitLab projet", "/projects/" + quote(config.tasks_project, safe=""))):
         try:
             with requests.get(config.gitlab_api_url + path, headers={"PRIVATE-TOKEN": config.gitlab_token},
@@ -227,6 +229,30 @@ def check_gitlab_readonly(config: Config) -> list[CheckResult]:
                 if not ok:
                     break
         except requests.RequestException:
+            results.append(CheckResult(label, False, "connexion/TLS/timeout refusé"))
+            break
+    return results
+
+
+def check_jira_readonly(config: Config) -> list[CheckResult]:
+    """Issues sur Jira : compte du token puis projet, en lecture seule ; aucun corps distant dans les logs."""
+    if not (config.jira_url and config.jira_project and config.jira_token):
+        return [CheckResult("Accès Jira", False, "JIRA_URL, JIRA_PROJECT ou JIRA_TOKEN absent")]
+    try:
+        from .jira_client import JiraClient
+        client = JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email)
+    except ValueError as exc:
+        return [CheckResult("Accès Jira", False, str(exc))]
+    results = []
+    for label, path in (("Jira compte", "/rest/api/2/myself"),
+                         ("Jira projet", "/rest/api/2/project/" + quote(config.jira_project, safe=""))):
+        try:
+            response = client._request("get", path, timeout=(3, 10))
+            ok = response.status_code == 200
+            results.append(CheckResult(label, ok, f"HTTP {response.status_code}"))
+            if not ok:
+                break
+        except Exception:  # noqa: BLE001
             results.append(CheckResult(label, False, "connexion/TLS/timeout refusé"))
             break
     return results
@@ -402,6 +428,8 @@ def startup_checks(config: Config, gitlab_checks: bool = True) -> list[CheckResu
     results.extend(check_git_repos(config))
     if not _failed(results) and gitlab_checks:
         results.extend(check_gitlab_readonly(config))
+        if config.issue_tracker == "jira":
+            results.extend(check_jira_readonly(config))
     # Lot 37 : contrôles de démarrage complémentaires — jamais bloquants, donc en fin de
     # précontrôle (un modèle lent ou un navigateur capricieux ne doit pas refuser le run).
     results.append(check_opencode_version(config))

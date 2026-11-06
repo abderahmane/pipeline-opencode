@@ -43,7 +43,7 @@ _TOKEN_IN_URL_RE = re.compile(r"(oauth2:)[^@]+(@)")
 _GITLAB_TOKEN_RE = re.compile(
     r"\b(?:glpat|gloas|gldt|glrt|glptt|glft|glsoat|glimt|glagent|glcbt|glffct)-[A-Za-z0-9_.-]{8,}"
 )
-_GITHUB_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
+_GITHUB_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ATATT[A-Za-z0-9_=-]{20,})")
 _SECRET_HEADER_RE = re.compile(
     r"(?i)\b((?:private|job)-token\s*:\s*|authorization\s*:\s*(?:bearer|basic)\s+)[^\s'\"]+"
 )
@@ -53,7 +53,7 @@ _SECRET_ASSIGN_RE = re.compile(
 )
 # Valeurs exactes masquées si elles sont présentes dans l'environnement du pipeline.
 _SECRET_VALUE_ENV_VARS = (
-    "GITLAB_TOKEN", "GITHUB_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
+    "GITLAB_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
 )
 _MIN_SECRET_LEN = 8   # en dessous, remplacer la valeur abîmerait du texte ordinaire
 

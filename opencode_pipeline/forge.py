@@ -10,13 +10,15 @@ class ForgeRouter:
     """Se comporte comme le client GitLab ; ne redirige que les cinq appels « code » dont le projet
     (« namespace/repo », clé construite par le pipeline) est déclaré sur GitHub."""
 
-    def __init__(self, gitlab: Any, github: Any, projects: dict[str, str]) -> None:
+    def __init__(self, gitlab: Any, github: Any, projects: dict[str, str], issues: Any = None) -> None:
         self._gitlab = gitlab
         self._github = github
+        self._issues = issues             # tracker d'issues (Jira) ; None : les issues restent sur GitLab
         self._projects = dict(projects)   # « namespace/repo » GitLab -> « propriétaire/repo » GitHub
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._gitlab, name)
+        # Tout ce qui n'est pas un appel « code » : issues, statuts, notes, captures -> tracker (Jira) ou GitLab.
+        return getattr(self._issues if self._issues is not None else self._gitlab, name)
 
     def _pick(self, project: str) -> tuple[Any, str]:
         target = self._projects.get(project)
@@ -25,8 +27,9 @@ class ForgeRouter:
     def list_open_merge_requests(self, project: str, target_branch: str, author_username: str | None = None) -> list[dict] | None:
         client, name = self._pick(project)
         author = author_username
-        if client is self._github and author_username:
-            # Le filtre d'auteur du pipeline est un compte GitLab ; sur GitHub, c'est le compte du token GitHub.
+        if author_username and (client is self._github or self._issues is not None):
+            # Le filtre d'auteur vient du compte du tracker (GitLab, ou Jira) : il faut le compte du token de la
+            # forge qui héberge le code (GitHub, ou GitLab quand les issues sont sur Jira).
             try:
                 author = client.current_username() or None
             except Exception:  # noqa: BLE001 — sans filtre d'auteur : bloque davantage, jamais moins
