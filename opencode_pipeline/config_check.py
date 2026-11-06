@@ -93,6 +93,47 @@ def check_gitlab_token(config: Config) -> CheckResult:
         return CheckResult("Token GitLab", False, f"erreur réseau : {exc}")
 
 
+def check_github(config: Config) -> list[CheckResult]:
+    """Repos de code sur GitHub (GITHUB_REPOS) : déclaration cohérente, token valide, accès en écriture aux dépôts."""
+    if not config.github_repos:
+        return []
+    from .github_client import GITHUB_API_URL, valid_project
+    results: list[CheckResult] = []
+    unknown = [r for r in config.github_repos if r not in config.repo_names()]
+    if unknown:
+        results.append(CheckResult("GitHub : GITHUB_REPOS", False,
+                                   "absent de GITLAB_REPOS : " + ", ".join(unknown)))
+    bad = [r for r in config.github_repos if not valid_project(config.github_project(r))]
+    if bad:
+        results.append(CheckResult("GitHub : GITHUB_OWNER", False, "propriétaire/repo invalide : " + ", ".join(bad)))
+    if not config.github_token:
+        results.append(CheckResult("Token GitHub", False, "GITHUB_TOKEN absent (repos GitHub : " + ", ".join(config.github_repos) + ")"))
+        return results
+    headers = {"Authorization": f"Bearer {config.github_token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "opencode-pipeline"}
+    try:
+        resp = requests.get(f"{GITHUB_API_URL}/user", headers=headers, timeout=10, allow_redirects=False)
+        if resp.status_code != 200:
+            results.append(CheckResult("Token GitHub", False, f"HTTP {resp.status_code}"))
+            return results
+        results.append(CheckResult("Token GitHub", True, f"valide — connecté en tant que {resp.json().get('login', '?')}"))
+        for repo in config.github_repos:
+            project = config.github_project(repo)
+            if not valid_project(project):
+                continue
+            r = requests.get(f"{GITHUB_API_URL}/repos/{project}", headers=headers, timeout=10, allow_redirects=False)
+            if r.status_code != 200:
+                results.append(CheckResult(f"GitHub {project}", False, f"HTTP {r.status_code} (dépôt introuvable ou token sans accès)"))
+                continue
+            perms = r.json().get("permissions") or {}
+            can_push = bool(perms.get("push"))
+            results.append(CheckResult(f"GitHub {project}", can_push,
+                                       "accès en écriture" if can_push else "lecture seule : le token doit pouvoir pousser et ouvrir des PR"))
+    except requests.RequestException as exc:
+        results.append(CheckResult("Token GitHub", False, f"erreur réseau : {type(exc).__name__}"))
+    return results
+
+
 def check_gitlab_project(config: Config, token_ok: bool) -> CheckResult:
     if not token_ok:
         return CheckResult("Projet GitLab (tasks_project)", False, "ignoré (token GitLab invalide)")
@@ -575,8 +616,10 @@ def check_repos_are_git(config: Config) -> list[CheckResult]:
     sur GitLab si un token est configuré (git ls-remote, token hors ligne de commande),
     sinon dans les références locales."""
     results = []
-    env = _git_auth_env(config.gitlab_token, config.gitlab_base_url) if config.gitlab_token else None
     for repo in config.repos:
+        remote_ns, remote_token, remote_url = config.code_remote(repo.name)
+        forge = "GitHub" if config.is_github(repo.name) else "GitLab"
+        env = _git_auth_env(remote_token, remote_url) if remote_token else None
         repo_dir = config.data_dir / repo.name
         if not repo_dir.is_dir():
             continue  # déjà signalé par check_repos_present
@@ -593,14 +636,14 @@ def check_repos_are_git(config: Config) -> list[CheckResult]:
                         cwd=repo_dir, may_fail=True)
             results.append(CheckResult(
                 label, local.ok,
-                "vérifiée en local seulement (pas de GITLAB_TOKEN)" if local.ok
-                else f"origin/{branch} introuvable en local (et pas de GITLAB_TOKEN pour vérifier le remote)",
+                f"vérifiée en local seulement (pas de {forge.upper()}_TOKEN)" if local.ok
+                else f"origin/{branch} introuvable en local (et pas de {forge.upper()}_TOKEN pour vérifier le remote)",
             ))
             continue
-        remote = run([*git, "ls-remote", "--exit-code", "--heads", _remote_url(config.namespace, repo.name, config.gitlab_base_url), branch],
+        remote = run([*git, "ls-remote", "--exit-code", "--heads", _remote_url(remote_ns, repo.name, remote_url), branch],
                      cwd=repo_dir, env=env, may_fail=True, timeout=30)
         if remote.ok:
-            results.append(CheckResult(label, True, "accessible sur GitLab"))
+            results.append(CheckResult(label, True, f"accessible sur {forge}"))
         elif not remote.stderr.strip():
             results.append(CheckResult(label, False, f"la branche '{branch}' n'existe pas sur le remote (GIT_DEFAULT_BRANCH / GITLAB_REPOS ?)"))
         else:
@@ -1332,6 +1375,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     token_check = check_gitlab_token(config)
     results.append(token_check)
     results.append(check_gitlab_project(config, token_ok=token_check.ok))
+    results.extend(check_github(config))
 
     results.append(check_telegram_bot(config))
     results.append(check_telegram_chat_id(config))

@@ -46,7 +46,7 @@ from pathlib import Path
 from . import env_flags
 
 # Variables d'environnement que l'IA et les tests n'ont aucune raison de voir.
-SECRET_ENV_VARS = ("GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "LOG_VIEWER_PASSWORD")
+SECRET_ENV_VARS = ("GITLAB_TOKEN", "GITHUB_TOKEN", "TELEGRAM_BOT_TOKEN", "LOG_VIEWER_PASSWORD")
 # Lot 1 : secrets internes, retirés eux aussi de l'environnement non fiable. Pas dans SECRET_ENV_VARS :
 # le service agent possède légitimement AGENT_RUNNER_TOKEN (et refuse de démarrer avec les autres).
 INTERNAL_SECRET_ENV_VARS = ("AGENT_RUNNER_TOKEN", "PIPELINE_GIT_TOKEN")

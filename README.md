@@ -755,6 +755,9 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
 | `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
+| `GITHUB_REPOS` | _(vide)_ | Repos de `GITLAB_REPOS` dont le code est sur GitHub.com (clone/push et Pull Requests) ; les issues et statuts restent sur GitLab. Voir « Repos de code sur GitHub » |
+| `GITHUB_OWNER` | `GITLAB_NAMESPACE` | Propriétaire GitHub des dépôts de `GITHUB_REPOS` |
+| `GITHUB_TOKEN` | _(vide)_ | Token GitHub (fine-grained : Contents + Pull requests en lecture/écriture, limité aux dépôts). Secret : retiré de l'environnement de l'IA et des tests |
 | `NODE_EXTRA_CHECKS` | _(vide)_ | Scripts npm lancés après `npm test` pour les repos `node`/`angular` (ex. `lint,build`, 5 au plus). Script absent du `package.json` : ignoré ; échec : la MR n'est pas créée |
 | `GIT_DEFAULT_BRANCH` | `main` | Branche de base (pull/merge) et cible des MR, quand `GITLAB_REPOS` n'en précise pas |
 | `ALLOWED_AUTHORS` | *(vide = aucun filtre)* | Comptes GitLab (séparés par des virgules) dont les issues peuvent déclencher l'IA — voir « Sécurité » |
@@ -6375,3 +6378,16 @@ configurations documentées acceptées). Une assertion du lot 29 est adaptée au
 `check_security_profile` ne déclare plus le réseau « filtré » sur le seul drapeau —
 c'est le point 7 du cahier des charges (ne pas prétendre qu'une restriction est active
 si l'environnement ne la fournit pas).
+
+
+## Repos de code sur GitHub
+
+Les issues et leurs statuts (`status::todo`, etc.) restent sur GitLab ; seul le **code** d'un repo peut vivre sur GitHub.com.
+
+1. Clone le dépôt GitHub dans `DATA_DIR` (comme les autres repos) et déclare-le dans `GITLAB_REPOS` (`web:react`), avec son label `repo::web` sur les issues.
+2. Dans `.env` : `GITHUB_REPOS=web`, `GITHUB_OWNER=<compte ou organisation>` et `GITHUB_TOKEN=<token>` (fine-grained, limité à ces dépôts, droits *Contents* et *Pull requests* en lecture/écriture). Le token n'est jamais transmis à l'IA ni aux tests.
+3. `--check-config` vérifie la cohérence, la validité du token et l'accès en écriture à chaque dépôt.
+
+Le pipeline pousse la branche sur GitHub, ouvre une **Pull Request** (brouillon si `MR_DRAFT`) et y poste les notes de revue ; une PR déjà ouverte pour la branche est réutilisée, jamais dupliquée. Les repos absents de `GITHUB_REPOS` restent sur GitLab, sans changement.
+
+Limites : GitHub Enterprise n'est pas géré ; la suppression de la branche à la fusion se règle dans le dépôt GitHub (« Automatically delete head branches ») ; les workflows n8n de revue, fusion et promotion lisent des MR GitLab et doivent être adaptés pour les PR GitHub.

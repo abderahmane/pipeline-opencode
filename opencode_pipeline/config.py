@@ -332,6 +332,11 @@ class Config:
         default_factory=lambda: env_flags.env_bool("ISSUE_PROVENANCE_CHECK", True)
     )
     gitlab_token: str = field(default_factory=lambda: os.environ.get("GITLAB_TOKEN", ""))
+    # Repos de CODE hébergés sur GitHub (sous-ensemble de GITLAB_REPOS, séparés par des virgules) : clone/push et
+    # Pull Requests y vont ; les issues et leurs statuts restent sur GitLab. Propriétaire par défaut : GITLAB_NAMESPACE.
+    github_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("GITHUB_REPOS", "").split(",") if r.strip()])
+    github_owner: str = field(default_factory=lambda: os.environ.get("GITHUB_OWNER", "").strip())
+    github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))
     # Branche de base (checkout/pull/merge) et cible des MR, sauf si GITLAB_REPOS en précise une.
     default_branch: str = field(
         default_factory=lambda: os.environ.get("GIT_DEFAULT_BRANCH", "").strip() or "main"
@@ -778,6 +783,23 @@ class Config:
         pendant le run, supprimé à la fin propre. Présent au démarrage = run précédent
         tué ; le run suivant l'archive dans l'historique (outcome « interrupted »)."""
         return self.state_root / ".pipeline-run-state.json"
+
+    def is_github(self, name: str) -> bool:
+        return name in self.github_repos
+
+    def github_project(self, name: str) -> str:
+        """« propriétaire/repo » GitHub d'un repo déclaré dans GITHUB_REPOS."""
+        return f"{self.github_owner or self.namespace}/{name}"
+
+    def github_project_map(self) -> dict[str, str]:
+        """« namespace/repo » (clé interne du pipeline) -> « propriétaire/repo » GitHub."""
+        return {f"{self.namespace}/{name}": self.github_project(name) for name in self.github_repos}
+
+    def code_remote(self, name: str) -> tuple[str, str, str]:
+        """(namespace, token, URL de base) du remote git du repo : GitHub ou GitLab selon GITHUB_REPOS."""
+        if self.is_github(name):
+            return (self.github_owner or self.namespace, self.github_token, "https://github.com")
+        return (self.namespace, self.gitlab_token, self.gitlab_base_url)
 
     def repo_names(self) -> list[str]:
         return [r.name for r in self.repos]

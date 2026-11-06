@@ -67,6 +67,8 @@ from .git_ops import (
     validate_branch_name,
     write_local_patch,
 )
+from .forge import ForgeRouter
+from .github_client import GitHubClient
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
 from .hardening import write_state_file
 from .issue_trust import author_rejection, filter_issue_provenance, parse_allowlist
@@ -123,7 +125,7 @@ logger = logging.getLogger(__name__)
 # substitue au client GitLab (même surface de méthodes, retours enregistrés
 # localement, aucun appel distant). L'alias documente cette injection : le chemin
 # GitLab pur (défaut) ne voit QUE GitLabClient, à l'identique d'avant.
-GitlabSink = GitLabClient | LocalDelivery
+GitlabSink = GitLabClient | LocalDelivery | ForgeRouter
 
 
 def _safe(action_label: str, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -319,6 +321,8 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         gitlab = local_sink
     else:
         gitlab = GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
+        if config.github_repos:
+            gitlab = ForgeRouter(gitlab, GitHubClient(config.github_token, dry_run=config.dry_run), config.github_project_map())
     telegram = TelegramClient(
         config.telegram_bot_token, dry_run=config.dry_run,
         max_messages_per_run=config.telegram_max_messages_per_run,
@@ -849,9 +853,10 @@ def _create_branches(
             logger.error("Branche non préparée sur %r : %s", repo_name[:80], problem)
             continue
         repo_dir = config.data_dir / repo_name
+        remote_ns, remote_token, remote_url = config.code_remote(repo_name)
         result = create_or_checkout_branch(
-            repo_dir, branch_name, config.namespace, repo_name, config.gitlab_token,
-            base_branch=config.target_branch(repo_name), timeout=config.git_timeout_sec, gitlab_url=config.gitlab_base_url,
+            repo_dir, branch_name, remote_ns, repo_name, remote_token,
+            base_branch=config.target_branch(repo_name), timeout=config.git_timeout_sec, gitlab_url=remote_url,
             **({"start_from_remote": True} if start_from_remote else {}),
         )
         if result.ok:
@@ -2158,10 +2163,11 @@ def _test_commit_push(
             detail="issues=" + (",".join(str(m["row_number"]) for m in matches) or "(aucune)"),
         )
         try:
+            remote_ns, remote_token, remote_url = config.code_remote(repo_name)
             push_result = commit_and_push(
-                repo_dir, branch_name, commit_desc, config.namespace, repo_name, config.gitlab_token,
+                repo_dir, branch_name, commit_desc, remote_ns, repo_name, remote_token,
                 dry_run=config.dry_run, conventional=conventional_commit, timeout=config.git_timeout_sec,
-                gitlab_url=config.gitlab_base_url, expected_tree=expected_tree,
+                gitlab_url=remote_url, expected_tree=expected_tree,
                 push=not isinstance(gitlab, LocalDelivery),
             )
         except PublicationMismatch as exc:
