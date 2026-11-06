@@ -754,7 +754,8 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `TELEGRAM_CHAT_ID` | — | Chat où envoyer les notifications (vide = envoi désactivé) |
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
-| `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs`) |
+| `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
+| `NODE_EXTRA_CHECKS` | _(vide)_ | Scripts npm lancés après `npm test` pour les repos `node`/`angular` (ex. `lint,build`, 5 au plus). Script absent du `package.json` : ignoré ; échec : la MR n'est pas créée |
 | `GIT_DEFAULT_BRANCH` | `main` | Branche de base (pull/merge) et cible des MR, quand `GITLAB_REPOS` n'en précise pas |
 | `ALLOWED_AUTHORS` | *(vide = aucun filtre)* | Comptes GitLab (séparés par des virgules) dont les issues peuvent déclencher l'IA — voir « Sécurité » |
 | `SECURITY_PROFILE` | `dev` | Profil de sécurité : `dev` (protections affichées, non imposées), `test` (exige `DRY_RUN=true`), `production` (protections obligatoires vérifiées au démarrage, refus sinon) |

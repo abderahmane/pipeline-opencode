@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -162,6 +163,59 @@ _MISSING_MODULE_RE = re.compile(r"Cannot find module|MODULE_NOT_FOUND|ERR_MODULE
 _HEALED: set[str] = set()   # repos déjà réparés dans CE processus (un run) : une seule réparation par repo
 
 
+_EXTRA_CHECK_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,39}")
+_EXTRA_CHECKS_MAX = 5
+
+
+def node_extra_checks() -> list[str]:
+    """Scripts npm lancés APRÈS `npm test` (NODE_EXTRA_CHECKS="lint,build", vide par défaut).
+
+    Un script absent du package.json est ignoré (le même réglage sert des repos différents) ; un nom qui n'est pas
+    un nom de script simple est refusé, et la liste est bornée : la valeur ne devient jamais une ligne de commande."""
+    names: list[str] = []
+    for part in os.environ.get("NODE_EXTRA_CHECKS", "").split(","):
+        name = part.strip()
+        if not name:
+            continue
+        if not _EXTRA_CHECK_RE.fullmatch(name):
+            logger.warning("[tests] NODE_EXTRA_CHECKS : nom %r invalide, ignoré", name)
+            continue
+        if name not in names:
+            names.append(name)
+    return names[:_EXTRA_CHECKS_MAX]
+
+
+def _package_scripts(repo_dir: Path) -> set[str]:
+    try:
+        data = json.loads((repo_dir / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    return set(scripts) if isinstance(scripts, dict) else set()
+
+
+def _run_extra_checks(repo_dir: Path, timeout: float) -> CmdResult | None:
+    """None si tout passe (ou rien à lancer) ; sinon le résultat du premier script en échec, préfixé de son nom."""
+    wanted = node_extra_checks()
+    if not wanted:
+        return None
+    available = _package_scripts(repo_dir)
+    for name in wanted:
+        if name not in available:
+            logger.info("[tests] script npm %r absent du package.json de %s : ignoré", name, repo_dir.name)
+            continue
+        result = run(["npm", "run", name], cwd=repo_dir, timeout=timeout, env=untrusted_env())
+        if not result.ok:
+            logger.error("[tests] npm run %s : ÉCHEC sur %s", name, repo_dir.name)
+            return CmdResult(
+                result.exit_code, result.stdout,
+                f"« npm run {name} » en échec — les tests passent mais cette vérification doit aussi réussir :\n"
+                + (result.stderr or ""),
+            )
+        logger.info("[tests] npm run %s : SUCCÈS sur %s", name, repo_dir.name)
+    return None
+
+
 def _node_test_command(repo_type: str) -> list[str]:
     if repo_type == "angular":
         return ["npm", "test", "--", "--watch=false", f"--browsers={angular_test_browser()}"]
@@ -314,6 +368,10 @@ def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
                     result = _install_failure(failure)
                 else:
                     result = run(command, cwd=repo_dir, timeout=timeout, env=untrusted_env())
+            if result.ok:
+                extra = _run_extra_checks(repo_dir, timeout)
+                if extra is not None:
+                    result = extra
     elif repo_type == "spring":
         # Lot 73 (constat opérateur, « déduit, non testé dans Docker ») : en mode agent,
         # mvn tourne dans le conteneur agent — un fichier de settings écrit dans le /tmp

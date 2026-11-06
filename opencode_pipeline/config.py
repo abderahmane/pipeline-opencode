@@ -20,8 +20,16 @@ from .run_logs import DEFAULT_LOG_BASE_URL, normalize_log_base_url
 @dataclass(frozen=True)
 class RepoConfig:
     name: str
-    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'docs'
+    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'docs' (react, vue… sont ramenés à 'node')
     branch: str | None = None  # branche cible ; None -> Config.default_branch
+
+
+# Frameworks JavaScript qui se testent comme « node » (npm ci puis npm test) : GITLAB_REPOS="app:react" équivaut à
+# "app:node". Le nom exact (minuscules) est requis, comme pour les autres types.
+REPO_TYPE_ALIASES: dict[str, str] = {
+    "react": "node", "vue": "node", "svelte": "node", "next": "node", "nextjs": "node", "nuxt": "node",
+    "vite": "node", "nest": "node", "nestjs": "node", "express": "node",
+}
 
 
 def _parse_repos(raw: str | None) -> list[RepoConfig]:
@@ -41,7 +49,7 @@ def _parse_repos(raw: str | None) -> list[RepoConfig]:
         parts = [p.strip() for p in item.split(":")]
         if len(parts) not in (2, 3) or not all(parts):
             raise ValueError(f"GITLAB_REPOS : entrée invalide {item.strip()!r} (attendu nom:type ou nom:type:branche)")
-        repos.append(RepoConfig(parts[0], parts[1], parts[2] if len(parts) == 3 else None))
+        repos.append(RepoConfig(parts[0], REPO_TYPE_ALIASES.get(parts[1], parts[1]), parts[2] if len(parts) == 3 else None))
     names = [r.name for r in repos]
     if not repos or len(set(names)) != len(names):
         raise ValueError(f"GITLAB_REPOS : liste vide ou repo en double ({raw!r})")
