@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    acceptance,
     autocorrect,
     budgets,
     costs,
@@ -672,6 +673,7 @@ def _run_pipeline_locked(
             "row_number": t["row_number"],
             "repos": [r.strip() for r in (t["Repo"] or "").split(",") if r.strip()],
             "description": (t["Description"] or t["Prompt"])[:300],
+            "criteres": list(t.get("Criteres") or []),
         }
         for t in batch
     ]
@@ -789,6 +791,7 @@ def _send_run_summary(
         "no_changes": "➖ aucun changement",
         "tests_failed": "❌ tests échoués",
         "tests_env_failed": "🧩 panne d'environnement (tests non exécutés, pas d'auto-correction)",
+        "acceptance_failed": "❌ Critères d'acceptation non validés",
         "task_e2e_failed": "❌ E2E de tâche : test(s) en échec",
         "task_e2e_unavailable": "⚠️ E2E de tâche non exécuté",
         "tests_oom": "🧠 tests tués faute de mémoire (OOM)",
@@ -1129,6 +1132,8 @@ def _run_tasks(
                                              repo=repo_name, issue=row, phase="task")
             prompt = _repo_scoped_prompt(task["Prompt"], repo_name, repo_names) if multi else task["Prompt"]
             prompt = augment_task_prompt(prompt, config, config.repo_type(repo_name), row)
+            if config.acceptance_enabled:
+                prompt += acceptance.prompt_block(task.get("Criteres"))
             if resume or task.get("StartBranch"):
                 # Lot 32 : en mode reprise, l'IA reçoit le travail déjà présent
                 # sur la branche (commits + diff résumé) pour CONTINUER, pas
@@ -1876,12 +1881,15 @@ def _test_commit_push(
             _empreintes.append(snapshot_tree(repo))
             return run_tests(repo, rt, timeout)
 
-        autocorrect = _test_with_autocorrect(
-            config, repo_name, repo_dir, repo_type,
-            task_budgets=[task_budgets[m["row_number"]] for m in matches
-                          if task_budgets and m["row_number"] in task_budgets] or None,
-            run_tests_exec=_run_tests_capturant,
-        )
+        repo_task_budgets = [task_budgets[m["row_number"]] for m in matches
+                             if task_budgets and m["row_number"] in task_budgets] or None
+
+        def _lancer_tests_et_corrections(_budgets: list[budgets.TaskBudget] | None = repo_task_budgets,
+                                         _rn: str = repo_name, _rd: Path = repo_dir, _rt: str | None = repo_type,
+                                         _exec: Callable[..., CmdResult] = _run_tests_capturant) -> AutocorrectOutcome:
+            return _test_with_autocorrect(config, _rn, _rd, _rt, task_budgets=_budgets, run_tests_exec=_exec)
+
+        autocorrect = _lancer_tests_et_corrections()
         result = autocorrect.result
         fix_attempts = autocorrect.attempts
         modified_tests = autocorrect.modified_tests
@@ -1969,6 +1977,43 @@ def _test_commit_push(
                 )
             repo_results.append({"repo_name": repo_name, "status": "tests_failed", "mr_url": None, "fix_attempts": fix_attempts, "modified_tests": [c.path for c in modified_tests]})
             continue
+
+        # Critères d'acceptation : tests verts -> passe IA en lecture seule (corrections bornées) AVANT e2e et commit.
+        criteria = acceptance.criteria_of(matches) if config.acceptance_enabled else []
+        if criteria:
+            gate = acceptance.run_gate(
+                config, repo_name, repo_dir, criteria,
+                run_agent=_run_task_guarded, snapshot_tree=snapshot_tree,
+                base_tree=(baselines or {}).get(repo_name),
+                tests_summary=acceptance.summary_for_prompt(result.stdout, result.stderr),
+                retest=_lancer_tests_et_corrections, task_budgets=repo_task_budgets,
+            )
+            if gate.outcome is not None:
+                result = gate.outcome.result
+                fix_attempts += gate.outcome.attempts
+                modified_tests = gate.outcome.modified_tests or modified_tests
+            for match in matches:
+                if not match.get("criteres"):
+                    continue
+                report = acceptance.report_for_row(match["row_number"], repo_name, gate)
+                if gate.ok:
+                    _safe("Poster note critères", gitlab.post_note, config.tasks_project, match["row_number"], report)
+                else:
+                    _mark_task_error(config, gitlab, match["row_number"],
+                                     report + "\n\nRien n'a été poussé. Corrige l'issue ou le code puis remets `status::todo`.")
+            if not gate.ok:
+                for match in matches:
+                    if not match.get("criteres"):
+                        _mark_task_error(config, gitlab, match["row_number"],
+                                         f"❌ **Non poussé** : les critères d'acceptation d'une autre issue du lot "
+                                         f"bloquent `{repo_name}`. Remets `status::todo` pour relancer.")
+                _safe("Notification Telegram", telegram.send_message, config.telegram_chat_id,
+                      f"❌ *Critères d'acceptation non validés* sur `{repo_name}` — rien n'a été poussé.\n"
+                      f"Branche : `{branch_name}`\n{gate.reason}")
+                repo_results.append({"repo_name": repo_name, "status": "acceptance_failed", "mr_url": None,
+                                     "fix_attempts": fix_attempts,
+                                     "modified_tests": [c.path for c in modified_tests]})
+                continue
 
         if enabled_for(config, repo_type):
             e2e_result = (CmdResult(2, "", e2e_problem) if e2e_problem

@@ -178,6 +178,7 @@ def load_task_file(config: Config, raw_path: str | Path,
 
     from .gitlab_client import (
         _extract_section,  # réutilisée telle quelle (pas de déplacement)
+        extract_acceptance_criteria,
     )
     description = _extract_section(body, "Description")
     if not description and body.strip():
@@ -193,6 +194,7 @@ def load_task_file(config: Config, raw_path: str | Path,
         "Description": description,
         "Prompt": prompt,
         "Author": _TASK_FILE_AUTHOR,
+        **({"Criteres": extract_acceptance_criteria(body)} if extract_acceptance_criteria(body) else {}),
     }
     logger.info("[TÂCHE FICHIER] %s acceptée : repos=%s, groupe=%r", task_id, repos, groupe)
     return task

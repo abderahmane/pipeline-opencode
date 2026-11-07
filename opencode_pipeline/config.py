@@ -580,6 +580,29 @@ class Config:
         default_factory=lambda: os.environ.get("ECC_MODEL_BUILD_FIX", "").strip() or None
     )
 
+    # --- Critères d'acceptation (section « ## Critères d'acceptation » de l'issue) ---
+    # Tests verts -> passe IA en lecture seule qui juge chaque critère ; critère non satisfait -> correction
+    # automatique (ACCEPTANCE_FIX_MAX_ATTEMPTS) puis, s'il en reste, aucun commit. Sans critères : aucun effet.
+    acceptance_enabled: bool = field(
+        default_factory=lambda: env_flags.env_bool("ACCEPTANCE_ENABLED", True)
+    )
+    acceptance_fix_max_attempts: int = field(
+        default_factory=lambda: max(0, int(os.environ.get("ACCEPTANCE_FIX_MAX_ATTEMPTS", "1")))
+    )
+    # true : un critère « unverifiable » bloque aussi le commit (par défaut il est seulement signalé).
+    acceptance_strict: bool = field(
+        default_factory=lambda: env_flags.env_bool("ACCEPTANCE_STRICT", False)
+    )
+    acceptance_timeout_sec: int = field(
+        default_factory=lambda: int(os.environ.get("ACCEPTANCE_TIMEOUT_SEC", "600"))
+    )
+    # Vide = MODEL_DEV.
+    model_acceptance: str = field(
+        default_factory=lambda: os.environ.get("ACCEPTANCE_MODEL")
+        or os.environ.get("MODEL_DEV")
+        or "glm-flash/glm-5.3-flash"
+    )
+
     # /build-fix d'ECC (agent build-error-resolver) pour l'auto-correction des repos node/angular.
     # Si la commande échoue, la tentative est rejouée avec le prompt de correction MODEL_FIX.
     ecc_build_fix_enabled: bool = field(

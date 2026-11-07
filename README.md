@@ -6408,3 +6408,36 @@ Avec `ISSUE_TRACKER=jira`, les issues viennent d'un projet Jira (Cloud ou Data C
 - `--check-config` contrôle la configuration, le compte et le projet.
 
 Limites : un seul projet Jira ; pas de champ « jalon » (le groupe d'une tâche est vide) ; les workflows n8n (revue, fusion, promotion) lisent des issues GitLab et doivent être adaptés pour lire les labels Jira.
+
+## Critères d'acceptation
+
+Une issue (GitLab, GitHub ou Jira) peut contenir, dans sa description, une section `## Critères d'acceptation` (ou `## Acceptance criteria`) : une puce ou une case à cocher par critère (20 critères max, 500 caractères chacun).
+
+```
+## Description
+…
+## Critères d'acceptation
+- [ ] Le bouton est désactivé tant que le formulaire est vide
+- [ ] Un test couvre le cas d'un formulaire vide
+## Prompt
+…
+```
+
+Fonctionnement :
+
+1. Les critères sont ajoutés au prompt de développement : l'IA sait ce qui sera vérifié.
+2. Quand les tests d'un repo sont verts, et avant l'E2E de tâche et le commit, une passe IA **en lecture seule** juge chaque critère sur le code réel (diff + tests) : `met` (avec preuve fichier:ligne), `unmet` ou `unverifiable` (non jugeable par lecture du code).
+3. Un critère `unmet` déclenche `ACCEPTANCE_FIX_MAX_ATTEMPTS` correction(s) (modèle `MODEL_FIX`), puis les tests et un nouveau jugement.
+4. S'il reste un critère non satisfait, rien n'est poussé : l'issue passe en `status::error` avec un tableau critère par critère, et un message Telegram est envoyé. Sinon une note « ✅ Critères validés » (avec les preuves) est postée.
+
+Garde-fous : échec fermé (verdict illisible, critère absent du verdict, ou dépôt modifié par la passe de vérification = pas de commit) ; un `met` sans preuve est rétrogradé en `unverifiable` ; les critères, le code et le diff sont traités comme des données non fiables ; les appels passent par `_run_task_guarded` et sont comptés dans le budget de la tâche (action `acceptance`).
+
+| Variable | Rôle |
+|---|---|
+| `ACCEPTANCE_ENABLED` (`true`) | `false` ignore les critères (ni prompt, ni vérification) |
+| `ACCEPTANCE_FIX_MAX_ATTEMPTS` (`1`) | Corrections après un critère non satisfait (0 = bloquer directement) |
+| `ACCEPTANCE_STRICT` (`false`) | `true` : un critère `unverifiable` bloque aussi le commit (sinon il est seulement signalé) |
+| `ACCEPTANCE_TIMEOUT_SEC` (`600`) | Timeout d'une passe de vérification |
+| `ACCEPTANCE_MODEL` (vide) | Modèle de la vérification ; vide = `MODEL_DEV` |
+
+Limites : sur une issue multi-repos, chaque critère est jugé dans chaque repo touché (un critère qui concerne un autre repo est en principe classé `unverifiable`, donc bloquant seulement avec `ACCEPTANCE_STRICT=true`). Une issue sans section se comporte exactement comme avant.

@@ -659,16 +659,45 @@ class GitLabClient:
 # Une section s'arrête uniquement au prochain titre CONNU (Description/Prompt),
 # pas à n'importe quel "## ..." : un prompt qui contient lui-même des titres
 # markdown ("## Contraintes", "## Tests"...) ne doit pas être tronqué en silence.
-_KNOWN_SECTIONS = ("Description", "Prompt")
+# Section des critères d'acceptation : « ## Critères d'acceptation » (ou « Acceptance criteria »), à côté de
+# Description et Prompt. Motif (pas un nom fixe) : apostrophe droite ou typographique, accent facultatif.
+ACCEPTANCE_SECTION = r"Crit[èe]res\s+d['\u2019]acceptation|Acceptance\s+criteria"
+_KNOWN_SECTIONS = ("Description", "Prompt", "(?:" + ACCEPTANCE_SECTION + ")")
 _SECTION_RE = (
     "##\\s*{name}\\s*\\n([\\s\\S]*?)"
     "(?=\\n##\\s+(?:" + "|".join(_KNOWN_SECTIONS) + ")\\s*(?:\\n|$)|$)"
 )
 
 
-def _extract_section(body: str, name: str) -> str:
-    match = re.search(_SECTION_RE.format(name=re.escape(name)), body, re.IGNORECASE)
+def _extract_section_pattern(body: str, name_pattern: str) -> str:
+    match = re.search(_SECTION_RE.format(name=f"(?:{name_pattern})"), body, re.IGNORECASE)
     return match.group(1).strip() if match else ""
+
+
+def _extract_section(body: str, name: str) -> str:
+    return _extract_section_pattern(body, re.escape(name))
+
+
+_CRITERION_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|#)\s+(?:\[[ xX]?\]\s*)?(.*\S)\s*$")
+_MAX_CRITERIA = 20
+_MAX_CRITERION_CHARS = 500
+
+
+def extract_acceptance_criteria(body: str) -> list[str]:
+    """Critères d'acceptation d'une issue : une puce, un numéro ou une case à cocher par critère (« - [ ] … »).
+    Sans puces, chaque ligne non vide en est un. Au plus 20 critères de 500 caractères (le reste est coupé)."""
+    section = _extract_section_pattern(body or "", ACCEPTANCE_SECTION)
+    criteria: list[str] = []
+    for line in section.splitlines():
+        if not line.strip():
+            continue
+        match = _CRITERION_LINE_RE.match(line)
+        text = match.group(1) if match else line.strip()
+        if match is None and criteria and line[:1] in " \t":
+            criteria[-1] = (criteria[-1] + " " + text)[:_MAX_CRITERION_CHARS]   # ligne de continuation indentée
+            continue
+        criteria.append(text[:_MAX_CRITERION_CHARS])
+    return criteria[:_MAX_CRITERIA]
 
 
 # Branche de départ (optionnelle) : une ligne « Branche de départ : feat_xxx » (ou « start_branch: feat_xxx »)
@@ -725,6 +754,7 @@ def issue_to_task(issue: dict) -> dict | None:
         # exécuté, pas sur celui chargé quelques minutes plus tôt.
         "TextFingerprint": issue_text_fingerprint(issue),
         **({"StartBranch": extract_start_branch(body)} if extract_start_branch(body) else {}),
+        **({"Criteres": extract_acceptance_criteria(body)} if extract_acceptance_criteria(body) else {}),
         **({"AuthorId": author_obj["id"]} if author_obj.get("id") is not None else {}),
         **({"AuthorState": author_obj["state"]} if author_obj.get("state") else {}),
     }
