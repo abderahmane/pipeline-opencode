@@ -6441,3 +6441,18 @@ Garde-fous : échec fermé (verdict illisible, critère absent du verdict, ou d�
 | `ACCEPTANCE_MODEL` (vide) | Modèle de la vérification ; vide = `MODEL_DEV` |
 
 Limites : sur une issue multi-repos, chaque critère est jugé dans chaque repo touché (un critère qui concerne un autre repo est en principe classé `unverifiable`, donc bloquant seulement avec `ACCEPTANCE_STRICT=true`). Une issue sans section se comporte exactement comme avant.
+
+## `--task-file ... --publish` : tâche fichier avec push et MR/PR
+
+Par défaut, `--task-file` fait une livraison locale (commit + patch, aucun push). Avec `--publish`, la même tâche est **poussée et publiée** :
+
+```bash
+python3 main.py --task-file taches/api-node.md --publish
+```
+
+- La branche est poussée sur la forge du repo et la **MR (GitLab) ou la PR (GitHub, repos de `GITHUB_REPOS`)** est ouverte, avec la même description, le même contrôle de publication et les mêmes garde-fous que pour une issue.
+- Les retours d'issue (bilan des tests, revues, critères d'acceptation, E2E, lien de la MR/PR) restent dans `results/<id>/report.md` : **aucun tracker d'issues n'est contacté** (ni GitLab, ni Jira).
+- Jetons exigés selon les repos de la tâche : `GITHUB_TOKEN` pour un repo de `GITHUB_REPOS`, `GITLAB_TOKEN` sinon. Un jeton manquant refuse le run (code 1) avant tout démarrage d'agent.
+- Le dépôt doit toujours être déjà cloné ; `DRY_RUN=true` reste le moyen d'essayer sans rien pousser.
+- `--publish` sans `--task-file` est refusé. Sans `--publish`, le comportement est inchangé.
+- Les tâches d'un même fichier ne se voient pas entre elles : chacune part de la branche cible, donc fusionner la MR/PR avant de lancer une tâche qui en dépend.

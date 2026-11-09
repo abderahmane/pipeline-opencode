@@ -14,6 +14,10 @@ Usage :
                                  # aucun appel au client GitLab ; résultats dans
                                  # results/<id>/ (rapport + patch). GITLAB_TOKEN n'est
                                  # pas exigé si les dépôts sont déjà clonés.
+  python3 main.py --task-file CHEMIN --publish
+                                 # même tâche fichier, mais la branche est POUSSÉE et la MR
+                                 # (GitLab) ou la PR (GitHub) OUVERTE ; notes et statuts
+                                 # restent dans results/<id>/report.md (aucun tracker contacté)
   python3 main.py --task-file CHEMIN --repo NOM
                                  # mêmes règles ; fournit le(s) repo(s) quand l'en-tête
                                  # du fichier n'en indique pas (répétable)
@@ -81,6 +85,12 @@ def parse_args() -> argparse.Namespace:
              "répertoire courant ou TASKS_DIR, repos configurés et clonés). Lot interne 49.",
     )
     parser.add_argument(
+        "--publish", action="store_true",
+        help="Avec --task-file : au lieu de la livraison locale, pousse la branche et ouvre la MR (GitLab) ou la PR "
+             "(GitHub, repos de GITHUB_REPOS). Les notes et statuts restent dans results/<id>/report.md "
+             "(aucun tracker d'issues contacté). Exige GITLAB_TOKEN / GITHUB_TOKEN selon les repos de la tâche.",
+    )
+    parser.add_argument(
         "--repo", action="append", default=None, metavar="NOM",
         help="Avec --task-file : repo visé quand l'en-tête du fichier n'en indique pas "
              "(répétable : --repo a --repo b).",
@@ -101,6 +111,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.resume and args.issue is None:
         parser.error("--resume nécessite --issue N (l'issue à reprendre)")
+    if args.publish and args.task_file is None:
+        parser.error("--publish nécessite --task-file (tâche décrite par un fichier)")
     if args.task_file is not None:
         conflits = [nom for nom, actif in (
             ("--issue", args.issue is not None),
@@ -285,11 +297,21 @@ def main() -> int:
         except TaskFileError as exc:
             logger.error("Tâche fichier refusée (validation avant tout démarrage) : %s", exc)
             return 5
-        local_sink = LocalDelivery(config, task_id=str(local_task["row_number"]))
+        if args.publish:
+            missing_tokens = sorted({
+                ("GITHUB_TOKEN" if config.is_github(r) else "GITLAB_TOKEN")
+                for r in (x.strip() for x in local_task["Repo"].split(",")) if r and not config.code_remote(r)[1]
+            })
+            if missing_tokens:
+                logger.error("--publish : %s manquant (variable d'environnement) pour les repos de la tâche.",
+                             " et ".join(missing_tokens))
+                return 1
+        local_sink = LocalDelivery(config, task_id=str(local_task["row_number"]), publish=args.publish)
         logger.info(
-            "Tâche fichier acceptée : id=%s, repos=%s — livraison locale "
-            "(aucun push, aucune MR, aucun appel GitLab)",
+            "Tâche fichier acceptée : id=%s, repos=%s — %s",
             local_task["row_number"], local_task["Repo"],
+            "publication : push de la branche et ouverture de la MR/PR (notes dans le rapport local)" if args.publish
+            else "livraison locale (aucun push, aucune MR, aucun appel GitLab)",
         )
 
     logger.info(
@@ -352,7 +374,7 @@ def main() -> int:
         return 0
     if outcome.get("outcome") in ("locked", "no_tasks"):
         return 0
-    ok_statuses = ("mr_created", "no_changes") + (("delivered_local",) if local_task is not None else ())
+    ok_statuses = ("mr_created", "no_changes") + (("delivered_local",) if local_task is not None and not args.publish else ())
     if (outcome.get("outcome") != "completed" or outcome.get("error")
             or outcome.get("tasks_ko", 0) > 0
             or any(r.get("status") not in ok_statuses for r in outcome.get("repo_results", []))):

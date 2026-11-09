@@ -48,9 +48,13 @@ class LocalDelivery:
     local_delivery = True
     dry_run = False
 
-    def __init__(self, config: Config, task_id: str) -> None:
+    def __init__(self, config: Config, task_id: str, publish: bool = False) -> None:
         self.config = config
         self.task_id = task_id
+        # publish=True (`--task-file ... --publish`) : l'adaptateur ne sert plus que de « tracker » local (notes,
+        # statuts, captures -> report.md) ; le code est poussé et la MR/PR ouverte par la forge du repo
+        # (ForgeRouter construit par le pipeline). Les méthodes de code ci-dessous ne sont alors jamais appelées.
+        self.publish = publish
         self.results_dir = config.data_dir / "results" / task_id
         self.entries: list[str] = []        # sections du rapport, ordre d'appel
         self.deliveries: list[dict] = []    # {repo_name, branch, patch}
@@ -196,8 +200,10 @@ class LocalDelivery:
             f"- Tâche : `{self.task_id}`",
             f"- Date : {self._timestamp()}",
             "- Source : fichier de tâche (`--task-file`, auteur `local-file`)",
-            "- Livraison : locale — branche(s) conservée(s) sans push, sans MR, "
-            "aucun appel au client GitLab",
+            ("- Livraison : publication — branche poussée et MR/PR ouverte sur la forge du repo "
+             "(retours d'issue enregistrés ici, aucun tracker contacté)" if self.publish else
+             "- Livraison : locale — branche(s) conservée(s) sans push, sans MR, "
+             "aucun appel au client GitLab"),
             "",
             f"{len(self.deliveries)} livraison(s) : "
             + (", ".join(f"`{d['repo_name']}` → {d['patch']}" for d in self.deliveries) or "aucune")

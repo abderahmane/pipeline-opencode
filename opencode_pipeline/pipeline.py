@@ -302,8 +302,10 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
     if resume and target_issue is not None:
         mode_txt += " (reprise)"
     if local_task is not None:
-        mode_txt += f" (tâche fichier {local_task['row_number']!r}, livraison locale)"
+        mode_txt += (f" (tâche fichier {local_task['row_number']!r}, "
+                     + ("publication push + MR/PR)" if getattr(local_sink, "publish", False) else "livraison locale)"))
     local = local_task is not None
+    publish = local and bool(getattr(local_sink, "publish", False))
     logger.info("========== DÉBUT DU RUN (dry_run=%s%s) ==========", config.dry_run, mode_txt)
     logger.info("[logs] Dossier des logs : %s", run_logs.describe_log(config.log_dir, base_url=config.log_base_url))
     if devmode.enabled():
@@ -316,11 +318,22 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         )
 
     gitlab: GitlabSink
-    if local:
+    if local and not publish:
         # Lot interne 49 (L41-0) : livraison locale — le client GitLab n'est JAMAIS
         # construit (aucun appel distant) ; l'adaptateur enregistre les retours.
         assert local_sink is not None  # garde run_pipeline (local_task/local_sink ensemble)
         gitlab = local_sink
+    elif local:
+        # `--task-file ... --publish` : le CODE (push, branche, MR/PR) passe par la forge du repo ; les retours d'issue
+        # (notes, statuts, captures) restent enregistrés dans report.md — aucun tracker contacté.
+        assert local_task is not None and local_sink is not None
+        task_repos = [r.strip() for r in local_task["Repo"].split(",") if r.strip()]
+        needs_gitlab = any(not config.is_github(r) for r in task_repos)
+        gitlab = ForgeRouter(
+            GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
+            if needs_gitlab else None,
+            GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
+            config.github_project_map(), issues=local_sink)
     else:
         gitlab = GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
         if config.github_repos or config.issue_tracker == "jira":
@@ -350,7 +363,7 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
     # explication dans l'historique), AVANT d'ouvrir le nouvel état de run. Un run
     # refusé par le verrou ne passe jamais ici : la récupération reste sous le verrou,
     # donc ne peut pas entrer en concurrence avec un autre run.
-    attempt_no = _init_run_state(config, gitlab, telegram, target_issue, local=local)
+    attempt_no = _init_run_state(config, gitlab, telegram, target_issue, local=local and not publish)
 
     outcome = _blank_outcome("error")
     stop: dict = {}
