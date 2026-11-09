@@ -407,7 +407,7 @@ Node). La plupart reconstruisent l'image au besoin : après un changement de cod
 | `make run-egress` | Un run du pipeline dans le réseau filtré (reconstruit l'image, démarre le proxy) |
 | `make check-egress` | `--check-config` dans le réseau filtré — sonde le proxy |
 | `make agent-up` | Construit l'image, démarre le proxy **et** le service `agent` (conteneur IA séparé) |
-| `make run-agent` | Un run du pipeline qui délègue opencode, npm et mvn au service `agent` |
+| `make run-agent` | Un run du pipeline qui délègue opencode, npm et mvn au service `agent`. `ARGS="…"` passe des arguments à `main.py` (ex. `make run-agent ARGS="--task-file /data/tasks/api-node.md --publish"`) |
 | `make check-agent` | `--check-config` avec le service `agent` : joignable et sans secret ; lot 97 : refuse aussi un service qui refusera TOUTE commande (filet cgroup absent, contrat `/health` v3) |
 | `make cgroup-setup` | Lot 97 : le geste hôte du filet cgroup en une commande — crée le sous-arbre délégué (`CGROUP_DELEGUE` lu dans l'environnement puis `.env`, défaut `/sys/fs/cgroup/opencode-agent`) et le rend à l'UID du conteneur (`chown 1000:1000`, sudo requis, idempotent) ; à lancer une fois avant le premier `run-agent`, puis vérifier avec `make check-agent`. Lot 98 : honore `PIPELINE_CGROUP_ROOT` (environnement puis `.env`, défaut `/sys/fs/cgroup`) et nomme un hôte sans cgroup v2 — cas cgroup v1 détecté (hiérarchies memory/pids/systemd) — avec la sortie de secours (`PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`) dans le message |
 | `make npm-lock-check` | Recalcule le lockfile npm avec le vrai npm (comme le job CI) et vérifie les `ARG *_VERSION` du `Dockerfile` |

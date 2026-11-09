@@ -201,8 +201,13 @@ build-agent-flutter:
 agent-up: build egress-up
 	$(COMPOSE_AGENT) up -d agent
 
+# ARGS : arguments de main.py pour ce passage, par exemple
+#   make run-agent ARGS="--task-file /data/tasks/api-node.md --publish"
+# (le fichier de tâche doit être sous TASKS_DIR, soit <REPOS_DIR>/tasks sur l'hôte = /data/tasks dans le conteneur).
+# Sans ARGS : passage normal, inchangé.
+ARGS ?=
 run-agent: agent-up
-	$(COMPOSE_AGENT) run --rm pipeline
+	$(COMPOSE_AGENT) run --rm pipeline $(if $(strip $(ARGS)),python3 main.py $(ARGS))
 
 check-agent: agent-up
 	$(COMPOSE_AGENT) run --rm pipeline python3 main.py --check-config

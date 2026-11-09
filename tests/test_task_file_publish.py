@@ -146,3 +146,9 @@ def test_publish_exige_task_file(monkeypatch):
 def test_publish_accepte_avec_task_file(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["main.py", "--task-file", "t.md", "--publish"])
     assert cli.parse_args().publish is True
+
+
+def test_makefile_run_agent_accepte_args():
+    mk = (Path(__file__).resolve().parent.parent / "Makefile").read_text(encoding="utf-8")
+    assert "ARGS ?=" in mk and "python3 main.py $(ARGS)" in mk
+    assert "run-agent: agent-up" in mk
