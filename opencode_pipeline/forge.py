@@ -34,20 +34,24 @@ class ForgeRouter:
                 author = client.current_username() or None
             except Exception:  # noqa: BLE001 — sans filtre d'auteur : bloque davantage, jamais moins
                 author = None
-        return client.list_open_merge_requests(name, target_branch, author)
+        found: list[dict] | None = client.list_open_merge_requests(name, target_branch, author)
+        return found
 
     def branch_head(self, project: str, branch: str) -> tuple[str, str | None]:
         client, name = self._pick(project)
-        return client.branch_head(name, branch)
+        head: tuple[str, str | None] = client.branch_head(name, branch)
+        return head
 
     def branch_exists(self, project: str, branch: str) -> bool | None:
         client, name = self._pick(project)
-        return client.branch_exists(name, branch)
+        exists: bool | None = client.branch_exists(name, branch)
+        return exists
 
     def create_merge_request(self, project: str, source_branch: str, target_branch: str, title: str,
                              description: str, draft: bool) -> dict:
         client, name = self._pick(project)
-        return client.create_merge_request(name, source_branch, target_branch, title, description, draft)
+        created: dict = client.create_merge_request(name, source_branch, target_branch, title, description, draft)
+        return created
 
     def post_merge_request_note(self, project: str, mr_iid: int, body: str) -> None:
         client, name = self._pick(project)

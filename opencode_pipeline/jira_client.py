@@ -118,6 +118,11 @@ def _account(user: object) -> str:
     return str(u.get("accountId") or u.get("name") or u.get("key") or "")
 
 
+def _obj(value: Any) -> dict:
+    """Le dict reçu, ou {} (champ absent ou de mauvais type)."""
+    return value if isinstance(value, dict) else {}
+
+
 class JiraClient:
     def __init__(self, base_url: str, project_key: str, token: str, email: str = "", timeout: int = 30,
                  dry_run: bool = False) -> None:
@@ -186,12 +191,13 @@ class JiraClient:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
     def _as_issue(self, raw: dict) -> dict:
-        f = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
+        f: dict = _obj(raw.get("fields"))
         key = str(raw.get("key") or "")
         number = key.rsplit("-", 1)[-1]
-        reporter = f.get("reporter") if isinstance(f.get("reporter"), dict) else {}
-        category = ((f.get("status") or {}).get("statusCategory") or {}).get("key") if isinstance(f.get("status"), dict) else None
-        labels = f.get("labels") if isinstance(f.get("labels"), list) else []
+        reporter: dict = _obj(f.get("reporter"))
+        category = _obj(_obj(f.get("status")).get("statusCategory")).get("key")
+        raw_labels = f.get("labels")
+        labels: list = raw_labels if isinstance(raw_labels, list) else []
         description = f.get("description")
         return {
             "iid": int(number) if number.isdigit() else 0,

@@ -61,6 +61,11 @@ def _wait(response: requests.Response | None, attempt: int, op: str) -> None:
     time.sleep(delay)
 
 
+def _obj(value: Any) -> dict:
+    """Le dict reçu, ou {} (champ absent ou de mauvais type)."""
+    return value if isinstance(value, dict) else {}
+
+
 class GitHubClient:
     def __init__(self, token: str, timeout: int = 30, dry_run: bool = False, *, api_url: str = GITHUB_API_URL) -> None:
         self.token = token
@@ -108,8 +113,8 @@ class GitHubClient:
     @staticmethod
     def _as_mr(pr: dict) -> dict:
         """Forme « MR » attendue par le pipeline (web_url, iid) + champs de contrôle."""
-        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
-        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+        base: dict = _obj(pr.get("base"))
+        head: dict = _obj(pr.get("head"))
         return {
             "web_url": pr.get("html_url"), "iid": pr.get("number"), "state": "opened" if pr.get("state") == "open" else pr.get("state"),
             "source_branch": head.get("ref"), "target_branch": base.get("ref"),
@@ -118,10 +123,10 @@ class GitHubClient:
 
     @staticmethod
     def _is_fork(pr: dict) -> bool:
-        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
-        h = (head.get("repo") or {}).get("full_name") if isinstance(head.get("repo"), dict) else None
-        b = (base.get("repo") or {}).get("full_name") if isinstance(base.get("repo"), dict) else None
+        head: dict = _obj(pr.get("head"))
+        base: dict = _obj(pr.get("base"))
+        h = _obj(head.get("repo")).get("full_name")
+        b = _obj(base.get("repo")).get("full_name")
         return bool(h and b and h.lower() != b.lower())
 
     # --- lecture ------------------------------------------------------------------------------------------
