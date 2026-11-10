@@ -60,9 +60,68 @@ def test_prompt_block():
     assert "- A" in acc.prompt_block(["A"])
 
 
+def test_build_verify_prompt_uses_all_exact_task_file_ids():
+    criteria = [
+        acc.Criterion("spring-01-hello", 1, "GET /api/hello retourne 200"),
+        acc.Criterion("spring-01-hello", 2, "Un test MockMvc couvre ce endpoint"),
+    ]
+    prompt = acc.build_verify_prompt(criteria, "demo-spring", "tests OK", "diff")
+
+    assert '[spring-01-hello.1] GET /api/hello retourne 200' in prompt
+    assert '[spring-01-hello.2] Un test MockMvc couvre ce endpoint' in prompt
+    assert "chemin RELATIF à cette racine, sans slash initial" in prompt
+    assert "N'utilise JAMAIS `/src/...`, `/data/...` ni un chemin absolu" in prompt
+    assert "Ne demande pas d'autorisation pour accéder à un répertoire externe" in prompt
+    expected_template = json.dumps(
+        {
+            "criteres": [
+                {
+                    "id": "spring-01-hello.1",
+                    "statut": "REMPLACER_PAR_met_unmet_ou_unverifiable",
+                    "preuve": "REMPLACER_PAR_fichier_ligne_ou_constat",
+                },
+                {
+                    "id": "spring-01-hello.2",
+                    "statut": "REMPLACER_PAR_met_unmet_ou_unverifiable",
+                    "preuve": "REMPLACER_PAR_fichier_ligne_ou_constat",
+                },
+            ]
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    assert prompt.rstrip().endswith(acc.MARKER + " " + expected_template)
+    assert '"id":"12.1"' not in prompt
+
+
 def test_criteria_of_numbers_per_issue():
     got = acc.criteria_of([{"row_number": 5, "criteres": ["a", "b"]}, {"row_number": 6}])
     assert [c.cid for c in got] == ["5.1", "5.2"]
+
+
+def test_criteria_of_supports_string_task_file_ids():
+    got = acc.criteria_of([{
+        "row_number": "spring-01-hello",
+        "criteres": ["GET /api/hello retourne HTTP 200"],
+    }])
+    assert len(got) == 1
+    assert got[0].row == "spring-01-hello"
+    assert got[0].cid == "spring-01-hello.1"
+
+
+def test_report_for_row_supports_string_task_file_ids():
+    criterion = acc.Criterion("spring-01-hello", 1, "GET /api/hello retourne HTTP 200")
+    outcome = acc.GateOutcome(
+        ok=True,
+        judgements=[acc.Judgement(criterion, acc.MET, "HelloControllerTest.java:18")],
+        attempts=0,
+        reason="",
+        outcome=None,
+    )
+    report = acc.report_for_row("spring-01-hello", "demo-spring", outcome)
+    assert "Critères d'acceptation validés" in report
+    assert "GET /api/hello retourne HTTP 200" in report
+    assert "HelloControllerTest.java:18" in report
 
 
 def test_parse_verdict_ok_and_downgrades():
