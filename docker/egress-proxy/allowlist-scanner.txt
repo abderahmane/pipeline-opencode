@@ -12,3 +12,8 @@ mirror.gcr.io
 ghcr.io
 # ghcr.io redirige le téléchargement des blobs vers ce domaine.
 pkg-containers.githubusercontent.com
+
+# Trivy sur un projet Maven (Spring) : résolution des dépendances transitives d'un pom.xml (Maven Central).
+# Sans ces deux lignes l'analyse d'un pom.xml reste partielle ; inutile pour Node, Angular, Flutter ou Gradle avec lockfile.
+repo.maven.apache.org
+repo1.maven.org

@@ -6533,4 +6533,6 @@ Règles :
 | `SEMGREP_VERSION`, `TRIVY_VERSION`, `TRIVY_SHA256_AMD64`/`_ARM64` | Construction de l'image (exigées) |
 | `SCANNER_BASE_IMAGE`, `SCANNER_MEM_LIMIT` | Image de base (`python:3.13-slim`) et plafond mémoire (`2g`) |
 
+Spring/Maven : `allowlist-scanner.txt` autorise Maven Central pour que Trivy résolve les dépendances transitives d'un `pom.xml` (un `gradle.lockfile` n'en a pas besoin).
+
 Limites : l'image, les noms d'archives Trivy et la liste des domaines autorisés n'ont pas été exécutés de bout en bout — au premier run, lis `docker compose logs egress-proxy` (`TCP_DENIED`) pour compléter `allowlist-scanner.txt` si besoin. Semgrep télécharge ses règles à chaque scan (registre officiel, métriques coupées) et Trivy sa base au premier usage (volume `scanner-cache`). Le périmètre `changed` ne voit pas une vulnérabilité nouvellement publiée sur une dépendance inchangée : lance un passage `SECURITY_SCAN_SCOPE=all` de temps en temps.
