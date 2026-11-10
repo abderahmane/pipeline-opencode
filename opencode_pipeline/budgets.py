@@ -71,6 +71,7 @@ ACTION_SECURITY = "security"      # revue de sécurité ECC (lecture seule)
 ACTION_REVIEW = "review"          # relecture de code ECC (lecture seule)
 ACTION_COMMIT_MSG = "commit_msg"  # message de commit Conventional Commits
 ACTION_ACCEPTANCE = "acceptance"  # vérification des critères d'acceptation (lecture seule)
+ACTION_DESIGN = "design"  # revue de conception avant implémentation (plan + reviewers, lecture seule)
 
 # Raisons d'arrêt d'une boucle de correction (valeurs stables, destinées aux
 # logs et aux notes d'issue).

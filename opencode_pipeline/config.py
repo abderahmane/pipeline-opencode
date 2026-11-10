@@ -605,6 +605,29 @@ class Config:
         or "glm-flash/glm-5.3-flash"
     )
 
+    # --- Revue de conception avant implémentation (issues portant le label DESIGN_REVIEW_LABEL) ---
+    # Un plan est écrit par une passe IA en lecture seule, relu par des reviewers à session neuve, révisé au plus
+    # DESIGN_REVIEW_MAX_CYCLES fois ; un finding critique/élevé restant refuse la tâche AVANT tout code. Désactivée par défaut.
+    design_review_enabled: bool = field(
+        default_factory=lambda: env_flags.env_bool("DESIGN_REVIEW_ENABLED", False)
+    )
+    design_review_max_cycles: int = field(
+        default_factory=lambda: max(0, int(os.environ.get("DESIGN_REVIEW_MAX_CYCLES", "1")))
+    )
+    design_review_timeout_sec: int = field(
+        default_factory=lambda: int(os.environ.get("DESIGN_REVIEW_TIMEOUT_SEC", "600"))
+    )
+    # Clés parmi design, requirements, security (ordre d'exécution, un reviewer à la fois).
+    design_review_reviewers: str = field(
+        default_factory=lambda: os.environ.get("DESIGN_REVIEW_REVIEWERS", "").strip() or "design,requirements,security"
+    )
+    # Vide = MODEL_DEV.
+    model_design: str = field(
+        default_factory=lambda: os.environ.get("DESIGN_REVIEW_MODEL")
+        or os.environ.get("MODEL_DEV")
+        or "glm-flash/glm-5.3-flash"
+    )
+
     # /build-fix d'ECC (agent build-error-resolver) pour l'auto-correction des repos node/angular.
     # Si la commande échoue, la tentative est rejouée avec le prompt de correction MODEL_FIX.
     ecc_build_fix_enabled: bool = field(

@@ -52,7 +52,7 @@ from .config import Config
 logger = logging.getLogger(__name__)
 
 _TASK_FILE_AUTHOR = "local-file"
-_HEADER_KEY_RE = re.compile(r"(repos|groupe)\s*:\s*(.*)")
+_HEADER_KEY_RE = re.compile(r"(repos|groupe|design)\s*:\s*(.*)")
 _REPO_SPLIT_RE = re.compile(r"\s*,\s*")
 
 
@@ -100,6 +100,19 @@ def _read_strictly(path: Path, max_bytes: int) -> str:
     return text
 
 
+def design_flag(text: str) -> bool:
+    """`design: oui` dans l'en-tête : demande la revue de conception de la tâche."""
+    from .design_review import is_flag
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---" or "---" not in lines[1:]:
+        return False
+    for raw in lines[1:lines.index("---", 1)]:
+        match = _HEADER_KEY_RE.fullmatch(raw.strip())
+        if match and match.group(1) == "design":
+            return is_flag(match.group(2))
+    return False
+
+
 def _parse_header(text: str, extra_repos: list[str] | None) -> tuple[list[str], str, str]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -117,9 +130,11 @@ def _parse_header(text: str, extra_repos: list[str] | None) -> tuple[list[str], 
         match = _HEADER_KEY_RE.fullmatch(stripped)
         if not match:
             raise TaskFileError(
-                f"clé d'en-tête inconnue ou mal formée : {stripped[:80]!r} (clés reconnues : repos, groupe)"
+                f"clé d'en-tête inconnue ou mal formée : {stripped[:80]!r} (clés reconnues : repos, groupe, design)"
             )
         key, value = match.group(1), match.group(2).strip()
+        if key == "design":
+            continue   # lu par design_flag() (revue de conception demandée pour cette tâche)
         if key == "repos":
             if repos:
                 raise TaskFileError("clé d'en-tête dupliquée : repos")
@@ -195,6 +210,7 @@ def load_task_file(config: Config, raw_path: str | Path,
         "Prompt": prompt,
         "Author": _TASK_FILE_AUTHOR,
         **({"Criteres": extract_acceptance_criteria(body)} if extract_acceptance_criteria(body) else {}),
+        **({"Design": True} if design_flag(text) else {}),
     }
     logger.info("[TÂCHE FICHIER] %s acceptée : repos=%s, groupe=%r", task_id, repos, groupe)
     return task

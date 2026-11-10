@@ -6472,3 +6472,27 @@ python3 main.py --task-file taches/api-node.md --publish
 - Le dépôt doit toujours être déjà cloné ; `DRY_RUN=true` reste le moyen d'essayer sans rien pousser.
 - `--publish` sans `--task-file` est refusé. Sans `--publish`, le comportement est inchangé.
 - Les tâches d'un même fichier ne se voient pas entre elles : chacune part de la branche cible, donc fusionner la MR/PR avant de lancer une tâche qui en dépend.
+
+## Revue de conception avant implémentation
+
+Pour les tâches qui demandent une vraie conception (nouvelle fonctionnalité, refactoring, sécurité), le pipeline peut faire écrire un plan, le faire relire, puis seulement ensuite coder. Inspirée d'Elephant-Goldfish Model, mais **automatique et bornée** : le même modèle joue tous les rôles, l'indépendance des relecteurs vient de l'isolation de leurs sessions, pas du modèle.
+
+Activation : `DESIGN_REVIEW_ENABLED=true`, puis le label `design::required` (paramétrable par `DESIGN_REVIEW_LABEL`) sur l'issue, ou `design: oui` dans l'en-tête d'une tâche fichier. Sans label, aucun effet.
+
+1. **Plan** : une passe IA en lecture seule lit la tâche et le dépôt et écrit un plan court (fichiers, approche, cas limites, tests, risques).
+2. **Relecture** : `design`, `requirements` (exigences et faisabilité) et `security` relisent le plan **un par un**, chacun dans une session neuve (ni historique, ni avis des autres), et rendent un verdict structuré (`VERDICT_CONCEPTION:`) avec des findings de gravité `critique`, `eleve`, `moyen` ou `faible`.
+3. **Révision** : un finding `critique` ou `eleve` fait réviser le plan, au plus `DESIGN_REVIEW_MAX_CYCLES` fois (défaut 1), puis relire.
+4. **Décision** : s'il reste un finding bloquant, la tâche est refusée **avant toute écriture de code** (`status::error`, note détaillée sur l'issue). Sinon le plan est ajouté au prompt de développement, comme un guide : la tâche et ses critères d'acceptation priment.
+
+Garde-fous : échec fermé (plan ou verdict illisible après 2 essais, dépôt modifié par une passe en lecture seule, budget de tâche épuisé = pas de validation) ; la tâche, le plan et les findings sont traités comme des données non fiables ; **rien n'est écrit dans le dépôt ni commité** (le plan figure dans la note de l'issue et le prompt) ; les appels passent par `_run_task_guarded` et comptent dans le budget de la tâche (action `design`). Coût d'une tâche : au plus 1 plan + 3 relectures, puis 1 révision + 3 relectures (8 appels), toujours séquentiels (aucun parallélisme : la mémoire de l'agent est limitée).
+
+| Variable | Rôle |
+|---|---|
+| `DESIGN_REVIEW_ENABLED` (`false`) | Active la fonctionnalité |
+| `DESIGN_REVIEW_LABEL` (`design::required`) | Label d'issue qui demande la revue |
+| `DESIGN_REVIEW_MAX_CYCLES` (`1`) | Révisions du plan après un finding bloquant (0 = refuser directement) |
+| `DESIGN_REVIEW_TIMEOUT_SEC` (`600`) | Timeout de chaque appel IA de la revue |
+| `DESIGN_REVIEW_REVIEWERS` (`design,requirements,security`) | Reviewers et ordre d'exécution |
+| `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue ; vide = `MODEL_DEV` |
+
+Limites : le plan n'est pas validé par un humain ; un modèle faible peut valider un mauvais plan. Mesure avant d'élargir : lance la même issue avec et sans le label et compare coût, durée et qualité.

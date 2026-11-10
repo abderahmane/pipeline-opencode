@@ -24,6 +24,7 @@ from typing import Any
 from . import (
     acceptance,
     autocorrect,
+    design_review,
     budgets,
     costs,
     devmode,
@@ -1156,6 +1157,19 @@ def _run_tasks(
             prompt = augment_task_prompt(prompt, config, config.repo_type(repo_name), row)
             if config.acceptance_enabled:
                 prompt += acceptance.prompt_block(task.get("Criteres"))
+            if design_review.needed(config, task):
+                # Revue de conception AVANT tout code : plan (lecture seule) relu par des reviewers à session neuve ;
+                # un finding critique/élevé restant refuse la tâche, sinon le plan guide le développement.
+                design = design_review.run_design_review(
+                    config, repo_name, repo_dir, task, run_agent=_run_task_guarded, snapshot_tree=snapshot_tree,
+                    task_budgets=[task_budget], row=row)
+                _safe("Poster note conception", gitlab.post_note, config.tasks_project, row,
+                      design_review.report(repo_name, design))
+                if not design.ok:
+                    exit_code, failed_repo = 1, repo_name
+                    output = f"Conception non validée sur {repo_name} : {design.reason}"
+                    break
+                prompt += design_review.plan_block(design.plan)
             if resume or task.get("StartBranch"):
                 # Lot 32 : en mode reprise, l'IA reçoit le travail déjà présent
                 # sur la branche (commits + diff résumé) pour CONTINUER, pas

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import time
 from collections.abc import Mapping
@@ -755,6 +756,7 @@ def issue_to_task(issue: dict) -> dict | None:
         "TextFingerprint": issue_text_fingerprint(issue),
         **({"StartBranch": extract_start_branch(body)} if extract_start_branch(body) else {}),
         **({"Criteres": extract_acceptance_criteria(body)} if extract_acceptance_criteria(body) else {}),
+        **({"Design": True} if os.environ.get("DESIGN_REVIEW_LABEL", "design::required").strip() in labels else {}),
         **({"AuthorId": author_obj["id"]} if author_obj.get("id") is not None else {}),
         **({"AuthorState": author_obj["state"]} if author_obj.get("state") else {}),
     }
