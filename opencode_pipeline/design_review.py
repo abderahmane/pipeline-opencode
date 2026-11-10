@@ -270,8 +270,11 @@ def run_design_review(config: Config, repo_name: str, repo_dir: Path, task: dict
         for cycle in range(config.design_review_max_cycles + 1):
             current: list[ReviewResult] = []
             for name in selected_reviewers(config):
+                def parser(out: str, n: str = name, c: int = cycle) -> ReviewResult | None:
+                    return parse_review(out, n, c)
+
                 result = _call(config, repo_name, repo_dir, build_review_prompt(name, repo_name, text, plan),
-                               f"{name}{cycle}", lambda out, n=name, c=cycle: parse_review(out, n, c), **kw)
+                               f"{name}{cycle}", parser, **kw)
                 assert isinstance(result, ReviewResult)
                 current.append(result)
             reviews.extend(current)

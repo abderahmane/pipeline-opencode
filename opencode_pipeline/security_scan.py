@@ -187,6 +187,10 @@ def _clip(text: Any) -> str:
     return redact_text(" ".join(str(text or "").split()))[:_MAX_MESSAGE]
 
 
+def _obj(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _json(stdout: str, tool: str) -> dict[str, Any]:
     try:
         data = json.loads(stdout)
@@ -206,8 +210,8 @@ def parse_semgrep(stdout: str) -> list[Finding]:
     for r in results:
         if not isinstance(r, dict):
             continue
-        extra = r.get("extra") if isinstance(r.get("extra"), dict) else {}
-        start = r.get("start") if isinstance(r.get("start"), dict) else {}
+        extra = _obj(r.get("extra"))
+        start = _obj(r.get("start"))
         line = start.get("line")
         out.append(Finding("semgrep", _clip(r.get("check_id") or "?")[:120], str(extra.get("severity") or "INFO").upper(),
                            _norm(str(r.get("path") or "?")), line if isinstance(line, int) else 0,
@@ -239,7 +243,7 @@ def parse_trivy(stdout: str) -> list[Finding]:
         for m in res.get("Misconfigurations") or []:
             if not isinstance(m, dict):
                 continue
-            cause = m.get("CauseMetadata") if isinstance(m.get("CauseMetadata"), dict) else {}
+            cause = _obj(m.get("CauseMetadata"))
             line = cause.get("StartLine")
             out.append(Finding("trivy", _clip(m.get("ID") or "?")[:120], str(m.get("Severity") or "UNKNOWN").upper(),
                                target, line if isinstance(line, int) else 0, _clip(m.get("Title") or m.get("Message"))))
