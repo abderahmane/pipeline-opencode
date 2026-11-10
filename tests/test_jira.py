@@ -1,16 +1,21 @@
 """Issues sur Jira : client, traduction vers le format GitLab, provenance, aiguillage, config."""
 from __future__ import annotations
 
+import pytest
 import requests
 
-import pytest
-
 from opencode_pipeline import config as cfg
-from opencode_pipeline import issue_trust, statuses
+from opencode_pipeline import issue_trust
 from opencode_pipeline.forge import ForgeRouter
 from opencode_pipeline.gitlab_client import IssueTextChangedError, issue_to_task
 from opencode_pipeline.hardening import SECRET_ENV_VARS
-from opencode_pipeline.jira_client import (JiraClient, JiraError, markdown_to_wiki, normalize_jira_url, wiki_to_markdown)
+from opencode_pipeline.jira_client import (
+    JiraClient,
+    JiraError,
+    markdown_to_wiki,
+    normalize_jira_url,
+    wiki_to_markdown,
+)
 
 BASE = "https://acme.atlassian.net"
 
@@ -227,7 +232,9 @@ def test_post_note_converts_redacts_and_truncates():
 
 def test_dry_run_writes_nothing():
     c = jira({}, dry_run=True)
-    c.set_status("x", 1, "a", []); c.post_note("x", 1, "n"); assert c.upload_png("x", "e2e-issue-1-1.png", b"") == ""
+    c.set_status("x", 1, "a", [])
+    c.post_note("x", 1, "n")
+    assert c.upload_png("x", "e2e-issue-1-1.png", b"") == ""
     assert c.session.calls == []
 
 
@@ -237,13 +244,16 @@ def test_upload_png_targets_the_issue_in_the_file_name():
     assert c.upload_png("x", "e2e-issue-5-2.png", png) == "/e2e-issue-5-2.png"
     assert c.session.calls[0][2]["headers"] == {"X-Atlassian-Token": "no-check"}
     for name, data in (("evil.png", png), ("e2e-issue-5-9.png", png), ("e2e-issue-5-1.png", b"nope")):
-        assert_raises(JiraError, lambda: c.upload_png("x", name, data))
+        assert_raises(
+            JiraError,
+            lambda name=name, data=data: c.upload_png("x", name, data),
+        )
 
 
 def test_invalid_issue_numbers_never_reach_the_network():
     c = jira({})
     for bad in (0, -1, True, "12"):
-        assert_raises(JiraError, lambda: c.set_status("x", bad, "a", []))
+        assert_raises(JiraError, lambda bad=bad: c.set_status("x", bad, "a", []))
 
 
 # --- aiguillage et config -------------------------------------------------------------------------------------------
@@ -260,8 +270,13 @@ class Spy:
 def test_router_sends_issue_calls_to_jira_and_code_calls_to_the_forge():
     gl, gh, jr = Spy(), Spy(), Spy()
     r = ForgeRouter(gl, gh, {"ns/web": "acme/web"}, issues=jr)
-    r.list_todo_issues("t"); r.set_status("t", 1, "a", []); r.post_note("t", 1, "n"); r.current_username()
-    r.create_merge_request("ns/api", "b", "main", "t", "d", False); r.create_merge_request("ns/web", "b", "main", "t", "d", False)
+    r.list_todo_issues("t")
+    r.set_status("t", 1, "a", [])
+    r.post_note("t", 1, "n")
+    r.current_username()
+
+    r.create_merge_request("ns/api", "b", "main", "t", "d", False)
+    r.create_merge_request("ns/web", "b", "main", "t", "d", False)
     assert [c[0] for c in jr.calls] == ["list_todo_issues", "set_status", "post_note"]
     assert [c[0] for c in gl.calls] == ["create_merge_request"] and [c[0] for c in gh.calls] == ["create_merge_request"]
 

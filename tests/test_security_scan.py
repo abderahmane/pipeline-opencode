@@ -4,10 +4,9 @@ from __future__ import annotations
 import json
 import subprocess
 
-from opencode_pipeline import agent_server
+from opencode_pipeline import agent_server, config_check
 from opencode_pipeline import autocorrect as ac
 from opencode_pipeline import config as cfg
-from opencode_pipeline import config_check
 from opencode_pipeline import security_scan as sec
 from opencode_pipeline.git_ops import CmdResult
 

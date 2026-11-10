@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -21,7 +21,11 @@ import requests
 
 from . import statuses
 from .git_ops import redact_text
-from .gitlab_client import IssueTextChangedError, is_transient_http_error, issue_text_fingerprint
+from .gitlab_client import (
+    IssueTextChangedError,
+    is_transient_http_error,
+    issue_text_fingerprint,
+)
 from .gitlab_url import normalize_gitlab_url
 from .output_redaction import redact_known
 from .retry import retry
@@ -107,7 +111,7 @@ def _utc(value: object) -> str:
     text = str(value or "")
     for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
         try:
-            return datetime.strptime(text, fmt).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return datetime.strptime(text, fmt).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
             continue
     return text

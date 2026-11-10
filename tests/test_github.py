@@ -247,8 +247,10 @@ def test_router_sends_only_code_calls_of_github_repos():
     r = ForgeRouter(gl, gh, {"ns/web": "acme/web"})
     r.create_merge_request("ns/web", "b", "main", "t", "d", False)
     r.create_merge_request("ns/api", "b", "main", "t", "d", False)
-    r.branch_head("ns/web", "b"); r.branch_exists("ns/api", "b")
-    r.post_merge_request_note("ns/web", 3, "n"); r.post_merge_request_note("ns/api", 4, "n")
+    r.branch_head("ns/web", "b")
+    r.branch_exists("ns/api", "b")
+    r.post_merge_request_note("ns/web", 3, "n")
+    r.post_merge_request_note("ns/api", 4, "n")
     assert [c[0] for c in gh.calls] == ["create_merge_request", "branch_head", "post_merge_request_note"]
     assert all(c[1][0] == "acme/web" for c in gh.calls)
     assert [c[1][0] for c in gl.calls] == ["ns/api", "ns/api", "ns/api"]

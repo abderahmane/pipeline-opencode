@@ -256,7 +256,6 @@ def test_config_par_defaut(monkeypatch):
 
 # --- câblage dans le pipeline (tâche fichier, livraison locale) -------------------------------------------------
 import subprocess  # noqa: E402
-from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from opencode_pipeline.autocorrect import AutocorrectOutcome  # noqa: E402

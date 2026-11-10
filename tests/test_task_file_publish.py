@@ -10,7 +10,6 @@ import pytest
 
 import main as cli
 from opencode_pipeline.autocorrect import AutocorrectOutcome
-from opencode_pipeline.config import Config
 from opencode_pipeline.git_ops import CmdResult
 from opencode_pipeline.local_delivery import LocalDelivery
 from opencode_pipeline.pipeline import run_pipeline

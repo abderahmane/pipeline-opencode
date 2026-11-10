@@ -24,9 +24,9 @@ from typing import Any
 from . import (
     acceptance,
     autocorrect,
-    design_review,
     budgets,
     costs,
+    design_review,
     devmode,
     history,
     model_fallback,
@@ -51,7 +51,13 @@ from .autocorrect_guard import (
     snapshot_tree,
 )
 from .config import Config
-from .ecc import ECC_TDD_COMMAND, augment_prompt_with_ecc, run_ecc_checks, run_task_kwargs
+from .ecc import (
+    ECC_TDD_COMMAND,
+    augment_prompt_with_ecc,
+    run_ecc_checks,
+    run_task_kwargs,
+)
+from .forge import ForgeRouter
 from .git_ops import (
     CmdResult,
     GitCommandError,
@@ -71,13 +77,12 @@ from .git_ops import (
     validate_branch_name,
     write_local_patch,
 )
-from .forge import ForgeRouter
 from .github_client import GitHubClient
 from .github_issues import GitHubIssues
-from .jira_client import JiraClient
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
 from .hardening import write_state_file
 from .issue_trust import author_rejection, filter_issue_provenance, parse_allowlist
+from .jira_client import JiraClient
 from .local_delivery import LocalDelivery
 from .lock import acquire_lock, release_lock
 from .opencode_runner import (

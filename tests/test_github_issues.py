@@ -9,7 +9,11 @@ from opencode_pipeline import issue_trust
 from opencode_pipeline.forge import ForgeRouter
 from opencode_pipeline.github_client import GitHubError
 from opencode_pipeline.github_issues import GitHubIssues
-from opencode_pipeline.gitlab_client import IssueTextChangedError, issue_text_fingerprint, issue_to_task
+from opencode_pipeline.gitlab_client import (
+    IssueTextChangedError,
+    issue_text_fingerprint,
+    issue_to_task,
+)
 
 API = "https://api.github.com"
 REPO = "/repos/acme/tasks"

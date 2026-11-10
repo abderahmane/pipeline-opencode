@@ -23,7 +23,11 @@ import requests
 from . import statuses
 from .git_ops import redact_text
 from .github_client import GitHubClient, GitHubError, _obj, valid_project
-from .gitlab_client import IssueTextChangedError, is_transient_http_error, issue_text_fingerprint
+from .gitlab_client import (
+    IssueTextChangedError,
+    is_transient_http_error,
+    issue_text_fingerprint,
+)
 from .output_redaction import redact_known
 from .retry import retry
 
