@@ -60,6 +60,10 @@ class DesignError(RuntimeError):
     """Étape de conception impossible ou invalide : la tâche est refusée (échec fermé)."""
 
 
+class NoUsableResult(DesignError):
+    """Réponses illisibles ou en échec après toutes les reprises (ni dépôt modifié, ni budget épuisé)."""
+
+
 @dataclass(frozen=True)
 class Finding:
     severity: str
@@ -89,7 +93,8 @@ class DesignOutcome:
 
 # --- déclenchement ----------------------------------------------------------------------------------------------
 def needed(config: Config, task: dict) -> bool:
-    return bool(config.design_review_enabled and task.get("Design"))
+    """Active EGM/Goldfish sur demande ou globalement en mode autonome strict."""
+    return bool(config.design_review_enabled and (config.design_review_required or task.get("Design")))
 
 
 def selected_reviewers(config: Config) -> list[str]:
@@ -224,7 +229,8 @@ def parse_review(output: str, reviewer: str, cycle: int) -> ReviewResult | None:
 # --- exécution --------------------------------------------------------------------------------------------------
 def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str, parse: Callable[[str], object | None], *,
           run_agent: Callable[..., tuple[int, str]], snapshot_tree: Callable[[Path], str | None],
-          task_budgets: Sequence[budgets.TaskBudget] | None, row: int | str | None, action: str) -> object:
+          task_budgets: Sequence[budgets.TaskBudget] | None, row: int | str | None, action: str,
+          command: str | None = None) -> object:
     """Un appel IA en lecture seule, avec reprise bornée. Lève DesignError sinon."""
     for attempt in range(1, _TRIES + 1):
         if task_budgets and all(b.exhausted() for b in task_budgets):
@@ -233,8 +239,11 @@ def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str,
         log_file = run_logs.allocate_log(config.log_dir, f"design_{repo_name}_{tag}_{attempt}", repo=repo_name,
                                          phase="design")
         started = budgets.now()
+        kwargs = ecc.run_task_kwargs(config)
+        if command and config.ecc_invoke_commands:
+            kwargs["command"] = command
         exit_code, output = run_agent(repo_dir, prompt, config.model_design, config.design_review_timeout_sec,
-                                      log_file, **ecc.run_task_kwargs(config))
+                                      log_file, **kwargs)
         duration = budgets.now() - started
         for b in task_budgets or []:
             b.record_call(duration)
@@ -251,7 +260,7 @@ def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str,
         else:
             logger.warning("[conception] %s %s : échec de l'IA (code %s, essai %d/%d) %s", repo_name, tag, exit_code,
                            attempt, _TRIES, redact_text((output or "")[-200:]).strip())
-    raise DesignError(f"Étape « {tag} » sans résultat exploitable après {_TRIES} essais : tâche refusée (échec fermé).")
+    raise NoUsableResult(f"Étape « {tag} » sans résultat exploitable après {_TRIES} essais : tâche refusée (échec fermé).")
 
 
 def run_design_review(config: Config, repo_name: str, repo_dir: Path, task: dict, *,
@@ -266,7 +275,17 @@ def run_design_review(config: Config, repo_name: str, repo_dir: Path, task: dict
     kw: dict[str, Any] = {"run_agent": run_agent, "snapshot_tree": snapshot_tree, "task_budgets": task_budgets, "row": row,
           "action": budgets.ACTION_DESIGN}
     try:
-        plan = str(_call(config, repo_name, repo_dir, build_design_prompt(repo_name, text), "plan", parse_plan, **kw))
+        plan_command = (ecc.ECC_PLAN_COMMAND if config.ecc_enabled and config.ecc_invoke_commands
+                        and config.design_review_use_ecc_plan else None)
+        plan_prompt = build_design_prompt(repo_name, text)
+        try:
+            plan = str(_call(config, repo_name, repo_dir, plan_prompt, "plan", parse_plan, command=plan_command, **kw))
+        except NoUsableResult:
+            if plan_command is None:
+                raise
+            # /plan ECC impose sa propre structure : sans marqueurs lisibles, passe ordinaire (relectures inchangées).
+            logger.warning("[conception] %s : /plan ECC sans plan lisible — passe de plan ordinaire", repo_name)
+            plan = str(_call(config, repo_name, repo_dir, plan_prompt, "plan-ordinaire", parse_plan, **kw))
         for cycle in range(config.design_review_max_cycles + 1):
             current: list[ReviewResult] = []
             for name in selected_reviewers(config):

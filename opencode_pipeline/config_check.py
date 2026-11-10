@@ -34,8 +34,10 @@ from .ecc import (
     BUILD_FIX_REPO_TYPES,
     ECC_BUILD_FIX_COMMAND,
     ECC_MODEL_ACTIONS,
+    ECC_PLAN_COMMAND,
     ECC_REVIEW_COMMAND,
     ECC_SECURITY_COMMAND,
+    ECC_TDD_COMMAND,
     VALID_HOOK_PROFILES,
     ecc_model_for,
 )
@@ -851,6 +853,21 @@ def check_ecc_settings(config: Config) -> list[CheckResult]:
             "ECC_SECURITY_REVIEW_BLOCKING=true sans ECC_SECURITY_REVIEW_ENABLED=true : rien ne sera bloqué",
             critical=False,
         ))
+    if config.ecc_reviews_fail_closed and not config.ecc_enabled:
+        results.append(CheckResult(
+            "Revues ECC fail-closed", False,
+            "ECC_REVIEWS_FAIL_CLOSED=true exige ECC_ENABLED=true",
+        ))
+    if config.design_review_required and not config.design_review_enabled:
+        results.append(CheckResult(
+            "Revue EGM/Goldfish obligatoire", False,
+            "DESIGN_REVIEW_REQUIRED=true exige DESIGN_REVIEW_ENABLED=true",
+        ))
+    if config.ecc_reviews_fail_closed and not (config.ecc_security_review_enabled or config.ecc_code_review_enabled):
+        results.append(CheckResult(
+            "Revues ECC fail-closed", False,
+            "ECC_REVIEWS_FAIL_CLOSED=true exige ECC_SECURITY_REVIEW_ENABLED=true et/ou ECC_CODE_REVIEW_ENABLED=true",
+        ))
 
     if config.ecc_enabled and config.ecc_hook_profile.strip().lower() not in VALID_HOOK_PROFILES:
         results.append(CheckResult(
@@ -896,11 +913,15 @@ def _command_defined(name: str, files: list[Path], dirs: list[Path]) -> bool:
 
 
 def check_ecc_commands(config: Config) -> list[CheckResult]:
-    """Best-effort (non critique) : la relecture et la revue de sécurité lancent
-    `opencode run --command <nom>`. Si la commande n'est pas installée, chaque appel échoue."""
+    """Vérifie les commandes ECC réellement invoquées (plan, tdd, security, code-review,
+    build-fix). L'absence est critique lorsque les revues fail-closed ou EGM obligatoire sont activés."""
     if not (config.ecc_enabled and config.ecc_invoke_commands):
         return []
     wanted = []
+    if config.design_review_enabled and config.design_review_use_ecc_plan:
+        wanted.append(ECC_PLAN_COMMAND)
+    if config.ecc_use_tdd_workflow:
+        wanted.append(ECC_TDD_COMMAND)
     if config.ecc_security_review_enabled:
         wanted.append(ECC_SECURITY_COMMAND)
     if config.ecc_code_review_enabled:
@@ -918,9 +939,10 @@ def check_ecc_commands(config: Config) -> list[CheckResult]:
             f"introuvable(s) : {', '.join(missing)} (ni dans ~/.config/opencode, ni dans les repos) — "
             "installe ECC pour OpenCode (README, section « Intégration ECC ») ou mets "
             "ECC_INVOKE_COMMANDS=false",
-            critical=False,
+            critical=(config.ecc_reviews_fail_closed or config.design_review_required),
         )]
-    return [CheckResult(label, True, ", ".join(wanted), critical=False)]
+    return [CheckResult(label, True, ", ".join(wanted),
+                        critical=(config.ecc_reviews_fail_closed or config.design_review_required))]
 
 
 def check_agentshield(config: Config) -> list[CheckResult]:

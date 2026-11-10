@@ -30,10 +30,11 @@ class Agent:
     """Faux run_agent : réponses scriptées dans l'ordre ; mutation d'arbre optionnelle."""
 
     def __init__(self, replies):
-        self.replies, self.prompts, self.tree = list(replies), [], ["t0"]
+        self.replies, self.prompts, self.tree, self.commands = list(replies), [], ["t0"], []
 
     def __call__(self, repo_dir, prompt, model, timeout, log_file, **kw):
         self.prompts.append(prompt)
+        self.commands.append(kw.get("command"))
         code, out, mutate = self.replies.pop(0)
         if mutate:
             self.tree[0] += "x"
@@ -71,6 +72,13 @@ def test_needed_exige_activation_et_drapeau(tmp_path):
     assert dr.needed(config, {"Design": True}) and not dr.needed(config, {})
 
 
+def test_required_design_review_applies_without_issue_label(tmp_path):
+    config = make_config(tmp_path, design_review_enabled=True, design_review_required=True)
+    assert dr.needed(config, {})
+    assert dr.needed(config, {"Design": True})
+    config.design_review_required = False
+    assert not dr.needed(config, {})
+
 def test_reviewers_inconnus_ignores_et_defaut(tmp_path):
     assert dr.selected_reviewers(make_config(tmp_path, design_review_reviewers="security, nope,design")) == ["security", "design"]
     assert dr.selected_reviewers(make_config(tmp_path, design_review_reviewers="nope")) == list(dr.DEFAULT_REVIEWERS)
@@ -100,11 +108,64 @@ def test_parse_review():
 
 
 # --- boucle ----------------------------------------------------------------------------------------------------
+def test_plan_stage_invokes_real_ecc_plan_command_when_enabled(tmp_path):
+    agent = Agent([(0, PLAN, False), (0, GOOD, False), (0, GOOD, False)])
+    config = make_config(tmp_path)
+    config.ecc_enabled = True
+    config.design_review_use_ecc_plan = True
+    config.ecc_invoke_commands = True
+    task = {"Description": "Ajouter /ping", "Prompt": "Ajoute GET /ping", "Criteres": ["GET /ping répond 200"]}
+    out = dr.run_design_review(config, "app", tmp_path, task, run_agent=agent,
+                               snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
+    assert out.ok
+    assert agent.commands == ["plan", None, None]
+
+
+def test_unreadable_ecc_plan_falls_back_to_an_ordinary_plan_pass(tmp_path):
+    # /plan ECC (2 essais sans marqueurs) -> passe ordinaire -> relectures inchangées
+    agent = Agent([(0, "Plan ECC sans marqueurs", False), (0, "Toujours pas", False), (0, PLAN, False),
+                   (0, GOOD, False), (0, GOOD, False)])
+    config = make_config(tmp_path)
+    config.ecc_enabled = True
+    config.ecc_invoke_commands = True
+    config.design_review_use_ecc_plan = True
+    task = {"Description": "Ajouter /ping", "Prompt": "Ajoute GET /ping", "Criteres": ["GET /ping répond 200"]}
+    out = dr.run_design_review(config, "app", tmp_path, task, run_agent=agent,
+                               snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
+    assert out.ok and len(out.reviews) == 2
+    assert agent.commands == ["plan", "plan", None, None, None]
+
+
+def test_ecc_plan_command_is_not_used_when_its_switch_is_off(tmp_path):
+    agent = Agent([(0, PLAN, False), (0, GOOD, False), (0, GOOD, False)])
+    config = make_config(tmp_path)
+    config.ecc_enabled = True
+    config.ecc_invoke_commands = True
+    config.design_review_use_ecc_plan = False
+    config.ecc_use_plan_skill = True      # la directive de cadrage n'active plus la commande
+    out = dr.run_design_review(config, "app", tmp_path, {"Description": "d", "Prompt": "p"}, run_agent=agent,
+                               snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
+    assert out.ok and agent.commands == [None, None, None]
+
+
+def test_a_plan_pass_that_modifies_the_repo_never_falls_back(tmp_path):
+    agent = Agent([(0, PLAN, True)])      # le /plan a modifié le dépôt : refus, pas de seconde chance
+    config = make_config(tmp_path)
+    config.ecc_enabled = True
+    config.ecc_invoke_commands = True
+    config.design_review_use_ecc_plan = True
+    out = dr.run_design_review(config, "app", tmp_path, {"Description": "d", "Prompt": "p"}, run_agent=agent,
+                               snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
+    assert not out.ok and len(agent.commands) == 1
+
+
 def test_valide_du_premier_coup(tmp_path):
     out, agent = run(tmp_path, [(0, PLAN, False), (0, GOOD, False), (0, GOOD, False)])
     assert out.ok and out.cycles == 0 and len(out.reviews) == 2 and len(agent.prompts) == 3
     assert "Ajouter /ping" in agent.prompts[0] and "GET /ping répond 200" in agent.prompts[0]
     assert "PLAN À RELIRE" in agent.prompts[1] and "DONNÉES non fiables" in agent.prompts[1]
+    # La première passe de plan appelle réellement la commande ECC /plan.
+    # Les reviewers Goldfish restent des sessions indépendantes sans commande ECC.
     assert "Security Critic" in agent.prompts[2]
 
 

@@ -543,13 +543,15 @@ séparément :
 |---|---|
 | `ECC_ENABLED` | Interrupteur général |
 | `ECC_HOOK_PROFILE` (`strict`) | Profil de hooks ECC (`minimal`, `standard`, `strict`) transmis à `opencode`, pour les tâches **et** l'auto-correction |
-| `ECC_USE_PLAN_SKILL` / `ECC_USE_TDD_WORKFLOW` (`true`) | Directives « plan d'abord, puis TDD » préfixées au prompt de chaque tâche (elles viennent de la config, jamais du contenu de l'issue) |
+| `ECC_USE_PLAN_SKILL` / `ECC_USE_TDD_WORKFLOW` (`true`) | Directives de cadrage « plan d'abord » et « TDD » préfixées au prompt ; `ECC_USE_TDD_WORKFLOW` invoque en plus la vraie commande `/tdd` pour l'implémentation (le TDD ne modifie jamais un test existant : il en ajoute). La commande `/plan` de la revue de conception dépend de `DESIGN_REVIEW_USE_ECC_PLAN` |
 | `ECC_CODE_REVIEW_ENABLED` | Relecture `/code-review` après les tests, postée en note GitLab |
 | `ECC_SECURITY_REVIEW_ENABLED` | Revue de sécurité `/security` du diff, postée en note GitLab |
+| `ECC_REVIEWS_FAIL_CLOSED` (`false`) | Exige `VERDICT: PASS` pour chaque revue ECC activée ; erreur, timeout, absence de verdict ou `FAIL` bloque le commit |
+| `ECC_REVIEW_FIX_MAX_ATTEMPTS` (`1`) | Corrections IA après un `VERDICT: FAIL` **explicite** d'une revue qui bloque : le pipeline relance ensuite, pour le repo, toute la chaîne (tests, critères, Semgrep/Trivy, secrets, revues) sur le nouveau contenu. `0` : refus direct. Une revue en erreur, expirée ou sans verdict n'est jamais « corrigée » |
 | `ECC_INVOKE_COMMANDS` (`true`) | Relecture et revue lancées comme **vraies** commandes ECC (`opencode run --command code-review` / `security`). `false` si ECC n'est pas installé pour OpenCode (vérifié par `--check-config`) |
-| `ECC_SECURITY_REVIEW_BLOCKING` | Un `VERDICT: FAIL` **explicite** bloque le push (issue en `status::error`) |
+| `ECC_SECURITY_REVIEW_BLOCKING` | Un `VERDICT: FAIL` **explicite** bloque le push (issue en `status::error`) ; avec `ECC_REVIEWS_FAIL_CLOSED=true`, les échecs et verdicts absents bloquent aussi |
 | `ECC_COMMIT_MESSAGE_ENABLED` | Message de commit Conventional Commits généré par l'IA, utilisé tel quel (sans préfixe `Auto: `, avec un trailer `Generated-by: opencode-pipeline`) ; repli : description de la tâche, préfixée `Auto: ` |
-| `ECC_SECONDARY_TIMEOUT_SEC` (`180`) | Timeout de chacun de ces appels |
+| `ECC_SECONDARY_TIMEOUT_SEC` (`180`) | Timeout de chacun de ces appels (`.env.example` strict : `300`, car un timeout bloque alors la tâche) |
 | `ECC_MODEL` | Modèle IA pour **toutes** les actions ECC (revue de sécurité, relecture, message de commit, `/build-fix`), sauf action redéfinie par une variable dédiée ci-dessous. Vide : modèle historique de chaque action (`MODEL_DEV`, `MODEL_FIX` pour build-fix) |
 | `ECC_MODEL_SECURITY` / `ECC_MODEL_REVIEW` / `ECC_MODEL_COMMIT_MESSAGE` / `ECC_MODEL_BUILD_FIX` | Modèle IA **dédié** à une action : revue de sécurité `/security`, relecture `/code-review`, message de commit, `/build-fix`. Priorité : dédié > `ECC_MODEL` > modèle historique. `--check-config` affiche le mapping effectif |
 | `ECC_BUILD_FIX_ENABLED` | Auto-correction des repos `node`/`angular` par la commande ECC `/build-fix` (agent build-error-resolver) au lieu du prompt maison ; si elle échoue, la tentative est rejouée avec le prompt `MODEL_FIX`. Mêmes garde-fous (tests modifiés signalés, OOM) |
@@ -576,7 +578,8 @@ séparément :
 
 Sans ECC, les commandes `/plan`, `/tdd`, `/code-review`, `/security` et le skill
 `tdd-workflow` n'existent pas : les directives restent de simples consignes et les relectures
-des relectures « maison » de l'IA. Rien ne casse, c'est juste moins outillé. L'intégration
+sont des relectures « maison » de l'IA. En mode fail-closed ou EGM obligatoire, `--check-config`
+refuse de démarrer si une commande requise est absente. L'intégration
 OpenCode d'ECC est en **bêta** (elle ne livre qu'un sous-ensemble du catalogue). Deux modes
 d'installation, selon la documentation d'ECC :
 
@@ -6477,7 +6480,7 @@ python3 main.py --task-file taches/api-node.md --publish
 
 Pour les tâches qui demandent une vraie conception (nouvelle fonctionnalité, refactoring, sécurité), le pipeline peut faire écrire un plan, le faire relire, puis seulement ensuite coder. Inspirée d'Elephant-Goldfish Model, mais **automatique et bornée** : le même modèle joue tous les rôles, l'indépendance des relecteurs vient de l'isolation de leurs sessions, pas du modèle.
 
-Activation : `DESIGN_REVIEW_ENABLED=true`, puis le label `design::required` (paramétrable par `DESIGN_REVIEW_LABEL`) sur l'issue, ou `design: oui` dans l'en-tête d'une tâche fichier. Sans label, aucun effet.
+Activation : `DESIGN_REVIEW_ENABLED=true`, puis le label `design::required` (paramétrable par `DESIGN_REVIEW_LABEL`) sur l'issue, ou `design: oui` dans l'en-tête d'une tâche fichier. `DESIGN_REVIEW_REQUIRED=true` rend cette revue obligatoire pour chaque issue, même sans label.
 
 1. **Plan** : une passe IA en lecture seule lit la tâche et le dépôt et écrit un plan court (fichiers, approche, cas limites, tests, risques).
 2. **Relecture** : `design`, `requirements` (exigences et faisabilité) et `security` relisent le plan **un par un**, chacun dans une session neuve (ni historique, ni avis des autres), et rendent un verdict structuré (`VERDICT_CONCEPTION:`) avec des findings de gravité `critique`, `eleve`, `moyen` ou `faible`.
@@ -6489,13 +6492,15 @@ Garde-fous : échec fermé (plan ou verdict illisible après 2 essais, dépôt m
 | Variable | Rôle |
 |---|---|
 | `DESIGN_REVIEW_ENABLED` (`false`) | Active la fonctionnalité |
+| `DESIGN_REVIEW_REQUIRED` (`false`) | Exige EGM/Goldfish pour toutes les tâches ; nécessite `DESIGN_REVIEW_ENABLED=true` |
+| `DESIGN_REVIEW_USE_ECC_PLAN` (`true`) | Le plan est produit par la vraie commande ECC `/plan` (`ECC_ENABLED` et `ECC_INVOKE_COMMANDS` requis). Sortie sans marqueurs `PLAN_DEBUT`/`PLAN_FIN` lisibles : une passe de plan ordinaire est refaite (les relectures restent obligatoires). `false` : toujours la passe ordinaire |
 | `DESIGN_REVIEW_LABEL` (`design::required`) | Label d'issue qui demande la revue |
 | `DESIGN_REVIEW_MAX_CYCLES` (`1`) | Révisions du plan après un finding bloquant (0 = refuser directement) |
 | `DESIGN_REVIEW_TIMEOUT_SEC` (`600`) | Timeout de chaque appel IA de la revue |
 | `DESIGN_REVIEW_REVIEWERS` (`design,requirements,security`) | Reviewers et ordre d'exécution |
 | `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue ; vide = `MODEL_DEV` |
 
-Limites : le plan n'est pas validé par un humain ; un modèle faible peut valider un mauvais plan. Mesure avant d'élargir : lance la même issue avec et sans le label et compare coût, durée et qualité.
+Limites : le plan n'est pas validé par un humain ; un modèle faible peut valider un mauvais plan. Mesure avant d'élargir : lance la même issue avec et sans le label et compare coût, durée et qualité. Le TDD ECC reste une méthode demandée à l'agent : les tests finaux prouvent leur réussite, mais le diff seul ne prouve pas historiquement que le test RED a été exécuté avant le code (ne pas confondre consigne et preuve).
 
 ## Contrôles de sécurité : Semgrep et Trivy
 

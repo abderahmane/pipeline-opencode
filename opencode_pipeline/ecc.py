@@ -76,6 +76,8 @@ VALID_HOOK_PROFILES = ("minimal", "standard", "strict")
 # permissions, hooks, MCP), pas une revue du code — ce n'est pas la bonne commande ici.
 ECC_SECURITY_COMMAND = "security"
 ECC_REVIEW_COMMAND = "code-review"
+ECC_PLAN_COMMAND = "plan"
+ECC_TDD_COMMAND = "tdd"
 # /build-fix (agent build-error-resolver) est orienté TypeScript (`tsc --noEmit`).
 ECC_BUILD_FIX_COMMAND = "build-fix"
 BUILD_FIX_REPO_TYPES = ("node", "angular")
@@ -94,8 +96,11 @@ _STAGED_DIFF = (
 
 REVIEW_PROMPT = (
     "Fais une relecture de code EN LECTURE SEULE des modifications en cours dans ce dépôt "
-    f"({_STAGED_DIFF}). Si la commande ECC /code-review est disponible, "
-    "applique-la. Signale les régressions, oublis et incohérences, par ordre d'importance. "
+    f"({_STAGED_DIFF}). Applique ECC /code-review si disponible. Signale les régressions, "
+    "bugs, oublis, incohérences et tests manquants, par ordre de gravité. Ne rends PASS que "
+    "si aucun défaut bloquant ou élevé n'est identifié. Termine par exactement une ligne : "
+    "`VERDICT: PASS` (aucun défaut bloquant/élevé) ou `VERDICT: FAIL` (au moins un défaut "
+    "bloquant/élevé). "
     f"{_NO_MODIFICATION} : réponds uniquement par ton compte rendu."
 )
 
@@ -225,8 +230,13 @@ def augment_prompt_with_ecc(prompt: str, config: Config) -> str:
         )
     if config.ecc_use_tdd_workflow:
         directives.append(
-            "Applique le workflow TDD (skill ECC 'tdd-workflow' s'il est disponible) : écris le test "
-            "qui échoue avant le code, puis implémente jusqu'à ce qu'il passe."
+            "Applique STRICTEMENT le workflow TDD (skill ECC 'tdd-workflow' s'il est disponible) : "
+            "1) explore les tests et conventions existants ; 2) AJOUTE un NOUVEAU test ciblé (ne modifie jamais un test existant) AVANT "
+            "toute modification du code applicatif ; 3) exécute ce test et constate son échec (RED) ; "
+            "4) implémente le minimum nécessaire (GREEN) ; 5) refactorise sans changer le comportement ; "
+            "6) relance les tests ciblés puis toute la suite. Ne prétends jamais avoir observé RED si le "
+            "test n'a pas réellement été exécuté. Dans le rapport final, indique les commandes exécutées "
+            "et leurs codes de sortie."
         )
     if not directives:
         return prompt
@@ -362,6 +372,17 @@ class EccOutcome:
     security_done: bool = False                     # la revue de sécurité a bien été exécutée
     security_verdict: str | None = None             # PASS | FAIL | None (non concluante)
     review_done: bool = False                       # la relecture de code a bien été exécutée
+    review_verdict: str | None = None               # PASS | FAIL | None (non concluante)
+    # Comptes rendus des revues ayant rendu un VERDICT: FAIL explicite (vides sinon) : ils nourrissent
+    # la correction automatique bornée (ECC_REVIEW_FIX_MAX_ATTEMPTS, review_fix.py). Une revue en erreur,
+    # expirée ou sans verdict n'est PAS corrigeable : rien à corriger, la tâche reste bloquée.
+    security_fail_text: str = ""
+    review_fail_text: str = ""
+    blocked_by_fail: bool = False                   # le blocage vient d'un VERDICT: FAIL explicite
+
+    @property
+    def fixable(self) -> bool:
+        return bool(self.blocked and self.blocked_by_fail and (self.security_fail_text or self.review_fail_text))
 
 
 _EXIT_TIMEOUT = 124
@@ -417,9 +438,9 @@ def run_ecc_checks(repo_dir: Path, config: Config, log_dir: Path, fallback_messa
     """Relecture, revue de sécurité et message de commit, à lancer après les tests et
     avant le commit. Retourne None si rien n'est activé.
 
-    Ne bloque JAMAIS le pipeline, sauf deux cas explicites que l'appelant doit traiter :
-    `tree_clean` False (dépôt modifié et non restauré) et `blocked` (revue de sécurité
-    bloquante ET verdict FAIL explicite)."""
+    En mode historique, les revues restent informatives sauf configuration de blocage.
+    Avec ECC_REVIEWS_FAIL_CLOSED=true, toute revue activée doit aboutir et rendre
+    VERDICT: PASS ; absence d'appel, erreur, timeout, verdict absent ou FAIL bloque."""
     if not config.ecc_enabled:
         return None
     if not (config.ecc_security_review_enabled or config.ecc_code_review_enabled or config.ecc_commit_message_enabled):
@@ -432,19 +453,28 @@ def run_ecc_checks(repo_dir: Path, config: Config, log_dir: Path, fallback_messa
         run = _guarded_ai_call(repo_dir, config, log_dir, SECURITY_PROMPT, "security",
                                command=ECC_SECURITY_COMMAND, model=ecc_model_for(config, "security"))
         if run is not None:
-            outcome.security_done = True   # lot 33 : la revue a tourné, même si elle a échoué
+            outcome.security_done = True   # la revue a été invoquée, même si elle a échoué
             if run.exit_code != 0:
                 outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"La revue n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
+                if config.ecc_reviews_fail_closed:
+                    outcome.blocked = "la revue de sécurité ECC n'a pas abouti (mode fail-closed)"
             else:
                 verdict = _parse_verdict(run.output)
                 outcome.security_verdict = verdict
                 text = run.output.strip()[-1500:]
                 if verdict is None:
-                    text += "\n\n(Aucun verdict explicite : revue non concluante, rien n'est bloqué.)"
+                    text += "\n\n(Aucun verdict explicite : revue non concluante.)"
                 outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"```\n{text}\n```"))
-                if verdict == "FAIL" and config.ecc_security_review_blocking:
+                if verdict == "FAIL":
+                    outcome.security_fail_text = text
+                if verdict == "FAIL" and (config.ecc_security_review_blocking or config.ecc_reviews_fail_closed):
                     outcome.blocked = "la revue de sécurité ECC a rendu VERDICT: FAIL"
+                    outcome.blocked_by_fail = True
+                elif verdict is None and config.ecc_reviews_fail_closed:
+                    outcome.blocked = "la revue de sécurité ECC n'a fourni aucun verdict exploitable"
             outcome.tree_clean = run.tree_clean
+        elif config.ecc_reviews_fail_closed:
+            outcome.blocked = "impossible de figer le dépôt pour exécuter la revue de sécurité ECC"
         if not outcome.tree_clean or outcome.blocked:
             return outcome
 
@@ -455,10 +485,21 @@ def run_ecc_checks(repo_dir: Path, config: Config, log_dir: Path, fallback_messa
             outcome.review_done = True   # lot 33 : la relecture a tourné, même si elle a échoué
             if run.exit_code != 0:
                 outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"La relecture n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
+                if config.ecc_reviews_fail_closed:
+                    outcome.blocked = "la relecture ECC n'a pas abouti (mode fail-closed)"
             else:
+                outcome.review_verdict = _parse_verdict(run.output)
+                if outcome.review_verdict == "FAIL":
+                    outcome.review_fail_text = run.output.strip()[-1500:]
                 outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"```\n{run.output.strip()[-1500:]}\n```"))
+                if config.ecc_reviews_fail_closed and outcome.review_verdict != "PASS":
+                    outcome.blocked_by_fail = outcome.review_verdict == "FAIL"
+                    outcome.blocked = ("la relecture ECC a rendu VERDICT: FAIL" if outcome.review_verdict == "FAIL"
+                                       else "la relecture ECC n'a fourni aucun verdict exploitable")
             outcome.tree_clean = run.tree_clean
-        if not outcome.tree_clean:
+        elif config.ecc_reviews_fail_closed:
+            outcome.blocked = "impossible de figer le dépôt pour exécuter la relecture ECC"
+        if not outcome.tree_clean or outcome.blocked:
             return outcome
 
     if config.ecc_commit_message_enabled:

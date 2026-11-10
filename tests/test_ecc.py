@@ -108,6 +108,12 @@ def test_augment_prompt_prefixes_both_directives_and_keeps_the_task_verbatim(con
     assert result.endswith("\n\nFais le truc")
 
 
+def test_ecc_tdd_command_is_the_command_used_for_implementation(config):
+    from opencode_pipeline.ecc import ECC_TDD_COMMAND
+    _enable(config, use_tdd_workflow=True, invoke_commands=True)
+    assert ECC_TDD_COMMAND == "tdd"
+
+
 def test_augment_prompt_respects_each_directive_flag(config):
     _enable(config, use_plan_skill=True, use_tdd_workflow=False)
     only_plan = augment_prompt_with_ecc("X", config)
@@ -351,6 +357,28 @@ def test_security_review_that_crashed_never_blocks(config, tmp_path, monkeypatch
     assert "n'a pas abouti" in outcome.notes[0]
 
 
+
+def test_security_review_is_fail_closed_when_strict_and_verdict_is_missing(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Analyse sans conclusion."))
+    _enable(config, security_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and "aucun verdict" in outcome.blocked
+
+
+def test_code_review_requires_explicit_pass_in_strict_mode(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Revue terminée sans verdict"))
+    _enable(config, code_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and "aucun verdict" in outcome.blocked
+
+
+def test_code_review_fail_verdict_blocks_in_strict_mode(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Bug important\nVERDICT: FAIL"))
+    _enable(config, code_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and "VERDICT: FAIL" in outcome.blocked
+
+
 # --- message de commit -----------------------------------------------------------------------------
 
 def test_parse_commit_message_accepts_conventional_commits():
@@ -468,3 +496,40 @@ def test_build_fix_command_only_for_typescript_repos_and_when_enabled(config):
     assert build_fix_command(config, None) is None
     config.ecc_invoke_commands = False
     assert build_fix_command(config, "node") is None
+
+
+# --- correction après un VERDICT: FAIL explicite (review_fix.py) -------------------------------------------------
+
+def test_tdd_directive_adds_new_tests_and_never_edits_existing_ones(config):
+    _enable(config, use_tdd_workflow=True)
+    text = augment_prompt_with_ecc("Fais le truc", config)
+    assert "NOUVEAU test" in text and "ne modifie jamais un test existant" in text
+    assert "adapte" not in text
+
+
+def test_explicit_security_fail_is_fixable_and_keeps_the_review_text(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Injection SQL ligne 12\nVERDICT: FAIL"))
+    _enable(config, security_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and outcome.fixable and "Injection SQL" in outcome.security_fail_text
+
+
+def test_explicit_code_review_fail_is_fixable_in_strict_mode(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Régression sur /ping\nVERDICT: FAIL"))
+    _enable(config, code_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and outcome.fixable and "Régression" in outcome.review_fail_text
+
+
+def test_missing_verdict_or_crash_is_never_fixable(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Analyse sans conclusion."))
+    _enable(config, security_review_enabled=True, reviews_fail_closed=True)
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert outcome.blocked and not outcome.fixable
+
+
+def test_non_blocking_fail_is_not_fixable(config, tmp_path, monkeypatch):
+    _fake_ai(monkeypatch, _ok("Problème\nVERDICT: FAIL"))
+    _enable(config, code_review_enabled=True)   # mode historique : informatif
+    outcome = run_ecc_checks(_repo(tmp_path), config, tmp_path / "logs", "fallback")
+    assert not outcome.blocked and not outcome.fixable

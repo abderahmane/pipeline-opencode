@@ -342,7 +342,7 @@ _UNSET = object()
 
 
 def _run_commit_push(config, gitlab, telegram, repos, descriptions, *, tests=None, changes=True,
-                     push=OK, ecc=_UNSET, baselines=None):
+                     push=OK, ecc=_UNSET, baselines=None, fix=(0, "corrigé")):
     """Exécute _test_commit_push avec tests/has_changes/commit_and_push simulés.
     `tests` : liste de (CmdResult, nb_tentatives[, fichiers de test modifiés]) consommée repo par repo.
     `ecc` : si fourni, valeur de retour simulée de run_ecc_checks (sinon la vraie fonction
@@ -361,10 +361,14 @@ def _run_commit_push(config, gitlab, telegram, repos, descriptions, *, tests=Non
             commit = stack.enter_context(patch("opencode_pipeline.pipeline.commit_and_push", side_effect=push))
         else:
             commit = stack.enter_context(patch("opencode_pipeline.pipeline.commit_and_push", return_value=push))
-        commit.ecc_mock = (
-            stack.enter_context(patch("opencode_pipeline.pipeline.run_ecc_checks", return_value=ecc))
-            if ecc is not _UNSET else None
-        )
+        if ecc is _UNSET:
+            commit.ecc_mock = None
+        elif isinstance(ecc, list):   # réponses successives (une correction relance la chaîne)
+            commit.ecc_mock = stack.enter_context(patch("opencode_pipeline.pipeline.run_ecc_checks", side_effect=ecc))
+        else:
+            commit.ecc_mock = stack.enter_context(patch("opencode_pipeline.pipeline.run_ecc_checks", return_value=ecc))
+        commit.agent_mock = stack.enter_context(
+            patch("opencode_pipeline.pipeline._run_task_guarded", return_value=fix))
         results = _test_commit_push(config, gitlab, telegram, repos, "feat_x", descriptions,
                                     baselines=baselines)
     return results, commit
@@ -968,6 +972,63 @@ def test_commit_push_never_commits_a_repo_left_modified_by_an_ecc_call(config):
     assert gitlab.mrs == []
     assert gitlab.statuses_of(1) == ["status::error"]
     assert telegram.sent("ECC") and telegram.sent("rien n'a été poussé")
+
+
+def _fail(text="injection SQL ligne 12"):
+    return EccOutcome(notes=["NOTE-FAIL"], blocked="la revue de sécurité ECC a rendu VERDICT: FAIL",
+                      security_fail_text=text, blocked_by_fail=True)
+
+
+def test_review_fail_triggers_one_fix_then_the_whole_chain_runs_again(config):
+    gitlab, telegram = FakeGitLab(), FakeTelegram()
+    results, commit = _run_commit_push(
+        config, gitlab, telegram, ["todo-backend"], [_desc(1)],
+        tests=[(CmdResult(0, "ok", ""), 0), (CmdResult(0, "ok", ""), 0)], ecc=[_fail(), EccOutcome()])
+
+    assert [(r["repo_name"], r["status"]) for r in results] == [("todo-backend", "mr_created")]
+    assert commit.ecc_mock.call_count == 2           # revue refaite sur le contenu corrigé
+    commit.agent_mock.assert_called_once()
+    assert "injection SQL ligne 12" in commit.agent_mock.call_args.args[1]
+    commit.assert_called_once()                       # un seul commit/push
+    assert gitlab.statuses_of(1) != ["status::error"]
+
+
+def test_review_fail_after_the_fix_is_final_when_the_credit_is_spent(config):
+    gitlab, telegram = FakeGitLab(), FakeTelegram()
+    results, commit = _run_commit_push(
+        config, gitlab, telegram, ["todo-backend"], [_desc(1)],
+        tests=[(CmdResult(0, "ok", ""), 0), (CmdResult(0, "ok", ""), 0)], ecc=[_fail(), _fail("toujours là")])
+
+    assert [r["status"] for r in results] == ["review_blocked"]   # une seule entrée, pas de boucle
+    assert commit.agent_mock.call_count == 1 and commit.ecc_mock.call_count == 2
+    commit.assert_not_called()
+    assert gitlab.statuses_of(1) == ["status::error"]
+
+
+def test_review_fail_is_refused_directly_when_fix_attempts_are_zero(config):
+    config.ecc_review_fix_max_attempts = 0
+    gitlab, telegram = FakeGitLab(), FakeTelegram()
+    results, commit = _run_commit_push(config, gitlab, telegram, ["todo-backend"], [_desc(1)], ecc=_fail())
+    assert results[0]["status"] == "review_blocked"
+    commit.agent_mock.assert_not_called()
+    commit.assert_not_called()
+
+
+def test_a_review_without_verdict_is_never_fixed(config):
+    outcome = EccOutcome(notes=["N"], blocked="la revue de sécurité ECC n'a fourni aucun verdict exploitable",
+                         security_fail_text="")
+    results, commit = _run_commit_push(config, FakeGitLab(), FakeTelegram(), ["todo-backend"], [_desc(1)], ecc=outcome)
+    assert results[0]["status"] == "review_blocked"
+    commit.agent_mock.assert_not_called()
+
+
+def test_a_failed_fix_keeps_the_task_blocked_with_the_reason(config):
+    gitlab, telegram = FakeGitLab(), FakeTelegram()
+    results, commit = _run_commit_push(config, gitlab, telegram, ["todo-backend"], [_desc(1)], ecc=_fail(),
+                                       fix=(1, "boom"))
+    assert results[0]["status"] == "review_blocked"
+    commit.assert_not_called()
+    assert any("correction automatique impossible" in body for _, body in gitlab.notes)
 
 
 def test_commit_push_blocked_by_the_security_review_posts_notes_then_stops(config):

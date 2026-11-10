@@ -31,6 +31,7 @@ from . import (
     history,
     model_fallback,
     rate_limit,
+    review_fix,
     run_logs,
     run_state,
     security_scan,
@@ -50,7 +51,7 @@ from .autocorrect_guard import (
     snapshot_tree,
 )
 from .config import Config
-from .ecc import augment_prompt_with_ecc, run_ecc_checks, run_task_kwargs
+from .ecc import ECC_TDD_COMMAND, augment_prompt_with_ecc, run_ecc_checks, run_task_kwargs
 from .git_ops import (
     CmdResult,
     GitCommandError,
@@ -825,7 +826,7 @@ def _send_run_summary(
         "branch_failed": "❌ préparation de branche échouée",
         "mr_failed": "❌ échec création MR",
         "review_dirty": "❌ ECC : dépôt non restauré (non poussé)",
-        "review_blocked": "🛡️ push bloqué par la revue de sécurité ECC",
+        "review_blocked": "🛡️ push bloqué par la revue de sécurité ou la relecture ECC",
         "secret_detected": "🔑 push bloqué : secret détecté dans le diff",
         "publication_blocked": "⛔ push bloqué : tests/validation ou config d'agent modifiés (politique de publication, lot 40)",
         "run_budget_exhausted": "⏸️ arrêté : budget du run épuisé (lot 43)",
@@ -1237,6 +1238,8 @@ def _run_tasks(
                     on_attempt=_on_dev_attempt,
                     fallback=politique_fb, fallback_report=rapport_fb,
                     deadline_monotonic=echeance_tentatives,
+                    command=(ECC_TDD_COMMAND if config.ecc_enabled and config.ecc_use_tdd_workflow
+                             and config.ecc_invoke_commands else None),
                     **run_task_kwargs(config),
                 )
                 if rapport_fb is not None:
@@ -1833,8 +1836,14 @@ def _test_commit_push(
     task_budgets: dict[int, budgets.TaskBudget] | None = None,
     run_deadline: float | None = None,
     stop_out: dict | None = None,
+    review_fix_left: int | None = None,
 ) -> list[dict]:
-    """Teste, commit/push et crée la MR pour chaque repo touché. Retourne le
+    """Teste, commit/push et crée la MR pour chaque repo touché.
+
+    `review_fix_left` : corrections IA encore permises après un VERDICT: FAIL d'une revue ECC
+    (None = ECC_REVIEW_FIX_MAX_ATTEMPTS). Une correction relance cette fonction pour le repo (toute la chaîne de
+    contrôles est refaite sur le nouveau contenu) avec un crédit de moins.
+ Retourne le
     détail par repo (statut + lien MR le cas échéant) pour le récapitulatif final.
 
     baselines (lot 40, affiné lot 84) : état de départ de chaque repo pour le
@@ -2214,6 +2223,20 @@ def _test_commit_push(
                     )
                 repo_results.append({"repo_name": repo_name, "status": "review_dirty", "mr_url": None, "fix_attempts": fix_attempts, "modified_tests": [c.path for c in modified_tests]})
                 continue
+            if ecc.blocked and ecc.fixable:
+                fix_left = config.ecc_review_fix_max_attempts if review_fix_left is None else review_fix_left
+                if fix_left > 0:
+                    done, why = review_fix.apply_fix(
+                        config, repo_name, repo_dir, ecc, run_agent=_run_task_guarded,
+                        task_budgets=repo_task_budgets, attempt=config.ecc_review_fix_max_attempts - fix_left + 1)
+                    if done:
+                        logger.info("%s : correction après une revue ECC en FAIL — contrôles relancés", repo_name)
+                        repo_results.extend(_test_commit_push(
+                            config, gitlab, telegram, [repo_name], branch_name, task_descriptions, baselines,
+                            task_budgets=task_budgets, run_deadline=run_deadline, stop_out=stop_out,
+                            review_fix_left=fix_left - 1))
+                        continue
+                    ecc.blocked = f"{ecc.blocked} ; correction automatique impossible : {why}"
             if ecc.blocked:
                 logger.error("%s : push bloqué — %s", repo_name, ecc.blocked)
                 _safe("Notification Telegram", telegram.send_message,

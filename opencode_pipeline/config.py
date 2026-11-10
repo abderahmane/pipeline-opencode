@@ -543,6 +543,17 @@ class Config:
     ecc_security_review_blocking: bool = field(
         default_factory=lambda: env_flags.env_bool("ECC_SECURITY_REVIEW_BLOCKING", False)
     )
+    # En mode strict, une revue ECC activée doit réellement aboutir et produire
+    # VERDICT: PASS ; erreur, timeout ou verdict absent = blocage (fail closed).
+    ecc_reviews_fail_closed: bool = field(
+        default_factory=lambda: env_flags.env_bool("ECC_REVIEWS_FAIL_CLOSED", False)
+    )
+    # Une revue ECC qui bloque par un VERDICT: FAIL EXPLICITE déclenche au plus N corrections IA ; toute la chaîne
+    # (tests, critères, Semgrep/Trivy, secrets, revues) est ensuite relancée sur le nouveau contenu. 0 = refuser
+    # directement. Sans effet pour une revue en erreur, expirée ou sans verdict (rien à corriger).
+    ecc_review_fix_max_attempts: int = field(
+        default_factory=lambda: max(0, int(os.environ.get("ECC_REVIEW_FIX_MAX_ATTEMPTS", "1")))
+    )
     # Message de commit au format Conventional Commits (convention d'ECC), généré par l'IA
     # en lecture seule ; repli sur la description de la tâche si la réponse est inutilisable.
     ecc_commit_message_enabled: bool = field(
@@ -646,6 +657,17 @@ class Config:
     # DESIGN_REVIEW_MAX_CYCLES fois ; un finding critique/élevé restant refuse la tâche AVANT tout code. Désactivée par défaut.
     design_review_enabled: bool = field(
         default_factory=lambda: env_flags.env_bool("DESIGN_REVIEW_ENABLED", False)
+    )
+    # Exige la revue EGM/Goldfish pour chaque tâche, pas seulement celles portant
+    # le label design::required. Échec fermé si le plan ou un reviewer est indisponible.
+    design_review_required: bool = field(
+        default_factory=lambda: env_flags.env_bool("DESIGN_REVIEW_REQUIRED", False)
+    )
+    # Le plan est produit par la vraie commande ECC /plan (ECC_ENABLED et ECC_INVOKE_COMMANDS requis). Si sa sortie
+    # n'est pas lisible (marqueurs PLAN_DEBUT/PLAN_FIN absents), une passe de plan ordinaire est refaite : les
+    # relectures qui suivent restent obligatoires. false : toujours la passe ordinaire.
+    design_review_use_ecc_plan: bool = field(
+        default_factory=lambda: env_flags.env_bool("DESIGN_REVIEW_USE_ECC_PLAN", True)
     )
     design_review_max_cycles: int = field(
         default_factory=lambda: max(0, int(os.environ.get("DESIGN_REVIEW_MAX_CYCLES", "1")))

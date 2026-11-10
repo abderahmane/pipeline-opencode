@@ -69,7 +69,7 @@ RUN cd /opt/npm-tools \
 # désactiver les hooks d'ECC en réécrivant sa propre config.
 #
 # La construction échoue si les commandes appelées par le pipeline
-# (code-review, security, build-fix) ou le plugin compilé manquent.
+# (plan, tdd, code-review, security, build-fix) ou le plugin compilé manquent.
 # Image sans ECC : docker build --build-arg ECC_VERSION= .
 #
 # Lot 95 : opencode (>= 1.18) maintient à CHAQUE démarrage un .gitignore dans chaque
@@ -89,7 +89,7 @@ RUN mkdir -p "$OPENCODE_CONFIG_DIR" \
  && if [ -n "$ECC_VERSION" ]; then \
       ecc-install --target opencode --profile full --enable-hooks \
       && test -f "$NPM_TOOLS_DIR/node_modules/ecc-universal/.opencode/dist/index.js" \
-      && for c in code-review security build-fix; do \
+      && for c in plan tdd code-review security build-fix; do \
            [ -f "$OPENCODE_CONFIG_DIR/command/$c.md" ] \
            || [ -f "$OPENCODE_CONFIG_DIR/commands/$c.md" ] \
            || grep -qsE "\"$c\"[[:space:]]*:" "$OPENCODE_CONFIG_DIR/opencode.json" "$OPENCODE_CONFIG_DIR/opencode.jsonc" \

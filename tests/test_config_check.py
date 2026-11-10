@@ -255,19 +255,31 @@ def _ecc_reviews_on(config, monkeypatch, tmp_path):
 
 def test_check_ecc_commands_warns_when_the_commands_are_not_installed(config, monkeypatch, tmp_path):
     _ecc_reviews_on(config, monkeypatch, tmp_path)
+    config.design_review_enabled = True
     [result] = config_check.check_ecc_commands(config)
     assert not result.ok and not result.critical
     assert "security" in result.detail and "code-review" in result.detail
+    assert "plan" in result.detail and "tdd" in result.detail
     assert "ECC_INVOKE_COMMANDS=false" in result.detail
 
 
 def test_check_ecc_commands_finds_a_command_file_or_an_opencode_json_entry(config, monkeypatch, tmp_path):
     oc = _ecc_reviews_on(config, monkeypatch, tmp_path)
     (oc / "commands").mkdir(parents=True)
-    (oc / "commands" / "security.md").write_text("---\nagent: security-reviewer\n---\n")
+    for name in ("plan", "tdd", "security"):
+        (oc / "commands" / f"{name}.md").write_text("---\nagent: reviewer\n---\n")
     (oc / "opencode.json").write_text('{"command": {"code-review": {"template": "x"}}}')
     [result] = config_check.check_ecc_commands(config)
     assert result.ok
+
+
+def test_missing_plan_or_tdd_is_critical_when_design_review_is_required(config, monkeypatch, tmp_path):
+    _ecc_reviews_on(config, monkeypatch, tmp_path)
+    config.design_review_enabled = True
+    config.design_review_required = True
+    [result] = config_check.check_ecc_commands(config)
+    assert not result.ok and result.critical
+    assert "plan" in result.detail and "tdd" in result.detail
 
 
 def test_check_ecc_commands_is_silent_when_commands_are_not_used(config, monkeypatch, tmp_path):
@@ -433,7 +445,7 @@ def test_check_ecc_commands_requires_build_fix_for_typescript_repos(config, monk
     monkeypatch.delenv("OPENCODE_CONFIG_DIR", raising=False)
     config.ecc_build_fix_enabled = True
     (oc / "commands").mkdir(parents=True)
-    for name in ("security", "code-review"):
+    for name in ("plan", "tdd", "security", "code-review"):
         (oc / "commands" / f"{name}.md").write_text("x")
     [result] = config_check.check_ecc_commands(config)
     assert not result.ok and "build-fix" in result.detail
@@ -448,7 +460,7 @@ def test_check_ecc_commands_ignores_build_fix_without_typescript_repo(config, mo
     config.ecc_build_fix_enabled = True
     config.repos = [RepoConfig("api", "spring")]
     (oc / "commands").mkdir(parents=True)
-    for name in ("security", "code-review"):
+    for name in ("plan", "tdd", "security", "code-review"):
         (oc / "commands" / f"{name}.md").write_text("x")
     [result] = config_check.check_ecc_commands(config)
     assert result.ok and "build-fix" not in result.detail
@@ -510,3 +522,13 @@ def test_ecc_reviews_helper_ignores_the_real_image_config(config, monkeypatch, t
     [result] = config_check.check_ecc_commands(config)
     assert not result.ok and not result.critical
     assert "ECC_INVOKE_COMMANDS=false" in result.detail
+
+
+def test_check_ecc_commands_does_not_require_plan_without_design_review_or_when_switched_off(config, monkeypatch, tmp_path):
+    _ecc_reviews_on(config, monkeypatch, tmp_path)
+    [result] = config_check.check_ecc_commands(config)
+    assert "plan" not in result.detail                       # revue de conception désactivée
+    config.design_review_enabled = True
+    config.design_review_use_ecc_plan = False
+    [result] = config_check.check_ecc_commands(config)
+    assert "plan" not in result.detail
