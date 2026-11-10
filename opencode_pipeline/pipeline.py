@@ -70,6 +70,7 @@ from .git_ops import (
 )
 from .forge import ForgeRouter
 from .github_client import GitHubClient
+from .github_issues import GitHubIssues
 from .jira_client import JiraClient
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
 from .hardening import write_state_file
@@ -335,13 +336,21 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
             GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
             config.github_project_map(), issues=local_sink)
     else:
-        gitlab = GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
-        if config.github_repos or config.issue_tracker == "jira":
-            jira = (JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email, dry_run=config.dry_run)
-                    if config.issue_tracker == "jira" else None)
+        code_gitlab = (GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
+                       if config.needs_gitlab else None)
+        if config.github_repos or config.issue_tracker != "gitlab":
+            tracker: Any = None
+            if config.issue_tracker == "jira":
+                tracker = JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email,
+                                     dry_run=config.dry_run)
+            elif config.issue_tracker == "github":
+                tracker = GitHubIssues(config.github_token, config.github_issues_repo, dry_run=config.dry_run)
             gitlab = ForgeRouter(
-                gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
-                config.github_project_map(), issues=jira)
+                code_gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
+                config.github_project_map(), issues=tracker)
+        else:
+            assert code_gitlab is not None   # needs_gitlab est vrai quand les issues sont sur GitLab
+            gitlab = code_gitlab
     telegram = TelegramClient(
         config.telegram_bot_token, dry_run=config.dry_run,
         max_messages_per_run=config.telegram_max_messages_per_run,

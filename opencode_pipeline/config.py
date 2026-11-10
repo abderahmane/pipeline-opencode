@@ -332,8 +332,10 @@ class Config:
         default_factory=lambda: env_flags.env_bool("ISSUE_PROVENANCE_CHECK", True)
     )
     gitlab_token: str = field(default_factory=lambda: os.environ.get("GITLAB_TOKEN", ""))
-    # Tracker des issues : "gitlab" (défaut) ou "jira" (Cloud ou Data Center). Les statuts restent des labels Jira.
+    # Tracker des issues : "gitlab" (défaut), "jira" (Cloud ou Data Center) ou "github" (issues GitHub.com, dépôt
+    # GITHUB_ISSUES_REPO, jeton GITHUB_TOKEN). Sur Jira et GitHub, les statuts restent des labels.
     issue_tracker: str = field(default_factory=lambda: os.environ.get("ISSUE_TRACKER", "").strip().lower() or "gitlab")
+    github_issues_repo: str = field(default_factory=lambda: os.environ.get("GITHUB_ISSUES_REPO", "").strip())
     jira_url: str = field(default_factory=lambda: os.environ.get("JIRA_URL", "").strip())
     jira_project: str = field(default_factory=lambda: os.environ.get("JIRA_PROJECT", "").strip())
     jira_email: str = field(default_factory=lambda: os.environ.get("JIRA_EMAIL", "").strip())
@@ -817,7 +819,15 @@ class Config:
         """Lien (markdown) vers l'issue source, selon le tracker."""
         if self.issue_tracker == "jira":
             return f"{self.jira_url.rstrip('/')}/browse/{self.jira_project}-{iid}"
+        if self.issue_tracker == "github":
+            return f"https://github.com/{self.github_issues_repo}/issues/{iid}"
         return f"{self.gitlab_base_url}/{self.tasks_project}/-/issues/{iid}"
+
+    @property
+    def needs_gitlab(self) -> bool:
+        """GitLab n'est utilisé que si les issues y sont ou si au moins un repo de code n'est pas sur GitHub : sinon
+        (issues sur GitHub ou Jira, tous les repos dans GITHUB_REPOS) GITLAB_TOKEN n'est pas exigé."""
+        return self.issue_tracker == "gitlab" or any(not self.is_github(r) for r in self.repo_names())
 
     def is_github(self, name: str) -> bool:
         return name in self.github_repos

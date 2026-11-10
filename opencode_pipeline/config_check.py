@@ -77,6 +77,8 @@ class CheckResult:
 
 
 def check_gitlab_token(config: Config) -> CheckResult:
+    if not config.needs_gitlab:
+        return CheckResult("Token GitLab", True, "non utilisé : issues et code hors GitLab", critical=False)
     if not config.gitlab_token:
         return CheckResult("Token GitLab", False, "GITLAB_TOKEN absent")
     try:
@@ -136,10 +138,10 @@ def check_github(config: Config) -> list[CheckResult]:
 
 def check_jira(config: Config) -> list[CheckResult]:
     """ISSUE_TRACKER=jira : configuration complète, libellés de statut valides pour Jira, compte et projet accessibles."""
-    if config.issue_tracker == "gitlab":
+    if config.issue_tracker in ("gitlab", "github"):
         return []
     if config.issue_tracker != "jira":
-        return [CheckResult("Tracker d'issues", False, "ISSUE_TRACKER doit valoir gitlab ou jira")]
+        return [CheckResult("Tracker d'issues", False, "ISSUE_TRACKER doit valoir gitlab, jira ou github")]
     missing = [name for name, value in (("JIRA_URL", config.jira_url), ("JIRA_PROJECT", config.jira_project),
                                         ("JIRA_TOKEN", config.jira_token)) if not value]
     if missing:
@@ -168,9 +170,50 @@ def check_jira(config: Config) -> list[CheckResult]:
     return results
 
 
+def check_github_issues(config: Config) -> list[CheckResult]:
+    """ISSUE_TRACKER=github : dépôt d'issues valide, token valide, accès en lecture/écriture aux issues, libellés de
+    statut acceptés par GitHub."""
+    if config.issue_tracker != "github":
+        return []
+    from .github_client import valid_project
+    if not valid_project(config.github_issues_repo):
+        return [CheckResult("Issues GitHub", False, "GITHUB_ISSUES_REPO absent ou invalide (« propriétaire/repo » attendu)")]
+    if not config.github_token:
+        return [CheckResult("Issues GitHub", False, "GITHUB_TOKEN absent")]
+    from .github_issues import GitHubIssues
+    client = GitHubIssues(config.github_token, config.github_issues_repo)
+    results: list[CheckResult] = []
+    too_long = [label for label in statuses.LABELS.all if len(label) > 50]
+    if too_long:
+        results.append(CheckResult("Issues GitHub : libellés de statut", False,
+                                   "un label GitHub fait 50 caractères au plus : " + ", ".join(too_long)))
+    try:
+        me = client._request("get", "/user", timeout=10)
+        if me.status_code != 200:
+            return [*results, CheckResult("Token GitHub (issues)", False, f"HTTP {me.status_code}")]
+        results.append(CheckResult("Token GitHub (issues)", True, "valide — connecté en tant que " + str(me.json().get("login") or "?")))
+        repo = client._request("get", client._base, timeout=10)
+        if repo.status_code != 200:
+            results.append(CheckResult("Dépôt d'issues GitHub", False,
+                                       f"HTTP {repo.status_code} (dépôt introuvable ou sans accès)"))
+        else:
+            data = repo.json()
+            perms = data.get("permissions") if isinstance(data, dict) else None
+            writable = bool(isinstance(perms, dict) and (perms.get("triage") or perms.get("push")))
+            if not data.get("has_issues", True):
+                results.append(CheckResult("Dépôt d'issues GitHub", False, "les issues sont désactivées sur ce dépôt"))
+            else:
+                results.append(CheckResult("Dépôt d'issues GitHub", writable,
+                                           config.github_issues_repo if writable else
+                                           "droits insuffisants : le token doit pouvoir poser des labels et des commentaires (Issues en écriture)"))
+    except requests.RequestException as exc:
+        results.append(CheckResult("Token GitHub (issues)", False, f"erreur réseau : {type(exc).__name__}"))
+    return results
+
+
 def check_gitlab_project(config: Config, token_ok: bool) -> CheckResult:
-    if config.issue_tracker == "jira":
-        return CheckResult("Projet GitLab (tasks_project)", True, "non utilisé : issues sur Jira")
+    if config.issue_tracker in ("jira", "github"):
+        return CheckResult("Projet GitLab (tasks_project)", True, f"non utilisé : issues sur {'GitHub' if config.issue_tracker == 'github' else 'Jira'}")
     if not token_ok:
         return CheckResult("Projet GitLab (tasks_project)", False, "ignoré (token GitLab invalide)")
     try:
@@ -413,7 +456,7 @@ def check_profile_enforcement(
     def _refus(nom: str, detail: str) -> None:
         refus.append(CheckResult(f"Profil production : {nom}", False, detail, critical=True))
 
-    if gitlab_authors and not config.gitlab_token:
+    if gitlab_authors and config.needs_gitlab and not config.gitlab_token:
         _refus("secret GitLab absent", "GITLAB_TOKEN absent : aucun accès GitLab possible (token à périmètre "
                                       "minimal recommandé — README « Sécurité »)")
     if gitlab_authors and not state["authors"]:
@@ -1413,6 +1456,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.append(check_gitlab_project(config, token_ok=token_check.ok))
     results.extend(check_github(config))
     results.extend(check_jira(config))
+    results.extend(check_github_issues(config))
 
     results.append(check_telegram_bot(config))
     results.append(check_telegram_chat_id(config))

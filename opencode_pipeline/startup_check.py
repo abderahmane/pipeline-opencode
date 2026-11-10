@@ -211,9 +211,11 @@ def check_git_repos(config: Config) -> list[CheckResult]:
 
 
 def check_gitlab_readonly(config: Config) -> list[CheckResult]:
+    if not config.needs_gitlab:
+        return []
     if not config.gitlab_token:
         return [CheckResult("Accès GitLab", False, "GITLAB_TOKEN absent")]
-    jira = config.issue_tracker == "jira"
+    jira = config.issue_tracker != "gitlab"   # issues hors GitLab (Jira ou GitHub) : pas de projet de tâches GitLab
     if not jira and not config.tasks_project.strip():
         return [CheckResult("Accès GitLab", False, "TASKS_PROJECT absent")]
     results = []
@@ -246,6 +248,29 @@ def check_jira_readonly(config: Config) -> list[CheckResult]:
     results = []
     for label, path in (("Jira compte", "/rest/api/2/myself"),
                          ("Jira projet", "/rest/api/2/project/" + quote(config.jira_project, safe=""))):
+        try:
+            response = client._request("get", path, timeout=(3, 10))
+            ok = response.status_code == 200
+            results.append(CheckResult(label, ok, f"HTTP {response.status_code}"))
+            if not ok:
+                break
+        except Exception:  # noqa: BLE001
+            results.append(CheckResult(label, False, "connexion/TLS/timeout refusé"))
+            break
+    return results
+
+
+def check_github_issues_readonly(config: Config) -> list[CheckResult]:
+    """Issues sur GitHub : compte du token puis dépôt d'issues, en lecture seule ; aucun corps distant dans les logs."""
+    if not (config.github_issues_repo and config.github_token):
+        return [CheckResult("Accès GitHub (issues)", False, "GITHUB_ISSUES_REPO ou GITHUB_TOKEN absent")]
+    try:
+        from .github_issues import GitHubIssues
+        client = GitHubIssues(config.github_token, config.github_issues_repo)
+    except ValueError as exc:
+        return [CheckResult("Accès GitHub (issues)", False, str(exc))]
+    results = []
+    for label, path in (("GitHub compte", "/user"), ("GitHub dépôt d'issues", client._base)):
         try:
             response = client._request("get", path, timeout=(3, 10))
             ok = response.status_code == 200
@@ -430,6 +455,8 @@ def startup_checks(config: Config, gitlab_checks: bool = True) -> list[CheckResu
         results.extend(check_gitlab_readonly(config))
         if config.issue_tracker == "jira":
             results.extend(check_jira_readonly(config))
+        elif config.issue_tracker == "github":
+            results.extend(check_github_issues_readonly(config))
     # Lot 37 : contrôles de démarrage complémentaires — jamais bloquants, donc en fin de
     # précontrôle (un modèle lent ou un navigateur capricieux ne doit pas refuser le run).
     results.append(check_opencode_version(config))

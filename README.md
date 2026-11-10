@@ -755,7 +755,8 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
 | `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
-| `ISSUE_TRACKER` | `gitlab` | `gitlab` ou `jira` : où sont les issues. Voir « Issues sur Jira » |
+| `ISSUE_TRACKER` | `gitlab` | `gitlab`, `jira` ou `github` : où sont les issues. Voir « Issues sur Jira » et « Issues sur GitHub » |
+| `GITHUB_ISSUES_REPO` | _(vide)_ | Avec `ISSUE_TRACKER=github` : dépôt `propriétaire/repo` qui porte les issues. Le jeton est `GITHUB_TOKEN` |
 | `JIRA_URL`, `JIRA_PROJECT`, `JIRA_EMAIL`, `JIRA_TOKEN` | _(vides)_ | Site Jira (HTTPS), clé du projet, e-mail du compte (Cloud ; vide = Data Center) et token. `JIRA_TOKEN` est un secret retiré de l'environnement de l'IA et des tests |
 | `GITHUB_REPOS` | _(vide)_ | Repos de `GITLAB_REPOS` dont le code est sur GitHub.com (clone/push et Pull Requests) ; les issues et statuts restent sur GitLab. Voir « Repos de code sur GitHub » |
 | `GITHUB_OWNER` | `GITLAB_NAMESPACE` | Propriétaire GitHub des dépôts de `GITHUB_REPOS` |
@@ -6408,6 +6409,21 @@ Avec `ISSUE_TRACKER=jira`, les issues viennent d'un projet Jira (Cloud ou Data C
 - `--check-config` contrôle la configuration, le compte et le projet.
 
 Limites : un seul projet Jira ; pas de champ « jalon » (le groupe d'une tâche est vide) ; les workflows n8n (revue, fusion, promotion) lisent des issues GitLab et doivent être adaptés pour lire les labels Jira.
+
+## Issues sur GitHub
+
+Avec `ISSUE_TRACKER=github` et `GITHUB_ISSUES_REPO=propriétaire/repo`, les issues viennent des issues GitHub.com de ce dépôt ; le code (clone, push, PR) reste sur GitLab ou GitHub. Avec le code aussi sur GitHub (`GITHUB_REPOS`), `GITLAB_TOKEN` n'est plus exigé.
+
+- **Statuts = labels GitHub** : `status::todo`, `status::in_progress`, etc. (mêmes libellés, paramétrables). Pour lancer une tâche, ajoute le label `status::todo` et un label `repo::<nom>` ; GitHub crée un label inconnu au premier ajout.
+- **Format de l'issue** : identique à GitLab (`## Description`, `## Prompt`, et si tu veux `## Critères d'acceptation`). Le numéro de l'issue est utilisé tel quel (`--issue 12`).
+- **Pull Requests ignorées** : l'API GitHub mélange issues et PR, le pipeline ne retient que les vraies issues.
+- **Comptes** : `ALLOWED_AUTHORS` contient des logins GitHub. La provenance est contrôlée dans l'historique : qui a posé `status::todo` (événements de labels), qui a renommé l'issue ou modifié sa description (modifications du corps lues en GraphQL). Un historique illisible ou incomplet fait ignorer l'issue.
+- **Jeton** : le `GITHUB_TOKEN` du code, avec en plus le droit **Issues** en lecture/écriture sur `GITHUB_ISSUES_REPO` (fine-grained : Contents, Pull requests, Issues). Ne le mets jamais dans `.env.agent`.
+- **Notes** : postées en commentaires d'issue. Les captures E2E ne sont **pas** jointes (GitHub n'a pas d'API de dépôt d'image) ; la note l'indique.
+- **Réseau** : décommente `.github.com` dans `docker/egress-proxy/allowlist.txt` et redémarre le proxy.
+- `--check-config` contrôle le dépôt d'issues, le token et ses droits.
+
+Limites : un seul dépôt d'issues ; pas de jalon (groupe vide) ; GitHub.com uniquement (pas GitHub Enterprise) ; les workflows n8n lisent des issues GitLab et doivent être adaptés.
 
 ## Critères d'acceptation
 

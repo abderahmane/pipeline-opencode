@@ -325,7 +325,7 @@ def main() -> int:
 
     # GITLAB_TOKEN n'est exigé que pour le chemin GitLab (collecte d'issues, push,
     # MR) — la livraison locale d'une tâche fichier n'en a pas (dépôts déjà clonés).
-    if not config.gitlab_token and local_task is None:
+    if not config.gitlab_token and local_task is None and config.needs_gitlab:
         logger.error("GITLAB_TOKEN manquant (variable d'environnement).")
         return 1
 
