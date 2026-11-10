@@ -35,7 +35,18 @@ from .procgroup import enable_subreaper, run_in_process_group
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node", "flutter", "dart"})
+_AGENT_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node", "flutter", "dart"})
+SCANNER_COMMANDS = frozenset({"semgrep", "trivy"})
+
+
+def allowed_commands(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """Commandes du service. Service `scanner` : AGENT_ROLE=scanner → semgrep et trivy SEULEMENT (aucun outil de
+    build, aucun opencode) ; toute autre valeur de AGENT_ROLE est refusée au démarrage (main)."""
+    env = os.environ if environ is None else environ
+    return SCANNER_COMMANDS if env.get("AGENT_ROLE", "").strip() == "scanner" else _AGENT_COMMANDS
+
+
+ALLOWED_COMMANDS = allowed_commands()
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_BODY = 1024 * 1024
 MIN_TOKEN_LEN = 32
@@ -132,7 +143,7 @@ def workspace_root(environ: Mapping[str, str] | None = None) -> Path:
 
 def present_secrets(environ: Mapping[str, str] | None = None) -> list[str]:
     env = os.environ if environ is None else environ
-    return sorted(n for n in (*SECRET_ENV_VARS, "PIPELINE_GIT_TOKEN") if env.get(n))
+    return sorted(n for n in (*SECRET_ENV_VARS, "PIPELINE_GIT_TOKEN", "SCANNER_RUNNER_TOKEN") if env.get(n))
 
 
 def validate_request(payload: Any, root: Path) -> tuple[list[str], Path, float, dict[str, str], bool]:
@@ -580,7 +591,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "jeton invalide"})
         if not self._read_complete():
             return self._reply(408, {"error": "délai de lecture dépassé"})
-        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium", "flutter", "dart"}
+        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium", "flutter", "dart", "semgrep", "trivy"}
         tools = {name: shutil.which(name) is not None for name in tool_names}
         browser = os.environ.get("CHROME_BIN", "").strip()
         tools["chromium"] = bool(
@@ -651,6 +662,8 @@ def main(environ: Mapping[str, str] | None = None) -> None:
     token = env.get(TOKEN_ENV, "")
     if len(token) < MIN_TOKEN_LEN:
         raise SystemExit(f"{TOKEN_ENV} absent ou trop court ({MIN_TOKEN_LEN} caractères minimum).")
+    if env.get("AGENT_ROLE", "").strip() not in ("", "scanner"):
+        raise SystemExit("AGENT_ROLE invalide (attendu : vide ou « scanner »).")
     secrets = present_secrets(env)
     if secrets:
         raise SystemExit(f"Refus de démarrer : {', '.join(secrets)} présent(s) dans le conteneur agent.")

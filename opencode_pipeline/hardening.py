@@ -49,7 +49,7 @@ from . import env_flags
 SECRET_ENV_VARS = ("GITLAB_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "TELEGRAM_BOT_TOKEN", "LOG_VIEWER_PASSWORD")
 # Lot 1 : secrets internes, retirés eux aussi de l'environnement non fiable. Pas dans SECRET_ENV_VARS :
 # le service agent possède légitimement AGENT_RUNNER_TOKEN (et refuse de démarrer avec les autres).
-INTERNAL_SECRET_ENV_VARS = ("AGENT_RUNNER_TOKEN", "PIPELINE_GIT_TOKEN")
+INTERNAL_SECRET_ENV_VARS = ("AGENT_RUNNER_TOKEN", "PIPELINE_GIT_TOKEN", "SCANNER_RUNNER_TOKEN")
 
 # Lot 29 (R4) : noms qui ressemblent à un secret mais dont la valeur n'en est pas une
 # (réglages du pipeline). Même liste que output_redaction._NOT_SECRET, qui ne peut pas

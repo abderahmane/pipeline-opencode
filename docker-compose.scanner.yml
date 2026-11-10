@@ -1,0 +1,62 @@
+# Service `scanner` (Semgrep + Trivy), à ajouter au mode agent :
+#   make check-agent SCANNER=1     ou     make run-agent SCANNER=1 ARGS="--task-file ... --publish"
+# (équivaut à : docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml -f docker-compose.scanner.yml ...)
+#
+# Prérequis dans .env : SCANNER_RUNNER_TOKEN (openssl rand -hex 32, DIFFÉRENT d'AGENT_RUNNER_TOKEN), SEMGREP_VERSION,
+# TRIVY_VERSION, TRIVY_SHA256_AMD64 (ou _ARM64 sur Mac Apple Silicon), puis SEMGREP_ENABLED=true et/ou TRIVY_ENABLED=true.
+#
+# Isolation : aucun secret du pipeline, dépôts en lecture seule, rootfs en lecture seule, toutes capacités retirées,
+# sortie réseau limitée à allowlist-scanner.txt (registre Semgrep, bases Trivy). PIPELINE_CGROUP_REQUIRED=false : ce service
+# n'exécute que deux binaires non pilotés par l'IA, sur des dépôts montés en lecture seule, sous mem_limit/pids_limit Docker
+# (pas de sous-groupe cgroup délégué à préparer, contrairement à `agent`).
+services:
+  scanner:
+    build:
+      context: .
+      dockerfile: Dockerfile.scanner
+      args:
+        SEMGREP_VERSION: ${SEMGREP_VERSION:?SEMGREP_VERSION requis dans .env (version PyPI de semgrep)}
+        TRIVY_VERSION: ${TRIVY_VERSION:?TRIVY_VERSION requis dans .env (sans le v)}
+        TRIVY_SHA256_AMD64: ${TRIVY_SHA256_AMD64:-}
+        TRIVY_SHA256_ARM64: ${TRIVY_SHA256_ARM64:-}
+        SCANNER_BASE_IMAGE: ${SCANNER_BASE_IMAGE:-python:3.13-slim}
+    image: opencode-scanner
+    command: ["python3", "-m", "opencode_pipeline.agent_server"]
+    restart: unless-stopped
+    depends_on: [egress-proxy]
+    networks:
+      pipeline-internal:
+        ipv4_address: 10.213.0.40
+    environment:
+      AGENT_ROLE: scanner
+      AGENT_RUNNER_TOKEN: ${SCANNER_RUNNER_TOKEN:?SCANNER_RUNNER_TOKEN requis dans .env (openssl rand -hex 32)}
+      AGENT_WORKSPACE_ROOT: /data
+      AGENT_LISTEN: 0.0.0.0:8765
+      PIPELINE_CGROUP_REQUIRED: "false"
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: ${SCANNER_MEM_LIMIT:-2g}
+    memswap_limit: ${SCANNER_MEM_LIMIT:-2g}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+      - /home/scanner:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=256m
+    volumes:
+      - ${REPOS_DIR:-./data}:/data:ro
+      - scanner-cache:/cache
+
+  pipeline:
+    depends_on: [egress-proxy, scanner]
+    environment:
+      SCANNER_RUNNER_URL: http://scanner:8765
+      SCANNER_RUNNER_TOKEN: ${SCANNER_RUNNER_TOKEN:?SCANNER_RUNNER_TOKEN requis dans .env (openssl rand -hex 32)}
+
+volumes:
+  scanner-cache:

@@ -20,6 +20,7 @@ services:
       - ./docker/egress-proxy/allowlist.txt:/etc/squid/allowlist.txt:ro
       # Lot 73 : périmètre propre au conteneur agent (sans GitLab ni Telegram)
       - ./docker/egress-proxy/allowlist-agent.txt:/etc/squid/allowlist-agent.txt:ro
+      - ./docker/egress-proxy/allowlist-scanner.txt:/etc/squid/allowlist-scanner.txt:ro
     security_opt: ["no-new-privileges:true"]
 
   pipeline:

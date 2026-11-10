@@ -194,12 +194,20 @@ endif
 # Avec FLUTTER=1, l'image agent Debian est construite avant le démarrage de l'agent (prérequis seul).
 agent-up: $(AGENT_IMAGE_DEP)
 
+# Contrôles Semgrep + Trivy : make check-agent SCANNER=1 (service `scanner`, docker-compose.scanner.yml)
+SCANNER ?=
+AGENT_SERVICES = agent
+ifeq ($(SCANNER),1)
+COMPOSE_AGENT += -f docker-compose.scanner.yml
+AGENT_SERVICES += scanner
+endif
+
 # Construit l'image agent Debian ; FLUTTER_VERSION et FLUTTER_SHA256_AMD64 sont exigés.
 build-agent-flutter:
 	$(COMPOSE_EGRESS) -f docker-compose.agent.yml -f docker-compose.flutter.yml build agent
 
 agent-up: build egress-up
-	$(COMPOSE_AGENT) up -d agent
+	$(COMPOSE_AGENT) up -d $(AGENT_SERVICES)
 
 # ARGS : arguments de main.py pour ce passage, par exemple
 #   make run-agent ARGS="--task-file /data/tasks/api-node.md --publish"

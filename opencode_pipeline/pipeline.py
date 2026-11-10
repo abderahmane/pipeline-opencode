@@ -33,6 +33,7 @@ from . import (
     rate_limit,
     run_logs,
     run_state,
+    security_scan,
     statuses,
 )
 from .agentshield import (
@@ -815,6 +816,7 @@ def _send_run_summary(
         "tests_failed": "❌ tests échoués",
         "tests_env_failed": "🧩 panne d'environnement (tests non exécutés, pas d'auto-correction)",
         "acceptance_failed": "❌ Critères d'acceptation non validés",
+        "security_failed": "❌ Contrôles de sécurité non validés",
         "task_e2e_failed": "❌ E2E de tâche : test(s) en échec",
         "task_e2e_unavailable": "⚠️ E2E de tâche non exécuté",
         "tests_oom": "🧠 tests tués faute de mémoire (OOM)",
@@ -2047,6 +2049,35 @@ def _test_commit_push(
                       f"❌ *Critères d'acceptation non validés* sur `{repo_name}` — rien n'a été poussé.\n"
                       f"Branche : `{branch_name}`\n{gate.reason}")
                 repo_results.append({"repo_name": repo_name, "status": "acceptance_failed", "mr_url": None,
+                                     "fix_attempts": fix_attempts,
+                                     "modified_tests": [c.path for c in modified_tests]})
+                continue
+
+        # Sécurité : Semgrep + Trivy (service scanner) après tests et critères, avant e2e et commit.
+        if security_scan.enabled(config):
+            sec = security_scan.run_gate(
+                config, repo_name, repo_dir,
+                run_agent=_run_task_guarded, snapshot_tree=snapshot_tree,
+                base_tree=(baselines or {}).get(repo_name),
+                retest=_lancer_tests_et_corrections, task_budgets=repo_task_budgets,
+            )
+            if sec.outcome is not None:
+                result = sec.outcome.result
+                fix_attempts += sec.outcome.attempts
+                modified_tests = sec.outcome.modified_tests or modified_tests
+            note = security_scan.report_note(repo_name, sec)
+            if sec.ok:
+                if sec.attempts or sec.report.findings or sec.report.errors:
+                    for match in matches:
+                        _safe("Poster note sécurité", gitlab.post_note, config.tasks_project, match["row_number"], note)
+            else:
+                for match in matches:
+                    _mark_task_error(config, gitlab, match["row_number"],
+                                     note + "\n\nRien n'a été poussé. Corrige le code ou la dépendance puis remets `status::todo`.")
+                _safe("Notification Telegram", telegram.send_message, config.telegram_chat_id,
+                      f"❌ *Contrôles de sécurité non validés* sur `{repo_name}` — rien n'a été poussé.\n"
+                      f"Branche : `{branch_name}`\n{sec.reason}")
+                repo_results.append({"repo_name": repo_name, "status": "security_failed", "mr_url": None,
                                      "fix_attempts": fix_attempts,
                                      "modified_tests": [c.path for c in modified_tests]})
                 continue

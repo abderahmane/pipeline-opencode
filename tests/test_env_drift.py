@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _INDIRECT_CONSUMED = {
     "AGENT_RUNNER_URL": "agent_runner.URL_ENV (lot 16)",
     "AGENT_RUNNER_TOKEN": "agent_runner.TOKEN_ENV (lot 16)",
+    "SCANNER_RUNNER_TOKEN": "security_scan.TOKEN_ENV (jeton du service scanner, Semgrep/Trivy)",
     "AGENT_PERMISSIONS_ENABLED": "agent_permissions.ENV_ENABLED (lot 20)",
     "AGENT_BASH_DENY": "agent_permissions.ENV_EXTRA_DENY (lot 20)",
     "AGENT_ALLOW_GIT_WRITE": "agent_permissions.ENV_ALLOW_GIT_WRITE (lot 20)",
@@ -45,12 +46,14 @@ _INDIRECT_CONSUMED = {
     "STATUS_LABEL_IN_PROGRESS": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
     "STATUS_LABEL_TO_TEST": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
     "STATUS_LABEL_ERROR": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
+    "SCANNER_MEM_LIMIT": "interpolation ${...} de mem_limit/memswap_limit de docker-compose.scanner.yml (défaut 2g dans le compose)",
     "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
 }
 
 # Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
 # réglages techniques internes, sans intérêt à régler pour un utilisateur).
 _TECHNICAL_VARS = {
+    "AGENT_ROLE": "posée par Dockerfile.scanner / docker-compose.scanner.yml (service scanner : semgrep et trivy seulement) ; jamais un réglage opérateur",
     "CHROME_BIN": "surcharge du binaire Chromium (check-config, agent)",
     "XDG_CONFIG_HOME": "emplacement de la config opencode",
     "NPM_TOOLS_DIR": "dossier des outils npm du lockfile (lot 14)",

@@ -1,0 +1,14 @@
+# Sortie autorisée au service scanner (10.213.0.40) : Semgrep (règles du registre) et Trivy (bases de données).
+# Rien d'autre : ni GitLab, ni GitHub-API, ni fournisseurs IA, ni registres npm/Maven.
+# Liste établie d'après la documentation des deux outils, NON validée sur un run réel : si un scan échoue avec un
+# refus du proxy, lire le domaine refusé dans `docker compose logs egress-proxy` (TCP_DENIED) et l'ajouter ici,
+# puis `docker compose -f docker-compose.egress.yml restart egress-proxy`.
+
+# Semgrep : téléchargement des règles du registre (--config p/...). Les métriques sont coupées (--metrics=off).
+.semgrep.dev
+
+# Trivy : base de vulnérabilités et règles IaC (images OCI). Défaut Trivy : mirror.gcr.io puis ghcr.io.
+mirror.gcr.io
+ghcr.io
+# ghcr.io redirige le téléchargement des blobs vers ce domaine.
+pkg-containers.githubusercontent.com

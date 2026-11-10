@@ -1,0 +1,43 @@
+# Service `scanner` : Semgrep (SAST) et Trivy (dépendances, IaC) pour security_scan.py.
+#
+# Même protocole que le service `agent` (opencode_pipeline.agent_server) mais AGENT_ROLE=scanner : le service
+# n'accepte que `semgrep` et `trivy`. Aucun secret du pipeline, dépôts montés en LECTURE SEULE (docker-compose.scanner.yml).
+#
+# Versions et sommes EXIGÉES (aucune valeur par défaut inventée) :
+#   SEMGREP_VERSION        version de semgrep sur PyPI (pip install semgrep==X)
+#   TRIVY_VERSION          version de Trivy sans le « v » (ex. celle de la dernière release officielle)
+#   TRIVY_SHA256_AMD64 / TRIVY_SHA256_ARM64   dans trivy_<version>_checksums.txt de la release (docker/install_trivy.sh)
+# Image de base : SCANNER_BASE_IMAGE (défaut python:3.13-slim, étiquette flottante — à figer par digest en production).
+ARG SCANNER_BASE_IMAGE=python:3.13-slim
+FROM ${SCANNER_BASE_IMAGE}
+
+ARG SEMGREP_VERSION
+ARG TRIVY_VERSION
+ARG TRIVY_SHA256_AMD64
+ARG TRIVY_SHA256_ARM64
+ARG TARGETARCH
+ENV TRIVY_VERSION=${TRIVY_VERSION} TRIVY_SHA256_AMD64=${TRIVY_SHA256_AMD64} TRIVY_SHA256_ARM64=${TRIVY_SHA256_ARM64}
+
+RUN test -n "$SEMGREP_VERSION" && test -n "$TRIVY_VERSION" \
+ || { echo "SEMGREP_VERSION et TRIVY_VERSION sont requis (voir l'en-tête de Dockerfile.scanner)" >&2; exit 1; }
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tini ca-certificates wget \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}" && semgrep --version
+
+COPY docker/install_trivy.sh /tmp/install_trivy.sh
+RUN sh /tmp/install_trivy.sh /usr/local/bin && rm -f /tmp/install_trivy.sh
+
+# uid:gid 1000:1000 comme le conteneur agent : les dépôts de /data lui appartiennent.
+RUN groupadd -g 1000 scanner && useradd -u 1000 -g 1000 -m -d /home/scanner scanner \
+ && mkdir -p /cache/trivy && chown -R scanner:scanner /cache
+
+WORKDIR /app
+COPY opencode_pipeline/ ./opencode_pipeline/
+ENV AGENT_ROLE=scanner PYTHONDONTWRITEBYTECODE=1 HOME=/home/scanner \
+    SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 TRIVY_CACHE_DIR=/cache/trivy TRIVY_NO_PROGRESS=true
+USER scanner
+ENTRYPOINT ["tini", "--"]
+CMD ["python3", "-m", "opencode_pipeline.agent_server"]

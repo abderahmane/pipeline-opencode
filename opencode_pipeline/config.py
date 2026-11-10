@@ -605,6 +605,42 @@ class Config:
         or "glm-flash/glm-5.3-flash"
     )
 
+    # --- Contrôles de sécurité Semgrep (SAST) et Trivy (dépendances, IaC) avant commit ---
+    # Les deux outils tournent dans le service `scanner` (docker-compose.scanner.yml), jamais dans le pipeline
+    # ni dans le conteneur de l'IA. Désactivés par défaut. Voir security_scan.py.
+    semgrep_enabled: bool = field(default_factory=lambda: env_flags.env_bool("SEMGREP_ENABLED", False))
+    trivy_enabled: bool = field(default_factory=lambda: env_flags.env_bool("TRIVY_ENABLED", False))
+    scanner_runner_url: str = field(default_factory=lambda: os.environ.get("SCANNER_RUNNER_URL", "").strip().rstrip("/"))
+    # « changed » : seuls les constats sur des fichiers modifiés par la tâche bloquent ; « all » : tout le dépôt.
+    security_scan_scope: str = field(
+        default_factory=lambda: os.environ.get("SECURITY_SCAN_SCOPE", "").strip().lower() or "changed"
+    )
+    security_fix_max_attempts: int = field(
+        default_factory=lambda: max(0, int(os.environ.get("SECURITY_FIX_MAX_ATTEMPTS", "1")))
+    )
+    security_scan_timeout_sec: int = field(
+        default_factory=lambda: int(os.environ.get("SECURITY_SCAN_TIMEOUT_SEC", "900"))
+    )
+    # true : outil indisponible, timeout ou sortie illisible = pas de commit (échec fermé). false : avertissement.
+    security_scan_blocking: bool = field(default_factory=lambda: env_flags.env_bool("SECURITY_SCAN_BLOCKING", True))
+    # Règles du registre officiel Semgrep (--config), séparées par des virgules.
+    semgrep_config: str = field(
+        default_factory=lambda: os.environ.get("SEMGREP_CONFIG", "").strip() or "p/default"
+    )
+    # Sévérités Semgrep qui bloquent : parmi ERROR, WARNING, INFO.
+    semgrep_block_severities: str = field(
+        default_factory=lambda: os.environ.get("SEMGREP_BLOCK_SEVERITIES", "").strip().upper() or "ERROR"
+    )
+    # Sévérités Trivy qui bloquent (et sont recherchées) : parmi LOW, MEDIUM, HIGH, CRITICAL.
+    trivy_severity: str = field(
+        default_factory=lambda: os.environ.get("TRIVY_SEVERITY", "").strip().upper() or "HIGH,CRITICAL"
+    )
+    # Parmi vuln, misconfig. Les secrets restent traités par gitleaks (SECRET_SCAN_*).
+    trivy_scanners: str = field(
+        default_factory=lambda: os.environ.get("TRIVY_SCANNERS", "").strip().lower() or "vuln,misconfig"
+    )
+    trivy_ignore_unfixed: bool = field(default_factory=lambda: env_flags.env_bool("TRIVY_IGNORE_UNFIXED", True))
+
     # --- Revue de conception avant implémentation (issues portant le label DESIGN_REVIEW_LABEL) ---
     # Un plan est écrit par une passe IA en lecture seule, relu par des reviewers à session neuve, révisé au plus
     # DESIGN_REVIEW_MAX_CYCLES fois ; un finding critique/élevé restant refuse la tâche AVANT tout code. Désactivée par défaut.

@@ -49,7 +49,7 @@ def _bounded_response(response: Any) -> bytes:
 
 # Jamais transmises au service agent : secrets, config git, chargeurs de code.
 _DENIED_ENV = re.compile(
-    r"^(GIT_|LD_|DYLD_|PIPELINE_GIT_|AGENT_RUNNER_)|^(PATH|HOME|NODE_OPTIONS|BASH_ENV|ENV|PYTHONPATH)$"
+    r"^(GIT_|LD_|DYLD_|PIPELINE_GIT_|AGENT_RUNNER_|SCANNER_RUNNER_)|^(PATH|HOME|NODE_OPTIONS|BASH_ENV|ENV|PYTHONPATH)$"
 )
 # Lot 73 : variables de proxy transmises au service agent — leurs identifiants sont
 # retirés (le service utilise le proxy interne du compose, sans authentification ; les

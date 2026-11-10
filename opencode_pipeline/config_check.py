@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import requests
 
-from . import agent_runner, cgroups, env_flags, statuses
+from . import agent_runner, cgroups, env_flags, security_scan, statuses
 from .agent_permissions import (
     agent_rules_path,
     decide,
@@ -1203,6 +1203,42 @@ def check_agent_isolation(
                         f"cgroup : {cgroup['detail']}")]
 
 
+def check_scanner(
+    config: Config, environ: Mapping[str, str] | None = None,
+    health: Callable[[], dict[str, object]] | None = None,
+) -> list[CheckResult]:
+    """Semgrep/Trivy : service `scanner` joignable, outils présents, aucun secret du pipeline dedans."""
+    label = "Contrôles de sécurité (Semgrep/Trivy)"
+    if not security_scan.enabled(config):
+        return [CheckResult(label, True, "désactivés (SEMGREP_ENABLED / TRIVY_ENABLED)", critical=False)]
+    problems = security_scan.validate_config(config, environ)
+    if problems:
+        return [CheckResult(label, False, " ; ".join(problems))]
+    try:
+        info = health() if health else security_scan.health(config, environ)
+    except (OSError, ValueError) as exc:
+        return [CheckResult(label, False, f"service scanner injoignable sur {config.scanner_runner_url} : {exc}")]
+    tools = info.get("tools")
+    need = [n for n, on in (("semgrep", config.semgrep_enabled), ("trivy", config.trivy_enabled)) if on]
+    missing = [n for n in need if not (isinstance(tools, dict) and tools.get(n) is True)]
+    if info.get("ok") is not True or missing:
+        return [CheckResult(label, False, "service scanner invalide : outil(s) absent(s) "
+                            f"({', '.join(missing) or 'réponse inattendue'}) — image à reconstruire")]
+    if info.get("commands") != sorted(security_scan_commands()):
+        return [CheckResult(label, False, "ce service n'est pas un scanner (AGENT_ROLE=scanner attendu) : "
+                            f"commandes {info.get('commands')}")]
+    secrets = info.get("secrets")
+    if isinstance(secrets, list) and secrets:
+        return [CheckResult(label, False, f"le conteneur scanner détient {', '.join(map(str, secrets))}")]
+    return [CheckResult(label, True, f"{config.scanner_runner_url} ; outils : {', '.join(need)} ; "
+                        f"périmètre : {config.security_scan_scope}")]
+
+
+def security_scan_commands() -> list[str]:
+    from .agent_server import SCANNER_COMMANDS
+    return sorted(SCANNER_COMMANDS)
+
+
 def check_state_dir(config: Config, environ: Mapping[str, str] | None = None) -> CheckResult:
     """Lot 1 : verrou/heartbeat/historique hors du volume que le conteneur agent peut écrire."""
     label = "Fichiers d'état du pipeline (STATE_DIR)"
@@ -1486,6 +1522,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     if not agent_runner.agent_url():
         results.append(check_cgroup_filet())
     results.extend(check_agent_isolation(config))
+    results.extend(check_scanner(config))
     results.extend(check_git_config_safe(config))
 
     return results

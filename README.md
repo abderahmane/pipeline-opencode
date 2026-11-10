@@ -6496,3 +6496,41 @@ Garde-fous : échec fermé (plan ou verdict illisible après 2 essais, dépôt m
 | `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue ; vide = `MODEL_DEV` |
 
 Limites : le plan n'est pas validé par un humain ; un modèle faible peut valider un mauvais plan. Mesure avant d'élargir : lance la même issue avec et sans le label et compare coût, durée et qualité.
+
+## Contrôles de sécurité : Semgrep et Trivy
+
+Après les tests et les critères d'acceptation, avant l'e2e et le commit, le pipeline peut lancer **Semgrep** (analyse statique du code, règles du registre officiel) et **Trivy** (dépendances vulnérables des lockfiles, mauvaises configurations Dockerfile/IaC). Les secrets restent traités par gitleaks (`SECRET_SCAN_*`) : Trivy ne lance que `vuln` et `misconfig`.
+
+Les outils ne tournent **ni dans le pipeline ni dans le conteneur de l'IA** : un service `scanner` dédié (`docker-compose.scanner.yml`, `Dockerfile.scanner`) parle le même protocole que `agent`, n'accepte que `semgrep` et `trivy` (`AGENT_ROLE=scanner`), monte les dépôts **en lecture seule**, n'a aucun secret et sort uniquement vers `allowlist-scanner.txt` (registre Semgrep, bases Trivy).
+
+Mise en route :
+
+1. Dans `.env` : `SCANNER_RUNNER_TOKEN` (`openssl rand -hex 32`, différent d'`AGENT_RUNNER_TOKEN`, jamais dans `.env.agent`), `SEMGREP_VERSION`, `TRIVY_VERSION`, `TRIVY_SHA256_AMD64` (ou `_ARM64`), puis `SEMGREP_ENABLED=true` et/ou `TRIVY_ENABLED=true`. Aucune version n'est fixée par défaut : choisis-les sur PyPI et sur la page des releases de Trivy ; l'image refuse de se construire sans elles ni sans somme sha256 valide.
+2. `make check-agent SCANNER=1` construit et démarre `scanner`, puis vérifie qu'il est joignable, que les outils sont présents et qu'il ne détient aucun secret. `make run-agent SCANNER=1 ...` pour un passage.
+
+Règles :
+
+- **Périmètre** (`SECURITY_SCAN_SCOPE=changed`, défaut) : seuls les constats sur des fichiers **modifiés par la tâche** bloquent. Un dépôt qui a déjà une dépendance vulnérable ne bloque pas toutes les tâches. `all` bloque sur tout le dépôt.
+- **Constat bloquant** : Semgrep aux sévérités `SEMGREP_BLOCK_SEVERITIES` (défaut `ERROR`), Trivy aux sévérités `TRIVY_SEVERITY` (défaut `HIGH,CRITICAL`, vulnérabilités sans correctif ignorées par défaut). Au plus `SECURITY_FIX_MAX_ATTEMPTS` corrections IA (défaut 1), puis tests et nouveau scan ; s'il en reste, rien n'est poussé (`status::error`, tableau des constats dans la note).
+- **Échec fermé** (`SECURITY_SCAN_BLOCKING=true`, défaut) : service injoignable, timeout, sortie illisible ou tronquée = pas de commit. `false` : simple avertissement dans la note.
+- **L'IA ne peut pas faire taire un outil** : Semgrep tourne avec `--disable-nosem` (les commentaires `nosem` sont ignorés) et modifier `.semgrepignore`, `.semgrep*`, `.trivyignore*` ou `trivy.y*ml` est un constat bloquant.
+- Appels IA de correction comptés dans le budget de la tâche (action `fix`).
+
+| Variable | Rôle |
+|---|---|
+| `SEMGREP_ENABLED` / `TRIVY_ENABLED` (`false`) | Active chaque outil |
+| `SCANNER_RUNNER_TOKEN` | Jeton du service scanner (32 caractères minimum) |
+| `SCANNER_RUNNER_URL` | Posée par le compose (`http://scanner:8765`) |
+| `SECURITY_SCAN_SCOPE` (`changed`) | `changed` ou `all` |
+| `SECURITY_FIX_MAX_ATTEMPTS` (`1`) | Corrections IA avant refus (0 = refuser directement) |
+| `SECURITY_SCAN_TIMEOUT_SEC` (`900`) | Timeout de chaque outil |
+| `SECURITY_SCAN_BLOCKING` (`true`) | Échec fermé si un outil ne répond pas |
+| `SEMGREP_CONFIG` (`p/default`) | Règles du registre (`--config`), séparées par des virgules |
+| `SEMGREP_BLOCK_SEVERITIES` (`ERROR`) | Parmi `ERROR`, `WARNING`, `INFO` |
+| `TRIVY_SEVERITY` (`HIGH,CRITICAL`) | Parmi `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
+| `TRIVY_SCANNERS` (`vuln,misconfig`) | Analyseurs Trivy |
+| `TRIVY_IGNORE_UNFIXED` (`true`) | Ignore les vulnérabilités sans correctif publié |
+| `SEMGREP_VERSION`, `TRIVY_VERSION`, `TRIVY_SHA256_AMD64`/`_ARM64` | Construction de l'image (exigées) |
+| `SCANNER_BASE_IMAGE`, `SCANNER_MEM_LIMIT` | Image de base (`python:3.13-slim`) et plafond mémoire (`2g`) |
+
+Limites : l'image, les noms d'archives Trivy et la liste des domaines autorisés n'ont pas été exécutés de bout en bout — au premier run, lis `docker compose logs egress-proxy` (`TCP_DENIED`) pour compléter `allowlist-scanner.txt` si besoin. Semgrep télécharge ses règles à chaque scan (registre officiel, métriques coupées) et Trivy sa base au premier usage (volume `scanner-cache`). Le périmètre `changed` ne voit pas une vulnérabilité nouvellement publiée sur une dépendance inchangée : lance un passage `SECURITY_SCAN_SCOPE=all` de temps en temps.
