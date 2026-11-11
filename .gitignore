@@ -6,6 +6,7 @@
 .env.*
 !.env.example
 !.env.agent.example
+!.env.omniroute.example
 !.env.logs.example
 # Clés privées nommées courantes (lot 81) : id_ed25519 était ignoré faute de
 # motif, server.key aussi ; *.pem/*.key restent volontairement absents d'ici —

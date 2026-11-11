@@ -47,6 +47,7 @@ _INDIRECT_CONSUMED = {
     "STATUS_LABEL_TO_TEST": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
     "STATUS_LABEL_ERROR": "statuses._SPEC (libellés de statut des issues, lus via statuses.load)",
     "SCANNER_MEM_LIMIT": "interpolation ${...} de mem_limit/memswap_limit de docker-compose.scanner.yml (défaut 2g dans le compose)",
+    "OMNIROUTE_API_KEY": "clé cliente lue indirectement par OpenCode via {env:OMNIROUTE_API_KEY}; transmise au sous-processus uniquement par PIPELINE_AGENT_ENV_ALLOW_EXTRA (overlay OmniRoute facultatif)",
     "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
 }
 

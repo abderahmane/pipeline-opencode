@@ -1,0 +1,12 @@
+# Sortie autorisée au service OmniRoute (10.213.0.50) : fournisseurs IA seulement.
+# Liste initiale issue des domaines déjà utilisés par l'agent ; elle doit être
+# complétée selon les fournisseurs réellement activés et les refus TCP_DENIED.
+# Ne pas ajouter GitLab, Telegram, npm/Maven ou les domaines du Scanner.
+models.dev
+.opencode.ai
+api.anthropic.com
+api.openai.com
+openrouter.ai
+generativelanguage.googleapis.com
+# Endpoint GLM Flash précédemment utilisé dans cet environnement.
+.space-z.ai

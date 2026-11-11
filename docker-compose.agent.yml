@@ -1,6 +1,6 @@
 # Conteneur IA séparé (lot 16) — README « Conteneur IA séparé ».
 # Se superpose au réseau filtré du lot 15 :
-#   make run-agent    (ou : docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml run --rm pipeline)
+#   make run-agent    (overlay OmniRoute ajouté par le Makefile)
 #   make check-agent  (--check-config avec le service agent)
 # Le service `agent` exécute opencode, npm et mvn. Il n'a PAS le .env (qui contient GITLAB_TOKEN) :
 # seules les variables ci-dessous et le fichier optionnel .env.agent (clés du fournisseur IA) y entrent.
@@ -17,7 +17,9 @@ services:
     image: opencode-pipeline
     command: ["python3", "-m", "opencode_pipeline.agent_server"]
     restart: unless-stopped
-    depends_on: [egress-proxy]
+    depends_on:
+      egress-proxy:
+        condition: service_started
     networks:
       pipeline-internal:
         # Lot 73 : IP fixe — le proxy distingue l'agent (.30) du pipeline (.20) et ne

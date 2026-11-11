@@ -1833,6 +1833,22 @@ make run-egress       # un run du pipeline dans le réseau filtré
 - cron : `cd /opt/opencode_pipeline && docker compose -f docker-compose.egress.yml run --rm pipeline`
   (watchdog : `... run --rm pipeline python3 watchdog.py --quiet`).
 
+### Passerelle IA OmniRoute
+
+L'overlay `docker-compose.omniroute.yml` ajoute OmniRoute et Redis au réseau filtré. L'agent l'appelle
+sur `http://omniroute:20128/v1` ; OmniRoute (.50) sort uniquement via Squid avec
+`docker/egress-proxy/allowlist-omniroute.txt`. Redis est placé sur un réseau interne privé partagé
+uniquement avec OmniRoute. Le dashboard est publié sur `127.0.0.1:20128` (port hôte configurable
+avec `OMNIROUTE_DASHBOARD_HOST_PORT`). `make run-agent OMNIROUTE=1` et `make check-agent OMNIROUTE=1` chargent cet overlay
+à la demande ; sans `OMNIROUTE=1`, l’agent reste indépendant. `make omniroute-up` démarre seulement la passerelle.
+
+Préparer `.env.omniroute` depuis `.env.omniroute.example` (secrets serveur) et renseigner
+`OMNIROUTE_API_KEY` dans `.env.agent` après création d'une clé dans le dashboard. La configuration
+OpenCode est montée en lecture seule depuis `OPENCODE_CONFIG_HOME` (défaut `~/.opencode-config`).
+Le guide d'installation, de génération du provider OpenCode et de vérification Squid est dans
+[`OMNIROUTE.md`](OMNIROUTE.md). Les domaines de l'allowlist OmniRoute sont une base à compléter
+après observation des refus `TCP_DENIED` ; ne pas réutiliser l'allowlist complète du pipeline.
+
 ### Conteneur IA séparé
 
 > **Lot 1 — état hors du volume de l'agent.** Le service `agent` monte `/data` (les repos) en écriture.

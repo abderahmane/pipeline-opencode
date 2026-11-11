@@ -15,7 +15,7 @@ ECC_SHIELD_BUILD ?= strict
 PERMISSIONS_PROBE ?= strict
 BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE)
 
-.PHONY: build-agent-flutter build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent npm-lock-check logs-up logs-down viewer-test version version-check
+.PHONY: build-agent-flutter build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent omniroute-up omniroute-logs npm-lock-check logs-up logs-down viewer-test version version-check
 
 # Lot 106 : la COMMANDE de build elle-même est paramétrable. DÉFAUT INCHANGÉ
 # (build classique) : tout usage local — make build, make smoke, make test,
@@ -196,6 +196,10 @@ agent-up: $(AGENT_IMAGE_DEP)
 
 # Contrôles Semgrep + Trivy : make check-agent SCANNER=1 (service `scanner`, docker-compose.scanner.yml)
 SCANNER ?=
+OMNIROUTE ?=
+ifeq ($(OMNIROUTE),1)
+COMPOSE_AGENT += -f docker-compose.omniroute.yml
+endif
 AGENT_SERVICES = agent
 ifeq ($(SCANNER),1)
 COMPOSE_AGENT += -f docker-compose.scanner.yml
@@ -219,6 +223,14 @@ run-agent: agent-up
 
 check-agent: agent-up
 	$(COMPOSE_AGENT) run --rm pipeline python3 main.py --check-config
+
+# Passerelle IA OmniRoute (service autonome ; pour l’agent : OMNIROUTE=1).
+COMPOSE_OMNIROUTE = $(COMPOSE_EGRESS) -f docker-compose.omniroute.yml
+omniroute-up: egress-up
+	$(COMPOSE_OMNIROUTE) up -d omniroute
+
+omniroute-logs:
+	$(COMPOSE_OMNIROUTE) logs -f --tail=100 omniroute
 
 # Lockfile npm recalculé par le vrai npm (lot 16), comme le job CI npm-lock
 NODE_IMAGE ?= node:24.16.0-alpine3.22

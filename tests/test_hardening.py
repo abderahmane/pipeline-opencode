@@ -103,3 +103,14 @@ def test_a_child_process_cannot_read_the_parent_environment_once_protected(tmp_p
 
     assert _parent_sees_secret(tmp_path, "open") is True, "le témoin doit voir le secret, sinon le test ne prouve rien"
     assert _parent_sees_secret(tmp_path, "protected") is False
+
+
+def test_untrusted_env_allows_only_explicit_omniroute_api_key():
+    env = untrusted_env({
+        "PIPELINE_AGENT_ENV_ALLOW_EXTRA": "OMNIROUTE_API_KEY",
+        "OMNIROUTE_API_KEY": "oma_live_test",
+        "OMNIROUTE_OTHER_SECRET": "must-not-pass",
+        "PATH": "/usr/bin",
+    })
+    assert env["OMNIROUTE_API_KEY"] == "oma_live_test"
+    assert "OMNIROUTE_OTHER_SECRET" not in env

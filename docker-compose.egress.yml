@@ -4,7 +4,7 @@
 #   make run-egress     (ou : docker compose -f docker-compose.egress.yml run --rm pipeline)
 #   make check-egress   (--check-config dans ce réseau)
 # Lot 73 : le périmètre du proxy dépend du CLIENT — pipeline (.20 : allowlist complète)
-# et agent (.30, docker-compose.agent.yml : allowlist-agent.txt SANS GitLab ni Telegram).
+# agent (.30), scanner (.40) et OmniRoute (.50) ont chacun leur allowlist dédiée.
 # Les IP sont fixes (ipam ci-dessous) ; ajustez le sous-réseau en cas de collision.
 name: opencode-pipeline
 services:
@@ -21,6 +21,8 @@ services:
       # Lot 73 : périmètre propre au conteneur agent (sans GitLab ni Telegram)
       - ./docker/egress-proxy/allowlist-agent.txt:/etc/squid/allowlist-agent.txt:ro
       - ./docker/egress-proxy/allowlist-scanner.txt:/etc/squid/allowlist-scanner.txt:ro
+      # Lot OmniRoute : fournisseurs IA uniquement, ACL dédiée à 10.213.0.50.
+      - ./docker/egress-proxy/allowlist-omniroute.txt:/etc/squid/allowlist-omniroute.txt:ro
     security_opt: ["no-new-privileges:true"]
 
   pipeline:
