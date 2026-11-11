@@ -19,6 +19,7 @@ from opencode_pipeline.ecc import (
     parse_commit_message,
     run_ecc_checks,
     run_task_kwargs,
+    design_task_kwargs,
 )
 
 # --- helpers ----------------------------------------------------------------------------------
@@ -83,6 +84,27 @@ def test_opencode_env_passes_the_hook_profile_normalized(config):
     _enable(config, hook_profile=" Standard ")
     assert opencode_env(config) == {"ECC_HOOK_PROFILE": "standard"}
     assert run_task_kwargs(config) == {"extra_env": {"ECC_HOOK_PROFILE": "standard"}}
+
+
+def test_design_task_kwargs_are_readonly_and_preserve_ecc_profile(config):
+    _enable(config, hook_profile="standard")
+    kwargs = design_task_kwargs(config)
+    assert kwargs["extra_env"] == {
+        "ECC_HOOK_PROFILE": "standard",
+        "PIPELINE_DESIGN_READONLY": "true",
+    }
+    overlay = kwargs["config_overlay"]
+    assert overlay["permission"]["bash"] == "deny"
+    assert overlay["permission"]["edit"] == "deny"
+    assert overlay["permission"]["task"] == "deny"
+    assert set(overlay["agent"]) == {"planner", "build"}
+
+
+def test_design_task_kwargs_mark_readonly_even_when_ecc_is_disabled(config):
+    config.ecc_enabled = False
+    kwargs = design_task_kwargs(config)
+    assert kwargs["extra_env"] == {"PIPELINE_DESIGN_READONLY": "true"}
+    assert "config_overlay" in kwargs
 
 
 def test_opencode_env_ignores_an_invalid_profile_with_a_warning(config, caplog):

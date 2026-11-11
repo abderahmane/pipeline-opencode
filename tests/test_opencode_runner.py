@@ -1,11 +1,13 @@
 """Tests de opencode_pipeline.opencode_runner."""
 from __future__ import annotations
 
+import json
 import subprocess
 
 import pytest
 
 from opencode_pipeline import opencode_runner
+from opencode_pipeline.agent_permissions import AGENT_RULES_FILE, OPENCODE_INLINE_CONFIG
 from opencode_pipeline.opencode_runner import (
     generate_branch_name,
     run_task,
@@ -92,6 +94,101 @@ def test_sanitize_prompt_preserves_emoji_and_accents():
 def test_sanitize_prompt_empty_string():
     assert sanitize_prompt("") == ""
     assert sanitize_prompt(None) is None
+
+
+
+
+def test_config_overlay_preserves_pipeline_permissions_and_rules(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_PERMISSIONS_ENABLED", "true")
+    monkeypatch.setenv("PIPELINE_AGENT_RULES", "true")
+    captured = {}
+
+    def fake_run(cmd, cwd, stdout, stderr, timeout, stdin, env=None, **kwargs):
+        captured["env"] = dict(env or {})
+        return type("P", (), {"returncode": 0})()
+
+    monkeypatch.setattr(opencode_runner, "run_in_process_group", fake_run)
+    planner_overlay = {
+        "agent": {
+            "planner": {
+                "tools": {"read": True, "list": True, "glob": True, "grep": True,
+                          "bash": False, "write": False, "edit": False},
+                "permission": {"*": "deny", "read": {"*": "allow", "*.env": "deny",
+                               "*.env.*": "deny", "*.env.example": "allow"}, "list": "allow",
+                               "glob": "allow", "grep": "allow", "external_directory": "deny"},
+            }
+        }
+    }
+
+    run_task(tmp_path, "plan", "fake-model", 60, tmp_path / "overlay.log",
+             command="plan", config_overlay=planner_overlay)
+
+    inline = json.loads(captured["env"][OPENCODE_INLINE_CONFIG])
+    planner = inline["agent"]["planner"]
+    assert planner["tools"]["bash"] is False
+    assert planner["permission"]["*"] == "deny"
+    assert planner["permission"]["read"] == {
+        "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"
+    }
+    # La surcharge spécifique au planner ne doit pas supprimer les refus globaux.
+    bash = inline["permission"]["bash"]
+    assert bash["*"] == "allow"
+    assert any(pattern.endswith("git push*") and action == "deny" for pattern, action in bash.items())
+    assert any(pattern.endswith("git commit*") and action == "deny" for pattern, action in bash.items())
+    # Les instructions hors dépôt ajoutées par le pipeline doivent survivre à l'overlay.
+    assert str(AGENT_RULES_FILE) in inline["instructions"]
+
+
+def test_config_overlay_does_not_change_other_agent_permissions(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_run(cmd, cwd, stdout, stderr, timeout, stdin, env=None, **kwargs):
+        captured["env"] = dict(env or {})
+        return type("P", (), {"returncode": 0})()
+
+    monkeypatch.setattr(opencode_runner, "run_in_process_group", fake_run)
+    overlay = {"agent": {"planner": {"permission": {"*": "deny", "read": "allow"}}}}
+    run_task(tmp_path, "plan", "fake-model", 60, tmp_path / "overlay2.log", config_overlay=overlay)
+    inline = json.loads(captured["env"][OPENCODE_INLINE_CONFIG])
+    assert inline["agent"]["planner"]["permission"] == overlay["agent"]["planner"]["permission"]
+    # Aucune permission de l'agent de développement n'est remplacée.
+    assert "dev" not in inline.get("agent", {})
+
+
+def test_design_readonly_overlay_keeps_pipeline_instructions_and_blocks_build(monkeypatch, tmp_path):
+    from opencode_pipeline import ecc
+
+    monkeypatch.setenv("AGENT_PERMISSIONS_ENABLED", "true")
+    monkeypatch.setenv("PIPELINE_AGENT_RULES", "true")
+    captured = {}
+
+    def fake_run(cmd, cwd, stdout, stderr, timeout, stdin, env=None, **kwargs):
+        captured["env"] = dict(env or {})
+        return type("P", (), {"returncode": 0})()
+
+    monkeypatch.setattr(opencode_runner, "run_in_process_group", fake_run)
+    kwargs = ecc.design_task_kwargs(type("C", (), {
+        "ecc_enabled": False, "ecc_hook_profile": "standard"
+    })())
+    run_task(tmp_path, "review", "fake-model", 60, tmp_path / "design-overlay.log", **kwargs)
+    inline = json.loads(captured["env"][OPENCODE_INLINE_CONFIG])
+    assert inline["permission"]["bash"] == "deny"
+    assert inline["permission"]["edit"] == "deny"
+    assert inline["permission"]["task"] == "deny"
+    assert inline["agent"]["planner"]["tools"]["bash"] is False
+    assert inline["agent"]["build"]["tools"]["bash"] is False
+    assert str(AGENT_RULES_FILE) in inline["instructions"]
+    # Marqueur utilisé par le service agent, mais pas nécessaire dans OPENCODE_CONFIG_CONTENT.
+    assert captured["env"].get("PIPELINE_DESIGN_READONLY") == "true"
+
+
+def test_config_overlay_rejects_invalid_inline_json(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_PERMISSIONS_ENABLED", "false")
+    monkeypatch.setenv("PIPELINE_AGENT_RULES", "false")
+    monkeypatch.setenv(OPENCODE_INLINE_CONFIG, "not-json")
+    with pytest.raises(ValueError, match="doit contenir un objet JSON"):
+        run_task(tmp_path, "plan", "fake-model", 60, tmp_path / "invalid-overlay.log",
+                 config_overlay={"agent": {"planner": {"permission": {"*": "deny"}}}})
 
 
 # ---------------------------------------------------------------------------

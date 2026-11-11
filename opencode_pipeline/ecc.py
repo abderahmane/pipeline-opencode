@@ -164,6 +164,90 @@ def run_task_kwargs(config: Config) -> dict[str, Any]:
     return {"extra_env": env} if env else {}
 
 
+# Les étapes de conception (plan ECC ou plan de secours, relectures et révisions)
+# doivent toutes être réellement en lecture seule. ECC 2.2.3 déclare `planner`
+# avec bash=true ; le plan ordinaire utilise l'agent OpenCode `build`. On verrouille
+# les deux, ainsi que la politique globale de CET appel seulement.
+_DESIGN_READONLY_AGENT = {
+    # Compatibilité avec le champ historique `tools` d'OpenCode/ECC.
+    "tools": {
+        "read": True,
+        "list": True,
+        "glob": True,
+        "grep": True,
+        "bash": False,
+        "write": False,
+        "edit": False,
+        "task": False,
+    },
+    # Politique OpenCode : refus par défaut, puis autorisation des outils de lecture.
+    "permission": {
+        "*": "deny",
+        "read": {
+            "*": "allow",
+            "*.env": "deny",
+            "*.env.*": "deny",
+            "*.env.example": "allow",
+        },
+        "list": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "lsp": "allow",
+        "external_directory": "deny",
+    },
+}
+
+_DESIGN_READONLY_CONFIG = {
+    # Défense globale sur l'appel de conception : les permissions de l'agent
+    # restent plus spécifiques, mais aucun agent/subagent ne peut éditer ou shell.
+    "permission": {
+        "bash": "deny",
+        "edit": "deny",
+        "task": "deny",
+        "external_directory": "deny",
+        "read": {
+            "*": "allow",
+            "*.env": "deny",
+            "*.env.*": "deny",
+            "*.env.example": "allow",
+        },
+        "list": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "lsp": "allow",
+    },
+    "agent": {
+        "planner": _DESIGN_READONLY_AGENT,
+        # Plan ordinaire, reviewers et révisions sans commande ECC utilisent
+        # l'agent principal `build` : ils reçoivent les mêmes restrictions.
+        "build": _DESIGN_READONLY_AGENT,
+    },
+}
+
+DESIGN_READONLY_ENV = "PIPELINE_DESIGN_READONLY"
+
+
+def design_task_kwargs(config: Config) -> dict[str, Any]:
+    """Permissions et surveillance adaptées à TOUT appel de revue de conception.
+
+    Le marqueur est consommé côté service agent : il désactive uniquement la
+    garde d'inactivité basée sur les changements Git (un plan ne doit rien écrire).
+    Le timeout absolu de la commande reste actif. L'overlay verrouille planner et
+    build, et ne concerne ni TDD ni les autres appels OpenCode.
+    """
+    kwargs = run_task_kwargs(config)
+    extra_env = dict(kwargs.get("extra_env", {}))
+    extra_env[DESIGN_READONLY_ENV] = "true"
+    kwargs["extra_env"] = extra_env
+    kwargs["config_overlay"] = _DESIGN_READONLY_CONFIG
+    return kwargs
+
+
+def plan_task_kwargs(config: Config) -> dict[str, Any]:
+    """Alias historique conservé pour les appelants/testeurs existants."""
+    return design_task_kwargs(config)
+
+
 # ---------------------------------------------------------------------------
 # Modèles IA par action (lot 31) : sécurité, relecture, message de commit, /build-fix
 # ---------------------------------------------------------------------------

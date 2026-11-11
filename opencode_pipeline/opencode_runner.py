@@ -4,6 +4,7 @@ et "Exécuter OpenCode".
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import agent_runner, devmode, env_flags
-from .agent_permissions import agent_permission_env
+from .agent_permissions import OPENCODE_INLINE_CONFIG, agent_permission_env
 from .bounded_log import BoundedLog, output_limits, read_tail
 from .git_ops import (
     git_position,
@@ -536,10 +537,42 @@ def generate_branch_name(
     return branch_name
 
 
+def _merge_opencode_config(
+    base: Mapping[str, Any], overlay: Mapping[str, Any], path: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fusionne un overlay de confiance sans affaiblir les politiques existantes.
+
+    Les blocs de permissions des agents planner et build sont remplacés
+    intégralement : leur ordre est significatif dans OpenCode. Les autres objets
+    sont fusionnés récursivement pour conserver,
+    notamment, `permission.bash` et `instructions` injectés par le pipeline.
+    """
+    replace_paths = {
+        ("agent", "planner", "tools"),
+        ("agent", "planner", "permission"),
+        ("agent", "build", "tools"),
+        ("agent", "build", "permission"),
+    }
+    if path in replace_paths:
+        return dict(overlay)
+
+    merged: dict[str, Any] = dict(base)
+    for key, value in overlay.items():
+        current = merged.get(key)
+        if isinstance(current, Mapping) and isinstance(value, Mapping):
+            merged[key] = _merge_opencode_config(current, value, (*path, str(key)))
+        elif isinstance(value, Mapping):
+            merged[key] = _merge_opencode_config({}, value, (*path, str(key)))
+        else:
+            merged[key] = value
+    return merged
+
+
 def run_task(
     repo_dir: Path, prompt: str, model: str, timeout: int, log_file: Path,
     max_tries: int = 1, retry_wait: float = 5,
     extra_env: Mapping[str, str] | None = None,
+    config_overlay: Mapping[str, Any] | None = None,
     command: str | None = None,
     on_attempt: Callable[[int, int, int, float, str], None] | None = None,
     fallback: FallbackPolicy | None = None,
@@ -566,6 +599,12 @@ def run_task(
     extra_env : variables à ajouter à l'environnement d'opencode (ex. le profil de
     hooks ECC). Elles passent par untrusted_env() comme tout le reste : impossible
     de réintroduire un secret du pipeline par ce biais.
+
+    config_overlay : surcharge OpenCode de confiance, fusionnée dans
+    OPENCODE_CONFIG_CONTENT APRÈS les permissions globales du pipeline. Les
+    permissions `agent.planner.*` et `agent.build.*` sont remplacées
+    intégralement afin de préserver leur ordre de priorité ; les autres objets
+    sont fusionnés récursivement. None : comportement historique inchangé.
 
     command : commande opencode à invoquer RÉELLEMENT (`--command`, ex. la commande ECC
     `security`) ; le prompt devient alors ses arguments ($ARGUMENTS). Sans elle, le prompt
@@ -631,6 +670,23 @@ def run_task(
     # et passe après coup sans être filtré. Garde redondante : les secrets du pipeline
     # n'y ont JAMAIS leur place, même injectés par erreur via extra_env.
     child_env = {**untrusted_env(), **agent_permission_env(), **dict(extra_env or {})}
+    if config_overlay is not None:
+        raw_inline = child_env.get(OPENCODE_INLINE_CONFIG, "")
+        if raw_inline:
+            try:
+                parsed_inline = json.loads(raw_inline)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{OPENCODE_INLINE_CONFIG} doit contenir un objet JSON pour appliquer config_overlay"
+                ) from exc
+            if not isinstance(parsed_inline, dict):
+                raise ValueError(
+                    f"{OPENCODE_INLINE_CONFIG} doit contenir un objet JSON pour appliquer config_overlay"
+                )
+        else:
+            parsed_inline = {}
+        merged_inline = _merge_opencode_config(parsed_inline, config_overlay)
+        child_env[OPENCODE_INLINE_CONFIG] = json.dumps(merged_inline, ensure_ascii=False)
     for secret_name in (*SECRET_ENV_VARS, *INTERNAL_SECRET_ENV_VARS):
         child_env.pop(secret_name, None)
     prompt = sanitize_prompt(prompt)

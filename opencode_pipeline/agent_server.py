@@ -376,15 +376,27 @@ def execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, 
         raise AgentBusy("une commande est déjà en cours")
     stop = threading.Event()
     is_ai = _is_ai_run(cmd)
+    # Une passe de conception en lecture seule n'est pas censée modifier les
+    # fichiers : le détecteur « aucun fichier modifié » la tuerait à tort après
+    # 300 s, même si le planner est encore en train de raisonner. Le marqueur est
+    # fourni uniquement par design_review ; le timeout absolu de la requête reste
+    # inchangé et continue de borner cette exception.
+    request_env = dict(env)
+    design_readonly = (is_ai and request_env.pop("PIPELINE_DESIGN_READONLY", "").strip().lower()
+                       in {"1", "true", "yes", "on"})
+    stall = _env_float("AGENT_AI_STALL_SEC", DEFAULT_AI_STALL_SEC) if is_ai and not design_readonly else 0.0
+    if design_readonly:
+        logger.info("[agent] garde d'inactivité fichier désactivée pour la conception en lecture seule ; "
+                    "timeout absolu conservé (%s s)", int(timeout) if timeout else "service")
     flutter_limit = _env_float("AGENT_FLUTTER_TEST_MAX_SEC", DEFAULT_FLUTTER_TEST_MAX_SEC)
-    stall = _env_float("AGENT_AI_STALL_SEC", DEFAULT_AI_STALL_SEC) if is_ai else 0.0
     quiet = _env_float("AGENT_AI_QUIET_SEC", DEFAULT_AI_QUIET_SEC)
     dev = devmode.enabled()
 
     def _beat() -> None:
         """Toutes les HEARTBEAT_SEC : durée, octets reçus, processus (nom:état) ; applique le chien de garde
         `flutter test` et, pour `opencode run`, la garde d'inactivité (ni fichier modifié depuis AGENT_AI_STALL_SEC
-        secondes NI sortie depuis AGENT_AI_QUIET_SEC secondes : la commande est tuée, le pipeline réessaie)."""
+        secondes NI sortie depuis AGENT_AI_QUIET_SEC secondes). Exception : une passe de conception marquée
+        lecture seule est bornée par son timeout absolu, pas par l'absence attendue de changements Git."""
         started = time.monotonic()
         last_fp = _repo_fingerprint(cwd) if stall > 0 else None
         last_change = last_out_change = started
@@ -418,7 +430,7 @@ def execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, 
     beat = threading.Thread(target=_beat, daemon=True)
     beat.start()
     try:
-        return _execute(cmd, cwd, timeout, env, merge)
+        return _execute(cmd, cwd, timeout, request_env, merge)
     finally:
         stop.set()
         beat.join(timeout=5)   # pas de fil de surveillance résiduel d'une commande à l'autre

@@ -30,11 +30,12 @@ class Agent:
     """Faux run_agent : réponses scriptées dans l'ordre ; mutation d'arbre optionnelle."""
 
     def __init__(self, replies):
-        self.replies, self.prompts, self.tree, self.commands = list(replies), [], ["t0"], []
+        self.replies, self.prompts, self.tree, self.commands, self.kwargs = list(replies), [], ["t0"], [], []
 
     def __call__(self, repo_dir, prompt, model, timeout, log_file, **kw):
         self.prompts.append(prompt)
         self.commands.append(kw.get("command"))
+        self.kwargs.append(kw)
         code, out, mutate = self.replies.pop(0)
         if mutate:
             self.tree[0] += "x"
@@ -119,6 +120,33 @@ def test_plan_stage_invokes_real_ecc_plan_command_when_enabled(tmp_path):
                                snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
     assert out.ok
     assert agent.commands == ["plan", None, None]
+    # Chaque passe de conception (plan ECC, reviewers) reçoit la même politique
+    # lecture seule ; le marqueur désactive uniquement la garde fichier du service.
+    for call in agent.kwargs:
+        overlay = call["config_overlay"]
+        assert call["extra_env"]["PIPELINE_DESIGN_READONLY"] == "true"
+        assert overlay["permission"]["bash"] == "deny"
+        assert overlay["permission"]["edit"] == "deny"
+        assert overlay["permission"]["task"] == "deny"
+        assert overlay["permission"]["external_directory"] == "deny"
+        for agent_name in ("planner", "build"):
+            policy = overlay["agent"][agent_name]
+            assert policy["tools"]["read"] is True
+            assert policy["tools"]["list"] is True
+            assert policy["tools"]["glob"] is True
+            assert policy["tools"]["grep"] is True
+            assert policy["tools"]["bash"] is False
+            assert policy["tools"]["write"] is False
+            assert policy["tools"]["edit"] is False
+            assert policy["permission"]["*"] == "deny"
+            assert policy["permission"]["read"] == {
+                "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"
+            }
+            for tool in ("list", "glob", "grep"):
+                assert policy["permission"][tool] == "allow"
+            assert policy["permission"]["external_directory"] == "deny"
+    assert "chemins RELATIFS" in agent.prompts[0]
+    assert "aucune commande shell n'est autorisée" in agent.prompts[0]
 
 
 def test_unreadable_ecc_plan_falls_back_to_an_ordinary_plan_pass(tmp_path):
@@ -134,6 +162,9 @@ def test_unreadable_ecc_plan_falls_back_to_an_ordinary_plan_pass(tmp_path):
                                snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
     assert out.ok and len(out.reviews) == 2
     assert agent.commands == ["plan", "plan", None, None, None]
+    # Même le plan de secours ordinaire (agent build) reste en lecture seule.
+    assert all("config_overlay" in call for call in agent.kwargs)
+    assert all(call["extra_env"]["PIPELINE_DESIGN_READONLY"] == "true" for call in agent.kwargs)
 
 
 def test_ecc_plan_command_is_not_used_when_its_switch_is_off(tmp_path):

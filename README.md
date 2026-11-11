@@ -6482,7 +6482,7 @@ Pour les tâches qui demandent une vraie conception (nouvelle fonctionnalité, r
 
 Activation : `DESIGN_REVIEW_ENABLED=true`, puis le label `design::required` (paramétrable par `DESIGN_REVIEW_LABEL`) sur l'issue, ou `design: oui` dans l'en-tête d'une tâche fichier. `DESIGN_REVIEW_REQUIRED=true` rend cette revue obligatoire pour chaque issue, même sans label.
 
-1. **Plan** : une passe IA en lecture seule lit la tâche et le dépôt et écrit un plan court (fichiers, approche, cas limites, tests, risques).
+1. **Plan** : une passe IA en lecture seule lit la tâche et le dépôt et écrit un plan court (fichiers, approche, cas limites, tests, risques). Avec `DESIGN_REVIEW_USE_ECC_PLAN=true`, le pipeline invoque la vraie commande ECC `/plan`. La politique lecture seule s'applique à toutes les passes de conception : agents ECC `planner` et OpenCode `build` (plan de secours, reviewers, révisions). `read/list/glob/grep` sont autorisés ; `bash/edit/task` et `external_directory` sont refusés. Les fichiers `.env` et `.env.*` restent interdits à la lecture (sauf `.env.example`). La politique est injectée uniquement pendant la conception ; les appels TDD et les autres commandes de développement conservent leurs permissions normales. La garde d'inactivité basée sur les changements de fichiers est suspendue pour ces appels — un plan ne doit rien écrire — mais le timeout absolu de la commande reste actif. Le prompt impose des chemins relatifs à la racine du dépôt.
 2. **Relecture** : `design`, `requirements` (exigences et faisabilité) et `security` relisent le plan **un par un**, chacun dans une session neuve (ni historique, ni avis des autres), et rendent un verdict structuré (`VERDICT_CONCEPTION:`) avec des findings de gravité `critique`, `eleve`, `moyen` ou `faible`.
 3. **Révision** : un finding `critique` ou `eleve` fait réviser le plan, au plus `DESIGN_REVIEW_MAX_CYCLES` fois (défaut 1), puis relire.
 4. **Décision** : s'il reste un finding bloquant, la tâche est refusée **avant toute écriture de code** (`status::error`, note détaillée sur l'issue). Sinon le plan est ajouté au prompt de développement, comme un guide : la tâche et ses critères d'acceptation priment.
@@ -6493,10 +6493,10 @@ Garde-fous : échec fermé (plan ou verdict illisible après 2 essais, dépôt m
 |---|---|
 | `DESIGN_REVIEW_ENABLED` (`false`) | Active la fonctionnalité |
 | `DESIGN_REVIEW_REQUIRED` (`false`) | Exige EGM/Goldfish pour toutes les tâches ; nécessite `DESIGN_REVIEW_ENABLED=true` |
-| `DESIGN_REVIEW_USE_ECC_PLAN` (`true`) | Le plan est produit par la vraie commande ECC `/plan` (`ECC_ENABLED` et `ECC_INVOKE_COMMANDS` requis). Sortie sans marqueurs `PLAN_DEBUT`/`PLAN_FIN` lisibles : une passe de plan ordinaire est refaite (les relectures restent obligatoires). `false` : toujours la passe ordinaire |
+| `DESIGN_REVIEW_USE_ECC_PLAN` (`true`) | Le plan est produit par la vraie commande ECC `/plan` (`ECC_ENABLED` et `ECC_INVOKE_COMMANDS` requis). Pour cet appel seulement, `planner` reçoit une politique de lecture seule injectée à l'exécution (pas de modification du fichier ECC hôte). Sortie sans marqueurs `PLAN_DEBUT`/`PLAN_FIN` lisibles : une passe de plan ordinaire est refaite (les relectures restent obligatoires). `false` : toujours la passe ordinaire |
 | `DESIGN_REVIEW_LABEL` (`design::required`) | Label d'issue qui demande la revue |
 | `DESIGN_REVIEW_MAX_CYCLES` (`1`) | Révisions du plan après un finding bloquant (0 = refuser directement) |
-| `DESIGN_REVIEW_TIMEOUT_SEC` (`600`) | Timeout de chaque appel IA de la revue |
+| `DESIGN_REVIEW_TIMEOUT_SEC` (`600`) | Timeout absolu de chaque appel IA de la revue. La garde d'inactivité fichier est désactivée pour les appels marqués lecture seule ; ce timeout reste la limite dure. |
 | `DESIGN_REVIEW_REVIEWERS` (`design,requirements,security`) | Reviewers et ordre d'exécution |
 | `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue ; vide = `MODEL_DEV` |
 

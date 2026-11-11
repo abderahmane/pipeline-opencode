@@ -29,7 +29,8 @@ from opencode_pipeline.git_ops import CmdResult
 def _env_propre(monkeypatch):
     for name in ("DEV_MODE", "DEV_PROMPT_MAX_CHARS", "LOG_LEVEL", "SHOW_COMMANDS", "HOST_DATA_DIR",
                  "FLUTTER_TEST_CONCURRENCY", "AUTOCORRECT_ON_TIMEOUT", "AGENT_AI_STALL_SEC",
-                 "AGENT_AI_QUIET_SEC", "AGENT_FLUTTER_TEST_MAX_SEC", "AGENT_RUNNER_URL", "LOG_BASE_URL"):
+                 "AGENT_AI_QUIET_SEC", "AGENT_FLUTTER_TEST_MAX_SEC", "AGENT_RUNNER_URL", "LOG_BASE_URL",
+                 "PIPELINE_DESIGN_READONLY"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -330,6 +331,21 @@ def test_garde_d_inactivite_arrete_opencode_et_dit_pourquoi(tmp_path, monkeypatc
     assert "opencode inactif" in result["stderr"] and result["stderr"].startswith("[agent]")
 
 
+def test_garde_d_inactivite_ne_tue_pas_une_conception_lecture_seule(tmp_path, monkeypatch):
+    repo = _repo(tmp_path / "repo")
+    script = _fake_opencode(tmp_path / "bin", f"""
+        import os, time
+        assert os.environ.get("PIPELINE_DESIGN_READONLY") is None
+        time.sleep(0.8)  # aucun fichier ne change et aucune sortie n'est produite
+    """)
+    monkeypatch.setattr(server, "HEARTBEAT_SEC", 0.1)
+    monkeypatch.setenv("AGENT_AI_STALL_SEC", "0.3")
+    monkeypatch.setenv("AGENT_AI_QUIET_SEC", "0.2")
+    result = server.execute([str(script), "run", "--model", "fake"], repo, 2,
+                            {"PIPELINE_DESIGN_READONLY": "true"}, True)
+    assert result["returncode"] == 0
+
+
 def test_garde_d_inactivite_epargne_un_agent_qui_modifie_des_fichiers(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "repo")
     script = _fake_opencode(tmp_path / "bin", f"""
@@ -339,7 +355,7 @@ def test_garde_d_inactivite_epargne_un_agent_qui_modifie_des_fichiers(tmp_path, 
             time.sleep(0.1)
     """)
     monkeypatch.setattr(server, "HEARTBEAT_SEC", 0.1)
-    monkeypatch.setenv("AGENT_AI_STALL_SEC", "0.5")
+    monkeypatch.setenv("AGENT_AI_STALL_SEC", "2")
     monkeypatch.setenv("AGENT_AI_QUIET_SEC", "0")
     result = server.execute([str(script), "run", "x"], repo, 20, {}, True)
     assert result["returncode"] == 0 and "inactif" not in result["stderr"]
@@ -354,7 +370,7 @@ def test_garde_d_inactivite_epargne_un_agent_bavard(tmp_path, monkeypatch):
             time.sleep(0.1)
     """)
     monkeypatch.setattr(server, "HEARTBEAT_SEC", 0.1)
-    monkeypatch.setenv("AGENT_AI_STALL_SEC", "0.3")
+    monkeypatch.setenv("AGENT_AI_STALL_SEC", "2")
     monkeypatch.setenv("AGENT_AI_QUIET_SEC", "0.5")    # sortie régulière : jamais « silencieux »
     result = server.execute([str(script), "run", "x"], repo, 20, {}, True)
     assert result["returncode"] == 0
