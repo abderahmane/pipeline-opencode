@@ -76,6 +76,8 @@ COPY scripts/check_env.py scripts/check_docker_coherence.py ./scripts/
 # gardien lot 54 sont retirées (devenues fausses) et les fichiers rejoignent
 # _REQUIS.
 COPY .gitignore AGENTS.md GUIDE_EXPLOITATION.md ./
+# Overlay OmniRoute lu par les tests statiques depuis /app (image de test uniquement).
+COPY docker-compose.omniroute.yml ./
 # Lot 93 (suite) : la garde PKG-02 exige que tout scripts/<fichier> cité par
 # les cinq docs existe DANS L'IMAGE aussi (la suite y tourne via make test),
 # et les repros 84/85/87 s'y exécutent depuis /app. L'inventaire au cas par

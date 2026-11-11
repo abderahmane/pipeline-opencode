@@ -538,8 +538,8 @@ def test_run_task_without_command_keeps_the_plain_invocation(monkeypatch, tmp_pa
 
     monkeypatch.setattr(opencode_runner, "run_in_process_group", fake_run)
     run_task(tmp_path, "prompt", "fake-model", 60, tmp_path / "9.log")
-    assert captured["cmd"] == ["opencode", "run", "--model", "fake-model", "--variant", "high", "--", "prompt"]
+    assert captured["cmd"] == ["opencode", "run", "--model", "fake-model", "--print-logs", "--log-level", "DEBUG", "--variant", "high", "--", "prompt"]
 
     monkeypatch.setenv("OPENCODE_REASONING_EFFORT", "")
     run_task(tmp_path, "prompt", "fake-model", 60, tmp_path / "9.log")
-    assert captured["cmd"] == ["opencode", "run", "--model", "fake-model", "--", "prompt"]
+    assert captured["cmd"] == ["opencode", "run", "--model", "fake-model", "--print-logs", "--log-level", "DEBUG", "--", "prompt"]

@@ -57,6 +57,8 @@ _REQUIS = (
     # .gitignore ; garde PKG-02 et contrat DOC de test_lot85 pour AGENTS.md
     # et GUIDE_EXPLOITATION.md) — les 12 échecs de make test, état lot 92.
     ".gitignore", "AGENTS.md", "GUIDE_EXPLOITATION.md",
+    # Overlay facultatif OmniRoute lu par tests/test_omniroute_compose.py.
+    "docker-compose.omniroute.yml",
 )
 
 # Sources scannées par test_env_drift (_PY_SOURCES/_JS_SOURCES) : fournies par

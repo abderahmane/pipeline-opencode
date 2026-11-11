@@ -47,8 +47,8 @@ def _build_cmd(prompt: str, modele: str, command: str | None) -> list[str]:
     sanitize_prompt, qui préserve l'original) ne peut plus être interprété comme
     une option par le parseur d'opencode. Les options sont posées AVANT « -- » :
     tout ce qui suit le séparateur est positionnel."""
-    cmd = ["opencode", "run", "--print-logs", "--log-level", "DEBUG",
-       "--model", modele, *effort_arguments()]
+    cmd = ["opencode", "run", "--model", modele, "--print-logs", "--log-level", "DEBUG",
+       *effort_arguments()]
     if command:
         cmd += ["--command", command]
     cmd += ["--", prompt]
