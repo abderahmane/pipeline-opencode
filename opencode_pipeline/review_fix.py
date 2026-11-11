@@ -16,6 +16,7 @@ from . import budgets, ecc, run_logs
 from .config import Config
 from .ecc import EccOutcome
 from .git_ops import redact_text
+from .prompt_rules import PATH_RULE
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,8 @@ def build_fix_prompt(outcome: EccOutcome) -> str:
         "Corrige uniquement les défauts BLOQUANTS ou ÉLEVÉS qui sont réels, en agissant sur leur cause dans le code. "
         "Si un point te paraît infondé, ne change rien pour lui et explique pourquoi dans ton résumé final. "
         "Ne change pas le comportement demandé par la tâche. N'ajoute NI commentaire `nosem`/`nosemgrep`, NI fichier "
-        "d'exclusion, NI désactivation de règle. Ne modifie jamais un test existant : ajoute des tests nouveaux si besoin."
+        "d'exclusion, NI désactivation de règle. Ne modifie jamais un test existant : ajoute des tests nouveaux si besoin. "
+        + PATH_RULE
     )
 
 

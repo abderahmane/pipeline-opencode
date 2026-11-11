@@ -63,6 +63,7 @@ from .git_ops import (
 from .git_ops import run as run_cmd
 from .hardening import untrusted_env
 from .opencode_runner import run_task
+from .prompt_rules import PATH_RULE
 from .run_logs import allocate_log
 
 logger = logging.getLogger(__name__)
@@ -101,7 +102,7 @@ REVIEW_PROMPT = (
     "si aucun défaut bloquant ou élevé n'est identifié. Termine par exactement une ligne : "
     "`VERDICT: PASS` (aucun défaut bloquant/élevé) ou `VERDICT: FAIL` (au moins un défaut "
     "bloquant/élevé). "
-    f"{_NO_MODIFICATION} : réponds uniquement par ton compte rendu."
+    f"{_NO_MODIFICATION} : réponds uniquement par ton compte rendu. {PATH_RULE}"
 )
 
 SECURITY_PROMPT = (
@@ -110,6 +111,7 @@ SECURITY_PROMPT = (
     "désérialisation, contrôle d'accès, validation des entrées (OWASP Top 10). Si la commande ECC "
     "/security ou l'agent security-reviewer est disponible, applique-le. "
     f"{_NO_MODIFICATION} : réponds uniquement par ton compte rendu. "
+    f"{PATH_RULE} "
     "Termine ta réponse par exactement UNE ligne : `VERDICT: PASS` (aucun problème critique ou élevé) "
     "ou `VERDICT: FAIL` (au moins un problème critique ou élevé)."
 )

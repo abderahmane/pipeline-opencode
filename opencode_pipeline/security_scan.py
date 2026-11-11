@@ -35,6 +35,7 @@ from . import agent_runner, budgets, ecc, run_logs
 from .autocorrect import AutocorrectOutcome
 from .config import Config
 from .git_ops import redact_text, run
+from .prompt_rules import PATH_RULE
 
 logger = logging.getLogger(__name__)
 
@@ -329,7 +330,8 @@ def build_fix_prompt(findings: Sequence[Finding]) -> str:
         "Corrige la CAUSE dans le code : valide les entrées, évite l'API dangereuse, mets à jour la dépendance vers la "
         "version corrigée indiquée (et son lockfile). N'ajoute NI commentaire `nosem`/`nosemgrep`, NI fichier "
         "`.semgrepignore` / `.trivyignore`, NI désactivation de règle : ils sont ignorés et feraient refuser la tâche. "
-        "Ne change pas le comportement demandé par la tâche. Ne touche pas aux tests sauf si la correction l'exige."
+        "Ne change pas le comportement demandé par la tâche. Ne touche pas aux tests sauf si la correction l'exige. "
+        + PATH_RULE
     )
 
 

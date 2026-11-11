@@ -15,11 +15,11 @@ from opencode_pipeline.ecc import (
     EccOutcome,
     _parse_verdict,
     augment_prompt_with_ecc,
+    design_task_kwargs,
     opencode_env,
     parse_commit_message,
     run_ecc_checks,
     run_task_kwargs,
-    design_task_kwargs,
 )
 
 # --- helpers ----------------------------------------------------------------------------------

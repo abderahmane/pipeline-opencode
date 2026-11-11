@@ -333,7 +333,7 @@ def test_garde_d_inactivite_arrete_opencode_et_dit_pourquoi(tmp_path, monkeypatc
 
 def test_garde_d_inactivite_ne_tue_pas_une_conception_lecture_seule(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "repo")
-    script = _fake_opencode(tmp_path / "bin", f"""
+    script = _fake_opencode(tmp_path / "bin", """
         import os, time
         assert os.environ.get("PIPELINE_DESIGN_READONLY") is None
         time.sleep(0.8)  # aucun fichier ne change et aucune sortie n'est produite
