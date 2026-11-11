@@ -36,6 +36,7 @@ VERDICT_MARKER = "VERDICT_CONCEPTION:"
 BLOCKING = ("critique", "eleve")
 SEVERITIES = ("critique", "eleve", "moyen", "faible")
 _TRIES = 2
+_TIMEOUT_EXIT_CODES = frozenset({124, 137, 143, -9, -15})
 _MAX_PLAN_CHARS = 8000
 _MAX_TASK_CHARS = 6000
 _MAX_FINDINGS = 15
@@ -62,6 +63,10 @@ class DesignError(RuntimeError):
 
 class NoUsableResult(DesignError):
     """Réponses illisibles ou en échec après toutes les reprises (ni dépôt modifié, ni budget épuisé)."""
+
+
+class DesignTimeout(DesignError):
+    """Un appel de conception a atteint son timeout : pas de retry ni de fallback coûteux."""
 
 
 @dataclass(frozen=True)
@@ -262,6 +267,16 @@ def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str,
         after = snapshot_tree(repo_dir)
         if before is not None and after is not None and before != after:
             raise DesignError("Une passe de conception a modifié le dépôt (lecture seule exigée) : tâche refusée.")
+        if exit_code in _TIMEOUT_EXIT_CODES or "[TIMEOUT]" in (output or "").upper():
+            # Un timeout de 600 s n'est pas une réponse illisible transitoire :
+            # rejouer le même modèle puis lancer un plan ordinaire peut bloquer
+            # plusieurs dizaines de minutes sans ajouter d'information.
+            logger.error("[conception] %s %s : timeout (code %s, %.1f s) — arrêt sans retry/fallback",
+                         repo_name, tag, exit_code, duration)
+            raise DesignTimeout(
+                f"Étape « {tag} » interrompue par timeout après {duration:.1f} s "
+                f"(code {exit_code}) : tâche refusée sans nouvelle tentative."
+            )
         if exit_code == 0:
             parsed = parse(output)
             if parsed is not None:

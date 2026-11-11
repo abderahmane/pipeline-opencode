@@ -147,6 +147,27 @@ def test_plan_stage_invokes_real_ecc_plan_command_when_enabled(tmp_path):
             assert policy["permission"]["external_directory"] == "deny"
     assert "chemins RELATIFS" in agent.prompts[0]
     assert "aucune commande shell n'est autorisée" in agent.prompts[0]
+    plan_command = agent.kwargs[0]["config_overlay"]["command"]["plan"]
+    assert plan_command["agent"] == "planner"
+    assert plan_command["subtask"] is False
+    assert "ne demande jamais de confirmation" in plan_command["template"]
+    assert "PLAN_DEBUT" in plan_command["template"] and "PLAN_FIN" in plan_command["template"]
+
+
+def test_plan_timeout_fails_closed_without_retry_or_ordinary_fallback(tmp_path):
+    agent = Agent([(124, "[TIMEOUT] la tâche a dépassé le délai imparti", False)])
+    config = make_config(tmp_path)
+    config.ecc_enabled = True
+    config.ecc_invoke_commands = True
+    config.design_review_use_ecc_plan = True
+    out = dr.run_design_review(
+        config, "app", tmp_path, {"Description": "Ajouter /ping", "Prompt": "Ajoute GET /ping"},
+        run_agent=agent, snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7
+    )
+    assert not out.ok
+    assert "timeout" in out.reason.lower()
+    assert agent.commands == ["plan"]
+    assert len(agent.prompts) == 1
 
 
 def test_unreadable_ecc_plan_falls_back_to_an_ordinary_plan_pass(tmp_path):

@@ -177,6 +177,9 @@ def test_design_readonly_overlay_keeps_pipeline_instructions_and_blocks_build(mo
     assert inline["permission"]["task"] == "deny"
     assert inline["agent"]["planner"]["tools"]["bash"] is False
     assert inline["agent"]["build"]["tools"]["bash"] is False
+    assert inline["command"]["plan"]["agent"] == "planner"
+    assert inline["command"]["plan"]["subtask"] is False
+    assert "ne demande jamais de confirmation" in inline["command"]["plan"]["template"]
     assert str(AGENT_RULES_FILE) in inline["instructions"]
     # Marqueur utilisé par le service agent, mais pas nécessaire dans OPENCODE_CONFIG_CONTENT.
     assert captured["env"].get("PIPELINE_DESIGN_READONLY") == "true"

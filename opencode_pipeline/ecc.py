@@ -164,10 +164,13 @@ def run_task_kwargs(config: Config) -> dict[str, Any]:
     return {"extra_env": env} if env else {}
 
 
-# Les étapes de conception (plan ECC ou plan de secours, relectures et révisions)
-# doivent toutes être réellement en lecture seule. ECC 2.2.3 déclare `planner`
-# avec bash=true ; le plan ordinaire utilise l'agent OpenCode `build`. On verrouille
-# les deux, ainsi que la politique globale de CET appel seulement.
+# Les étapes de conception (plan ECC, plan de secours, relectures et révisions)
+# doivent toutes être réellement en lecture seule. ECC 2.2.3 fournit une commande
+# `/plan` interactive (elle attend une confirmation utilisateur) : en mode pipeline,
+# on remplace TEMPORAIREMENT son template par un template non interactif qui garde
+# l'agent ECC `planner`, réutilise les arguments du pipeline et émet PLAN_DEBUT/FIN.
+# `subtask=false` exécute directement l'agent planner sans délégation Task ; aucun
+# accès shell, écriture, édition ni accès aux secrets n'est accordé.
 _DESIGN_READONLY_AGENT = {
     # Compatibilité avec le champ historique `tools` d'OpenCode/ECC.
     "tools": {
@@ -194,12 +197,31 @@ _DESIGN_READONLY_AGENT = {
         "grep": "allow",
         "lsp": "allow",
         "external_directory": "deny",
+        "task": "deny",
     },
 }
 
+_DESIGN_PLAN_COMMAND = {
+    "description": "Plan de conception non interactif et en lecture seule pour le pipeline",
+    "template": (
+        "Tu es le planificateur ECC du pipeline. La commande est exécutée sans interface utilisateur : "
+        "ne demande jamais de confirmation, ne pose aucune question et n'attends aucune réponse. "
+        "Analyse les exigences et le dépôt, puis retourne immédiatement un plan concis et exploitable. "
+        "N'écris aucun code et ne modifie aucun fichier.\n\n"
+        "$ARGUMENTS\n\n"
+        "Règles de sortie obligatoires : réponds directement, sans attendre une validation utilisateur. "
+        "Termine par une ligne PLAN_DEBUT, le corps du plan (60 lignes maximum), puis une ligne PLAN_FIN. "
+        "N'ajoute aucun texte après PLAN_FIN. Le format doit être compatible avec le parseur du pipeline."
+    ),
+    "agent": "planner",
+    # Le /plan ECC livré avec ECC 2.2.3 est déclaré subtask:true et attend une
+    # confirmation. On exécute ici le même agent directement, sans Task ni attente.
+    "subtask": False,
+}
+
 _DESIGN_READONLY_CONFIG = {
-    # Défense globale sur l'appel de conception : les permissions de l'agent
-    # restent plus spécifiques, mais aucun agent/subagent ne peut éditer ou shell.
+    # Défense globale sur l'appel de conception : aucun shell, écriture, édition,
+    # délégation libre ou accès à un répertoire externe.
     "permission": {
         "bash": "deny",
         "edit": "deny",
@@ -222,6 +244,8 @@ _DESIGN_READONLY_CONFIG = {
         # l'agent principal `build` : ils reçoivent les mêmes restrictions.
         "build": _DESIGN_READONLY_AGENT,
     },
+    # Surcharge runtime de /plan : ne touche pas aux fichiers ECC installés.
+    "command": {"plan": _DESIGN_PLAN_COMMAND},
 }
 
 DESIGN_READONLY_ENV = "PIPELINE_DESIGN_READONLY"

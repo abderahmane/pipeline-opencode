@@ -98,6 +98,12 @@ def test_design_task_kwargs_are_readonly_and_preserve_ecc_profile(config):
     assert overlay["permission"]["edit"] == "deny"
     assert overlay["permission"]["task"] == "deny"
     assert set(overlay["agent"]) == {"planner", "build"}
+    plan_command = overlay["command"]["plan"]
+    assert plan_command["agent"] == "planner"
+    assert plan_command["subtask"] is False
+    assert "$ARGUMENTS" in plan_command["template"]
+    assert "ne demande jamais de confirmation" in plan_command["template"]
+    assert "PLAN_DEBUT" in plan_command["template"] and "PLAN_FIN" in plan_command["template"]
 
 
 def test_design_task_kwargs_mark_readonly_even_when_ecc_is_disabled(config):
