@@ -685,6 +685,23 @@ class Config:
         or os.environ.get("MODEL_DEV")
         or "glm-flash/glm-5.3-flash"
     )
+    # Modèle propre à chaque relecteur ; vide = model_design (comportement historique inchangé).
+    # Un relecteur d'une autre famille que le concepteur apporte un regard réellement indépendant.
+    design_review_reviewer_models: dict[str, str] = field(
+        default_factory=lambda: {
+            name: value
+            for name, value in (
+                ("design", os.environ.get("DESIGN_REVIEW_MODEL_DESIGN", "").strip()),
+                ("requirements", os.environ.get("DESIGN_REVIEW_MODEL_REQUIREMENTS", "").strip()),
+                ("security", os.environ.get("DESIGN_REVIEW_MODEL_SECURITY", "").strip()),
+            )
+            if value
+        }
+    )
+
+    def design_model_for(self, reviewer: str | None = None) -> str:
+        """Modèle d'un appel de conception : celui du relecteur s'il en a un, sinon model_design."""
+        return self.design_review_reviewer_models.get(reviewer or "", "") or self.model_design
 
     # /build-fix d'ECC (agent build-error-resolver) pour l'auto-correction des repos node/angular.
     # Si la commande échoue, la tentative est rejouée avec le prompt de correction MODEL_FIX.

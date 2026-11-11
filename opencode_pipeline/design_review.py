@@ -242,7 +242,7 @@ def parse_review(output: str, reviewer: str, cycle: int) -> ReviewResult | None:
 def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str, parse: Callable[[str], object | None], *,
           run_agent: Callable[..., tuple[int, str]], snapshot_tree: Callable[[Path], str | None],
           task_budgets: Sequence[budgets.TaskBudget] | None, row: int | str | None, action: str,
-          command: str | None = None) -> object:
+          command: str | None = None, reviewer: str | None = None) -> object:
     """Un appel IA en lecture seule, avec reprise bornée. Lève DesignError sinon."""
     for attempt in range(1, _TRIES + 1):
         if task_budgets and all(b.exhausted() for b in task_budgets):
@@ -257,12 +257,13 @@ def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str,
         kwargs = ecc.design_task_kwargs(config)
         if command and config.ecc_invoke_commands:
             kwargs["command"] = command
-        exit_code, output = run_agent(repo_dir, prompt, config.model_design, config.design_review_timeout_sec,
+        model = config.design_model_for(reviewer)
+        exit_code, output = run_agent(repo_dir, prompt, model, config.design_review_timeout_sec,
                                       log_file, **kwargs)
         duration = budgets.now() - started
         for b in task_budgets or []:
             b.record_call(duration)
-        budgets.record_ai_call(action, config.model_design, duration, exit_code, attempt=attempt,
+        budgets.record_ai_call(action, model, duration, exit_code, attempt=attempt,
                                issue=row if isinstance(row, int) else None, repo=repo_name)
         after = snapshot_tree(repo_dir)
         if before is not None and after is not None and before != after:
@@ -318,7 +319,7 @@ def run_design_review(config: Config, repo_name: str, repo_dir: Path, task: dict
                     return parse_review(out, n, c)
 
                 result = _call(config, repo_name, repo_dir, build_review_prompt(name, repo_name, text, plan),
-                               f"{name}{cycle}", parser, **kw)
+                               f"{name}{cycle}", parser, reviewer=name, **kw)
                 assert isinstance(result, ReviewResult)
                 current.append(result)
             reviews.extend(current)

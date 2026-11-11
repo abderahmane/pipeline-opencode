@@ -394,3 +394,42 @@ def test_pipeline_conception_refusee_aucun_code(config, tmp_path):
     assert (repo / "src" / "app.py").read_text() == "v1\n"
     report = (config.data_dir / "results" / "001" / "report.md").read_text(encoding="utf-8")
     assert "Conception non validée" in report
+
+
+# --- un modèle par relecteur -------------------------------------------------------------------------------------
+def _models_used(tmp_path, **over):
+    models: list[str] = []
+    agent = Agent([(0, PLAN, False), (0, GOOD, False), (0, GOOD, False)])
+
+    def run_agent(repo_dir, prompt, model, timeout, log_file, **kw):
+        models.append(model)
+        return agent(repo_dir, prompt, model, timeout, log_file, **kw)
+
+    task = {"Description": "Ajouter /ping", "Prompt": "Ajoute GET /ping", "Criteres": ["GET /ping répond 200"]}
+    out = dr.run_design_review(make_config(tmp_path, **over), "app", tmp_path, task, run_agent=run_agent,
+                               snapshot_tree=lambda _d: agent.tree[0], task_budgets=None, row=7)
+    assert out.ok
+    return models
+
+
+def test_chaque_relecteur_utilise_son_modele_et_le_plan_garde_le_modele_de_conception(tmp_path):
+    models = _models_used(tmp_path, model_design="m/plan",
+                          design_review_reviewer_models={"design": "m/design", "security": "m/secu"})
+    assert models == ["m/plan", "m/design", "m/secu"]
+
+
+def test_relecteur_sans_modele_dedie_retombe_sur_le_modele_de_conception(tmp_path):
+    models = _models_used(tmp_path, model_design="m/plan", design_review_reviewer_models={"security": "m/secu"})
+    assert models == ["m/plan", "m/plan", "m/secu"]
+
+
+def test_modeles_des_relecteurs_lus_depuis_l_environnement(monkeypatch):
+    for var in ("DESIGN_REVIEW_MODEL_DESIGN", "DESIGN_REVIEW_MODEL_REQUIREMENTS", "DESIGN_REVIEW_MODEL_SECURITY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DESIGN_REVIEW_MODEL", "m/base")
+    assert Config().design_review_reviewer_models == {}
+    monkeypatch.setenv("DESIGN_REVIEW_MODEL_SECURITY", " m/secu ")
+    config = Config()
+    assert config.design_review_reviewer_models == {"security": "m/secu"}
+    assert config.design_model_for("security") == "m/secu"
+    assert config.design_model_for("design") == "m/base" and config.design_model_for() == "m/base"

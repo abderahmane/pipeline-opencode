@@ -6498,7 +6498,8 @@ Garde-fous : échec fermé (plan ou verdict illisible après 2 essais, dépôt m
 | `DESIGN_REVIEW_MAX_CYCLES` (`1`) | Révisions du plan après un finding bloquant (0 = refuser directement) |
 | `DESIGN_REVIEW_TIMEOUT_SEC` (`600`) | Timeout absolu de chaque appel IA de la revue. La garde d'inactivité fichier est désactivée pour les appels marqués lecture seule ; ce timeout reste la limite dure. |
 | `DESIGN_REVIEW_REVIEWERS` (`design,requirements,security`) | Reviewers et ordre d'exécution |
-| `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue ; vide = `MODEL_DEV` |
+| `DESIGN_REVIEW_MODEL` (vide) | Modèle de la revue (plan, révisions et relecteurs par défaut) ; vide = `MODEL_DEV` |
+| `DESIGN_REVIEW_MODEL_DESIGN`, `DESIGN_REVIEW_MODEL_REQUIREMENTS`, `DESIGN_REVIEW_MODEL_SECURITY` (vides) | Modèle propre au relecteur correspondant ; vide = `DESIGN_REVIEW_MODEL`. Le plan et les révisions gardent `DESIGN_REVIEW_MODEL`. |
 
 Limites : le plan n'est pas validé par un humain ; un modèle faible peut valider un mauvais plan. Mesure avant d'élargir : lance la même issue avec et sans le label et compare coût, durée et qualité. Le TDD ECC reste une méthode demandée à l'agent : les tests finaux prouvent leur réussite, mais le diff seul ne prouve pas historiquement que le test RED a été exécuté avant le code (ne pas confondre consigne et preuve).
 
