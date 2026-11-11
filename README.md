@@ -757,7 +757,7 @@ vérification complète (tokens réels, accès réseau, outils) reste
 | `TELEGRAM_CHAT_ID` | — | Chat où envoyer les notifications (vide = envoi désactivé) |
 | `GITLAB_NAMESPACE` | `abdasidi` | Groupe/utilisateur GitLab propriétaire des repos |
 | `GITLAB_TASKS_PROJECT` | `abdasidi/taches-demo` | Projet GitLab dont les issues sont les tâches |
-| `GITLAB_REPOS` | `todo-backend:node,todo-frontend:angular` | Repos gérés : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
+| `REPOS` (ancien nom `GITLAB_REPOS`, toujours accepté ; `REPOS` l'emporte) | `todo-backend:node,todo-frontend:angular` | Repos gérés, quel que soit leur hébergeur : `nom:type[:branche_cible]` séparés par des virgules (types : `node`, `angular`, `spring`, `flutter`, `docs` ; `react`, `vue`, `svelte`, `next`, `nextjs`, `nuxt`, `vite`, `nest`, `nestjs`, `express` sont des alias de `node`) |
 | `ISSUE_TRACKER` | `gitlab` | `gitlab`, `jira` ou `github` : où sont les issues. Voir « Issues sur Jira » et « Issues sur GitHub » |
 | `GITHUB_ISSUES_REPO` | _(vide)_ | Avec `ISSUE_TRACKER=github` : dépôt `propriétaire/repo` qui porte les issues. Le jeton est `GITHUB_TOKEN` |
 | `JIRA_URL`, `JIRA_PROJECT`, `JIRA_EMAIL`, `JIRA_TOKEN` | _(vides)_ | Site Jira (HTTPS), clé du projet, e-mail du compte (Cloud ; vide = Data Center) et token. `JIRA_TOKEN` est un secret retiré de l'environnement de l'IA et des tests |

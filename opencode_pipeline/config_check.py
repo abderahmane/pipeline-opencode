@@ -106,7 +106,7 @@ def check_github(config: Config) -> list[CheckResult]:
     unknown = [r for r in config.github_repos if r not in config.repo_names()]
     if unknown:
         results.append(CheckResult("GitHub : GITHUB_REPOS", False,
-                                   "absent de GITLAB_REPOS : " + ", ".join(unknown)))
+                                   "absent de REPOS (GITLAB_REPOS) : " + ", ".join(unknown)))
     bad = [r for r in config.github_repos if not valid_project(config.github_project(r))]
     if bad:
         results.append(CheckResult("GitHub : GITHUB_OWNER", False, "propriétaire/repo invalide : " + ", ".join(bad)))

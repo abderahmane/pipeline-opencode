@@ -163,3 +163,36 @@ def test_gitlab_repos_invalid_values_are_rejected(monkeypatch, raw):
     monkeypatch.setenv("GITLAB_REPOS", raw)
     with pytest.raises(ValueError):
         Config()
+
+
+# --- REPOS (nom neutre) et GITLAB_REPOS (ancien nom, alias) ---------------------------------------------------------
+def test_repos_est_lu_et_gitlab_repos_reste_un_alias(monkeypatch):
+    from opencode_pipeline.config import Config
+
+    monkeypatch.delenv("REPOS", raising=False)
+    monkeypatch.setenv("GITLAB_REPOS", "ancien:node")
+    assert Config().repo_names() == ["ancien"]
+    monkeypatch.setenv("REPOS", "nouveau:spring,web:angular:develop")
+    config = Config()
+    assert config.repo_names() == ["nouveau", "web"]  # REPOS l'emporte
+    assert config.repo_type("nouveau") == "spring" and config.target_branch("web") == "develop"
+
+
+def test_repos_vide_retombe_sur_gitlab_repos_puis_sur_les_valeurs_par_defaut(monkeypatch):
+    from opencode_pipeline.config import Config
+
+    monkeypatch.setenv("REPOS", "  ")
+    monkeypatch.setenv("GITLAB_REPOS", "ancien:node")
+    assert Config().repo_names() == ["ancien"]
+    monkeypatch.delenv("GITLAB_REPOS")
+    assert Config().repo_names() == ["todo-backend", "todo-frontend"]
+
+
+def test_repos_invalide_cite_les_deux_noms(monkeypatch):
+    import pytest
+
+    from opencode_pipeline.config import Config
+
+    monkeypatch.setenv("REPOS", "sans-type")
+    with pytest.raises(ValueError, match="REPOS/GITLAB_REPOS"):
+        Config()

@@ -1447,7 +1447,7 @@ def _repo_dir_problem(config: Config, name: str) -> str | None:
     if not _REPO_NAME_RE.fullmatch(name):
         return "nom invalide (nom simple attendu, sans / ni ..)"
     if name not in config.repo_names():
-        return "absent de GITLAB_REPOS"
+        return "absent de REPOS (GITLAB_REPOS)"
     root = config.data_dir.resolve()
     candidate = root / name
     if candidate.is_symlink() or candidate.resolve() != candidate:

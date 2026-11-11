@@ -6,6 +6,7 @@ Toutes les valeurs peuvent être surchargées par variables d'environnement
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from urllib.parse import urlsplit
 from . import env_flags, hardening
 from .gitlab_url import DEFAULT_GITLAB_URL, api_url, normalize_gitlab_url
 from .run_logs import DEFAULT_LOG_BASE_URL, normalize_log_base_url
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,7 @@ REPO_TYPE_ALIASES: dict[str, str] = {
 
 
 def _parse_repos(raw: str | None) -> list[RepoConfig]:
-    """GITLAB_REPOS="todo-backend:node,todo-frontend:angular:develop" -> repos gérés.
+    """REPOS="todo-backend:node,todo-frontend:angular:develop" (ancien nom : GITLAB_REPOS) -> repos gérés.
 
     Format : nom:type[:branche_cible], séparés par des virgules. La branche cible est
     optionnelle (sinon GIT_DEFAULT_BRANCH). Absent ou vide -> repos par défaut."""
@@ -48,16 +51,30 @@ def _parse_repos(raw: str | None) -> list[RepoConfig]:
             continue
         parts = [p.strip() for p in item.split(":")]
         if len(parts) not in (2, 3) or not all(parts):
-            raise ValueError(f"GITLAB_REPOS : entrée invalide {item.strip()!r} (attendu nom:type ou nom:type:branche)")
+            raise ValueError(f"REPOS/GITLAB_REPOS : entrée invalide {item.strip()!r} (attendu nom:type ou nom:type:branche)")
         repos.append(RepoConfig(parts[0], REPO_TYPE_ALIASES.get(parts[1], parts[1]), parts[2] if len(parts) == 3 else None))
     names = [r.name for r in repos]
     if not repos or len(set(names)) != len(names):
-        raise ValueError(f"GITLAB_REPOS : liste vide ou repo en double ({raw!r})")
+        raise ValueError(f"REPOS/GITLAB_REPOS : liste vide ou repo en double ({raw!r})")
     return repos
 
 
+def repos_setting() -> str | None:
+    """Valeur de REPOS (nom neutre), sinon de GITLAB_REPOS (ancien nom, conservé comme alias).
+
+    REPOS l'emporte quand les deux sont définies ; une divergence est signalée (jamais fusionnée)."""
+    new, old = os.environ.get("REPOS"), os.environ.get("GITLAB_REPOS")
+    new_set, old_set = bool(new and new.strip()), bool(old and old.strip())
+    if new_set and old_set and (new or "").strip() != (old or "").strip():
+        logger.warning("REPOS et GITLAB_REPOS sont tous deux définies et différentes : REPOS est utilisée "
+                       "(GITLAB_REPOS est l'ancien nom, à supprimer).")
+    if new_set:
+        return new
+    return old if old_set else None
+
+
 def _default_repos() -> list[RepoConfig]:
-    return _parse_repos(os.environ.get("GITLAB_REPOS"))
+    return _parse_repos(repos_setting())
 
 
 def _parse_csv(raw: str | None) -> list[str]:
