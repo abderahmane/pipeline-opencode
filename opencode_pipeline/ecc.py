@@ -183,9 +183,14 @@ _DESIGN_READONLY_AGENT = {
         "edit": False,
         "task": False,
     },
-    # Politique OpenCode : refus par défaut, puis autorisation des outils de lecture.
+    # Politique OpenCode : refus EXPLICITE des outils d'écriture et d'exécution, autorisation de
+    # ceux de lecture. Pas de joker `"*": "deny"` : mesuré (bissection du 11/11, opencode 1.18.34,
+    # modèle beam-free), il bloque `/plan` ~600 s alors que sans lui la passe termine en ~40 s.
     "permission": {
-        "*": "deny",
+        "bash": "deny",
+        "edit": "deny",
+        "webfetch": "deny",
+        "websearch": "deny",
         "read": {
             "*": "allow",
             "*.env": "deny",

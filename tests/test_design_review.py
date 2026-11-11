@@ -138,7 +138,10 @@ def test_plan_stage_invokes_real_ecc_plan_command_when_enabled(tmp_path):
             assert policy["tools"]["bash"] is False
             assert policy["tools"]["write"] is False
             assert policy["tools"]["edit"] is False
-            assert policy["permission"]["*"] == "deny"
+            # Régression : un joker `"*": "deny"` au niveau de l'agent bloque /plan (timeout 600 s).
+            assert "*" not in policy["permission"]
+            for denied in ("bash", "edit", "task", "webfetch", "websearch", "external_directory"):
+                assert policy["permission"][denied] == "deny"
             assert policy["permission"]["read"] == {
                 "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"
             }
