@@ -59,3 +59,35 @@ def test_omniroute_uses_documented_single_port_and_data_dir():
     assert "DATA_DIR: /app/data" in compose
     assert "- omniroute-data:/app/data" in compose
     assert '"node", "healthcheck.mjs"' in compose
+
+def test_all_omniroute_networks_are_internal():
+    egress = (ROOT / "docker-compose.egress.yml").read_text()
+    omniroute = (ROOT / "docker-compose.omniroute.yml").read_text()
+    dashboard = (
+        ROOT / "docker-compose.omniroute-dashboard.yml"
+    ).read_text()
+
+    assert "pipeline-internal:" in egress
+    assert "internal: true" in egress
+
+    assert "omniroute-private:" in omniroute
+    assert "internal: true" in omniroute
+
+    assert "omniroute-dashboard:" in dashboard
+    assert "internal: true" in dashboard
+    assert 'enable_ip_masquerade: "false"' in dashboard
+
+
+def test_omniroute_dashboard_overlay_is_loaded():
+    makefile = (ROOT / "Makefile").read_text()
+
+    assert (
+        "COMPOSE_AGENT += -f docker-compose.omniroute-dashboard.yml"
+        in makefile
+    )
+
+    compose_omniroute = next(
+        line for line in makefile.splitlines()
+        if line.startswith("COMPOSE_OMNIROUTE =")
+    )
+    assert "-f docker-compose.omniroute-dashboard.yml" in compose_omniroute

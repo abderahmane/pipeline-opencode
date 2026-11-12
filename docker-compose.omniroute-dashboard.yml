@@ -1,0 +1,12 @@
+services:
+  omniroute:
+    networks:
+      omniroute-dashboard:
+        priority: 100
+
+networks:
+  omniroute-dashboard:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

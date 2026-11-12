@@ -199,6 +199,7 @@ SCANNER ?=
 OMNIROUTE ?=
 ifeq ($(OMNIROUTE),1)
 COMPOSE_AGENT += -f docker-compose.omniroute.yml
+COMPOSE_AGENT += -f docker-compose.omniroute-dashboard.yml
 endif
 AGENT_SERVICES = agent
 ifeq ($(SCANNER),1)
@@ -225,7 +226,7 @@ check-agent: agent-up
 	$(COMPOSE_AGENT) run --rm pipeline python3 main.py --check-config
 
 # Passerelle IA OmniRoute (service autonome ; pour l’agent : OMNIROUTE=1).
-COMPOSE_OMNIROUTE = $(COMPOSE_EGRESS) -f docker-compose.omniroute.yml
+COMPOSE_OMNIROUTE = $(COMPOSE_EGRESS) -f docker-compose.agent.yml -f docker-compose.omniroute.yml -f docker-compose.omniroute-dashboard.yml
 omniroute-up: egress-up
 	$(COMPOSE_OMNIROUTE) up -d omniroute
 

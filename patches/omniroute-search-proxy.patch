@@ -1,0 +1,17 @@
+diff --git a/open-sse/handlers/search/searchProxy.ts b/open-sse/handlers/search/searchProxy.ts
+index 3b58741b..5b0b1a15 100644
+--- a/open-sse/handlers/search/searchProxy.ts
++++ b/open-sse/handlers/search/searchProxy.ts
+@@ -71,8 +71,10 @@ export async function resolveSearchProxy(
+     const { resolveProxyForConnection } = await import("@/lib/db/settings");
+     const proxyInfo = await resolveProxyForConnection(connectionId, apiKeyId, providerId);
+     return { proxy: proxyInfo.proxy, proxyLevel: proxyInfo.level || "direct" };
+-  } catch {
+-    return { proxy: null, proxyLevel: "direct" };
++  } catch (error) {
++    // Fail closed: a proxy resolution error must never become
++    // an implicit direct connection to the provider.
++    throw error;
+   }
+ }
+ 
