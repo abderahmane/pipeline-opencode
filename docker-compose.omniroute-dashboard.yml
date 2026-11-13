@@ -21,7 +21,9 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
-      - omniroute
+      omniroute:
+        condition: service_healthy
+        restart: true
 
 networks:
   omniroute-dashboard:

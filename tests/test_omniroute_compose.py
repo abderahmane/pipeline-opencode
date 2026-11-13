@@ -91,3 +91,36 @@ def test_omniroute_dashboard_overlay_is_loaded():
         if line.startswith("COMPOSE_OMNIROUTE =")
     )
     assert "-f docker-compose.omniroute-dashboard.yml" in compose_omniroute
+
+
+def test_omniroute_up_starts_dashboard_relay():
+    """Le dashboard doit exister aussi après `make omniroute-up` seul."""
+    makefile = (ROOT / "Makefile").read_text()
+    assert (
+        "omniroute-up: egress-up\n"
+        "\t$(COMPOSE_OMNIROUTE) up -d omniroute omniroute-dashboard-relay"
+    ) in makefile
+
+
+def test_dashboard_relay_restarts_with_compose_managed_omniroute():
+    """Un redéploiement Compose relance le relais et re-résout son IP."""
+    dashboard = (ROOT / "docker-compose.omniroute-dashboard.yml").read_text()
+    relay = dashboard.split("  omniroute-dashboard-relay:\n", 1)[1]
+    relay = relay.split("\nnetworks:\n", 1)[0]
+    assert (
+        "    depends_on:\n"
+        "      omniroute:\n"
+        "        condition: service_healthy\n"
+        "        restart: true\n"
+    ) in relay
+    # Evite un test vert en local mais rouge dans l'image de test (/app).
+    image_test = (ROOT / "Dockerfile.test").read_text()
+    assert "COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh" in image_test
+    entrypoint = (ROOT / "config/relay/entrypoint.sh").read_text()
+    assert 'getent ahostsv4 omniroute' in entrypoint
+    assert 'iptables -P OUTPUT DROP' in entrypoint
+    assert 'ip6tables -P OUTPUT DROP' in entrypoint
+    assert (
+        'iptables -A OUTPUT -d "$TARGET_IP"/32 -p tcp --dport 20128 -j ACCEPT'
+        in entrypoint
+    )

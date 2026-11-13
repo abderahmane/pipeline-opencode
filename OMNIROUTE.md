@@ -28,11 +28,21 @@ OmniRoute est facultatif : les commandes agent classiques ne chargent pas son ov
 
 ```bash
 make egress-up
-make omniroute-up
+make omniroute-up  # démarre OmniRoute ET le relais Dashboard
 # Puis, pour utiliser la passerelle avec l’agent :
 make check-agent OMNIROUTE=1
 # Dashboard local : http://127.0.0.1:20128
 ```
+
+Le relais attend que le healthcheck OmniRoute soit sain. Lors d'une recréation ou
+d'un redémarrage d'OmniRoute effectué **avec Docker Compose**, Compose redémarre
+aussi le relais (`depends_on.restart: true`, Compose v2.17+) : il re-résout
+l'adresse IPv4 d'OmniRoute et réinstalle son filtrage sortant avant Nginx.
+Cette propagation **ne couvre pas** les redémarrages automatiques du moteur
+Docker ni les modifications manuelles du réseau en dehors de Compose. Si le
+Dashboard renvoie `502` après une telle opération, relancer explicitement
+`omniroute-dashboard-relay` avec les mêmes fichiers `docker compose -f ...`
+utilisés par la cible `omniroute-up`. Le filtrage reste fermé en attendant.
 
 Connecter les fournisseurs IA dans le dashboard. Créer ensuite une clé dans **Dashboard → API Keys** puisque `REQUIRE_API_KEY=true`. Reporter cette clé dans `.env.agent` sous `OMNIROUTE_API_KEY`.
 

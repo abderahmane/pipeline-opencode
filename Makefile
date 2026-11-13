@@ -228,7 +228,7 @@ check-agent: agent-up
 # Passerelle IA OmniRoute (service autonome ; pour l’agent : OMNIROUTE=1).
 COMPOSE_OMNIROUTE = $(COMPOSE_EGRESS) -f docker-compose.agent.yml -f docker-compose.omniroute.yml -f docker-compose.omniroute-dashboard.yml
 omniroute-up: egress-up
-	$(COMPOSE_OMNIROUTE) up -d omniroute
+	$(COMPOSE_OMNIROUTE) up -d omniroute omniroute-dashboard-relay
 
 omniroute-logs:
 	$(COMPOSE_OMNIROUTE) logs -f --tail=100 omniroute
