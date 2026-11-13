@@ -42,7 +42,7 @@ TEST = "tests/test_lot97_message_agent_perdu.py"
 def _defauts(racine: Path) -> list[str]:
     test = (racine / TEST).read_text(encoding="utf-8")
     lots = (racine / "LOTS.md").read_text(encoding="utf-8")
-    readme = (racine / "README.md").read_text(encoding="utf-8")
+    readme = (racine / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
 
     constats: list[str] = []
 

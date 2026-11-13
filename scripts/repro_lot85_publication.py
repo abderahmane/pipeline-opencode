@@ -68,7 +68,8 @@ _SCRIPTS_RE = re.compile(r"scripts/[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 
 def repro_pkg02() -> None:
     manquants: list[str] = []
-    for doc in ("README.md", "LOTS.md", "AGENTS.md", "GUIDE_EXPLOITATION.md"):
+    for doc in ("README.md",
+        "GUIDE_COMPLET.md", "LOTS.md", "AGENTS.md", "GUIDE_EXPLOITATION.md"):
         chemin = RACINE / doc
         if not chemin.is_file():
             continue  # document absent d'un arbre ancien (GUIDE_EXPLOITATION est un ajout lot 85)

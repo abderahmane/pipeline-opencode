@@ -52,7 +52,7 @@ _DOCKERFILE_PROD = _ROOT / "Dockerfile"
 # exclusion du dockerignore de test est levée.
 _REQUIS = (
     ".env.example", ".env.agent.example", ".env.logs.example",
-    "SECURITE_ADVERSARIALE.md", "LOTS.md", "README.md",
+    "SECURITE_ADVERSARIALE.md", "LOTS.md", "README.md", "GUIDE_COMPLET.md",
     # Lot 93 : lus à la racine de /app par la suite (test_lot81 pour
     # .gitignore ; garde PKG-02 et contrat DOC de test_lot85 pour AGENTS.md
     # et GUIDE_EXPLOITATION.md) — les 12 échecs de make test, état lot 92.

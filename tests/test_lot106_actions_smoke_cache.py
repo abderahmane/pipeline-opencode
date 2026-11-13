@@ -44,7 +44,7 @@ REPO = Path(__file__).resolve().parent.parent
 CI = REPO / ".github" / "workflows" / "ci.yml"
 MAKEFILE = REPO / "Makefile"
 GUIDE = REPO / "GUIDE_EXPLOITATION.md"
-README = REPO / "README.md"
+README = REPO / "GUIDE_COMPLET.md"
 LOTS = REPO / "LOTS.md"
 AGENTS = REPO / "AGENTS.md"
 

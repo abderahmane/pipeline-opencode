@@ -193,10 +193,10 @@ def test_principal_ecrit_l_indicateur_dans_le_env_genere():
 
 def test_chaine_doc():
     lots = (REPO / "LOTS.md").read_text(encoding="utf-8")
-    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    readme = " ".join((REPO / "GUIDE_COMPLET.md").read_text(encoding="utf-8").split())
     assert re.search(r"^\| 121 \|", lots, re.M)
     assert "## Issues Flutter dans GitHub Actions : le workflow `pipeline-flutter` (lot 121)" in readme.replace("  ", " ") or \
-        "## Issues Flutter dans GitHub Actions" in (REPO / "README.md").read_text(encoding="utf-8")
+        "## Issues Flutter dans GitHub Actions" in (REPO / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     for terme in ("GITLAB_REPOS_FLUTTER", "REPO_SCOPE_SKIP", "FLUTTER_SHA256_AMD64"):
         assert terme in readme
 

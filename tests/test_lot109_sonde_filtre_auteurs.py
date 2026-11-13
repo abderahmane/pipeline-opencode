@@ -264,7 +264,7 @@ def test_chaine_doc_lot109():
     LOTS.md (ligne 109), GUIDE_EXPLOITATION (mention), AGENTS.md (cartes
     .github/workflows/ à jour des lots 108 ET 109 — l'écart
     CARTE-108-ABSENTE prouvé par le repro est refermé ici)."""
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    readme = (REPO / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     assert "lot 109" in readme, "README : section lot 109 absente"
     lots = (REPO / "LOTS.md").read_text(encoding="utf-8")
     assert "\n| 109 " in lots, "LOTS.md : ligne 109 absente"

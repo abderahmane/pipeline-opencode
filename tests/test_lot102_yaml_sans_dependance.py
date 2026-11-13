@@ -273,7 +273,7 @@ def test_lots_md_raconte_le_lot_102():
 
 
 def test_readme_raconte_le_lot_102():
-    texte = (RACINE / "README.md").read_text(encoding="utf-8")
+    texte = (RACINE / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     assert re.search(r"^## .+\(lot 102\)", texte, re.MULTILINE), (
         "README : la section « (lot 102) » est absente"
     )

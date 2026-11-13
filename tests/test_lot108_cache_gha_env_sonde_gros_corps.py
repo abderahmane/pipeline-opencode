@@ -46,7 +46,7 @@ REPO = Path(__file__).resolve().parent.parent
 CI = REPO / ".github" / "workflows" / "ci.yml"
 PIPELINE = REPO / ".github" / "workflows" / "pipeline.yml"
 GUIDE = REPO / "GUIDE_EXPLOITATION.md"
-README = REPO / "README.md"
+README = REPO / "GUIDE_COMPLET.md"
 LOTS = REPO / "LOTS.md"
 ENV_DRIFT = REPO / "tests" / "test_env_drift.py"
 

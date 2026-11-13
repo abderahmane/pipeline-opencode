@@ -210,7 +210,7 @@ def test_smoke_silencieux_sans_outils_importants_le_plugin(fumee, monkeypatch, c
 
 def test_chaine_doc():
     lots = (REPO / "LOTS.md").read_text(encoding="utf-8")
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    readme = (REPO / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     guide = (REPO / "GUIDE_EXPLOITATION.md").read_text(encoding="utf-8")
     assert re.search(r"^\| 118 \|", lots, re.M)
     assert "## Les outils ECC de l'image trouvent @opencode-ai/plugin (lot 118)" in readme

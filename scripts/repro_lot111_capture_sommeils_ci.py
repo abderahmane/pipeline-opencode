@@ -248,7 +248,7 @@ def main() -> None:
 
     # 5. DOC-MUETTE -----------------------------------------------------------
     lots = lire("LOTS.md")
-    readme = lire("README.md")
+    readme = lire("GUIDE_COMPLET.md")
     guide = lire("GUIDE_EXPLOITATION.md")
     # marqueurs tolérants au reflow des docs (le message complet peut être
     # coupé par un saut de ligne : on cherche son extrait significatif)

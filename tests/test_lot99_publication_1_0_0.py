@@ -41,7 +41,7 @@ RACINE = Path(__file__).resolve().parent.parent
 PYPROJECT = (RACINE / "pyproject.toml").read_text(encoding="utf-8")
 CHANGELOG = (RACINE / "CHANGELOG.md").read_text(encoding="utf-8")
 GUIDE = (RACINE / "GUIDE_EXPLOITATION.md").read_text(encoding="utf-8")
-README = (RACINE / "README.md").read_text(encoding="utf-8")
+README = (RACINE / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
 GARDE85 = (RACINE / "tests" / "test_lot85_publication_1_0_0_rc1.py").read_text(
     encoding="utf-8"
 )

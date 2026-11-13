@@ -147,6 +147,7 @@ def test_garde_tout_script_cite_existe() -> None:
     cites: set[str] = set()
     for doc in (
         "README.md",
+        "GUIDE_COMPLET.md",
         "LOTS.md",
         "AGENTS.md",
         "GUIDE_EXPLOITATION.md",

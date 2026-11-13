@@ -36,7 +36,7 @@ import re
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
-README = (RACINE / "README.md").read_text(encoding="utf-8")
+README = (RACINE / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
 ENV_EX = (RACINE / ".env.example").read_text(encoding="utf-8")
 CONFIG = (RACINE / "opencode_pipeline" / "config.py").read_text(encoding="utf-8")
 LOTS = (RACINE / "LOTS.md").read_text(encoding="utf-8")

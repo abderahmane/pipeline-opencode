@@ -80,6 +80,7 @@ _LIGNE_APK_PROD = (
 # Cinq docs balayés par la garde PKG-02 (test_lot85) — les mêmes ici.
 _DOCS_PKG02 = (
     "README.md",
+        "GUIDE_COMPLET.md",
     "LOTS.md",
     "AGENTS.md",
     "GUIDE_EXPLOITATION.md",

@@ -107,7 +107,7 @@ def _defauts(racine: Path) -> list[str]:
     tests = sorted((racine / "tests").glob("*.py"))
     test_lot101 = racine / "tests" / "test_lot101_workflow_pipeline_env.py"
     lots = racine / "LOTS.md"
-    readme = racine / "README.md"
+    readme = racine / "GUIDE_COMPLET.md"
 
     constats: list[str] = []
 

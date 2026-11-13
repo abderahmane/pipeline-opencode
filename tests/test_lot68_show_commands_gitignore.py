@@ -59,7 +59,7 @@ from opencode_pipeline.publish_gate import (
 RACINE = Path(__file__).resolve().parent.parent
 ENV_EX = (RACINE / ".env.example").read_text(encoding="utf-8")
 LOTS = (RACINE / "LOTS.md").read_text(encoding="utf-8")
-README = (RACINE / "README.md").read_text(encoding="utf-8")
+README = (RACINE / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
 CFG = (RACINE / "opencode_pipeline" / "config.py").read_text(encoding="utf-8")
 HARD = (RACINE / "opencode_pipeline" / "hardening.py").read_text(encoding="utf-8")
 

@@ -188,7 +188,7 @@ def main() -> int:
 
     # --- 5. DOC-MUETTE -------------------------------------------------------
     lots = (RACINE / "LOTS.md").read_text(encoding="utf-8")
-    readme = (RACINE / "README.md").read_text(encoding="utf-8")
+    readme = (RACINE / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     doc = "| 107 |" in lots and "(lot 107)" in readme
     constat(
         "DOC-MUETTE",

@@ -54,7 +54,7 @@ COPY Dockerfile.scanner docker-compose.scanner.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
 # (exemples ECC_MODEL* du §Lot 31) — copie dédiée, même raisonnement lot 54,
 # exclusion du dockerignore de test levée en parallèle.
-COPY README.md ./
+COPY README.md GUIDE_COMPLET.md ./
 # Lot 87 : les fichiers de release sont lus à la racine par la suite pytest
 # (test_lot87 lit LICENSE et VERSION ; `make version` lit pyproject.toml, qui
 # n'était pas copié non plus — même angle mort pour CHANGELOG.md depuis le

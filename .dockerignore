@@ -48,6 +48,7 @@ venv/
 
 # --- Documentation : pas nécessaire à l'exécution -------------------------
 README.md
+GUIDE_COMPLET.md
 tests/README.md
 
 # --- Scripts utilisés en local uniquement, pas dans l'image ---------------

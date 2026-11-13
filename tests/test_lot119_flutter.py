@@ -180,7 +180,7 @@ def test_allowlists(fichier):
 
 def test_chaine_doc():
     lots = (REPO / "LOTS.md").read_text(encoding="utf-8")
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    readme = (REPO / "GUIDE_COMPLET.md").read_text(encoding="utf-8")
     assert re.search(r"^\| 119 \|", lots, re.M)
     assert "## Projets Flutter : `flutter test` (lot 119)" in readme
     assert "Dockerfile.agent-flutter" in readme and "128 Ko" in readme
