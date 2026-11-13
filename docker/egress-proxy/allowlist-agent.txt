@@ -11,6 +11,9 @@
 registry.npmjs.org
 repo.maven.apache.org
 repo1.maven.org
+# Python : paquets pip (pip install, type de repo python). Retire ces deux lignes si tu n'as aucun repo python.
+pypi.org
+files.pythonhosted.org
 # Flutter : paquets pub (flutter pub get). Retire ces deux lignes si tu n'as aucun repo flutter.
 .pub.dev
 storage.googleapis.com

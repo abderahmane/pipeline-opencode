@@ -23,15 +23,17 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class RepoConfig:
     name: str
-    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'docs' (react, vue… sont ramenés à 'node')
+    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'python' | 'docs' (react, vue… → 'node' ; django… → 'python')
     branch: str | None = None  # branche cible ; None -> Config.default_branch
 
 
-# Frameworks JavaScript qui se testent comme « node » (npm ci puis npm test) : GITLAB_REPOS="app:react" équivaut à
+# Frameworks JavaScript qui se testent comme « node » (npm ci puis npm test) : REPOS="app:react" équivaut à
 # "app:node". Le nom exact (minuscules) est requis, comme pour les autres types.
 REPO_TYPE_ALIASES: dict[str, str] = {
     "react": "node", "vue": "node", "svelte": "node", "next": "node", "nextjs": "node", "nuxt": "node",
     "vite": "node", "nest": "node", "nestjs": "node", "express": "node",
+    # Projets Python testés avec pytest.
+    "django": "python", "flask": "python", "fastapi": "python",
 }
 
 

@@ -635,6 +635,7 @@ _TOOLS_BY_REPO_TYPE: dict[str, tuple[str, ...]] = {
     "angular": ("npm", "chromium"),  # Karma lance ChromeHeadless
     "spring": ("mvn", "java"),
     "flutter": ("flutter", "dart"),
+    "python": ("python3",),
 }
 _CHROMIUM_NAMES = ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable")
 
@@ -666,7 +667,7 @@ def _agent_tools(environ: Mapping[str, str] | None = None) -> dict[str, bool] | 
 def check_tools_installed(config: Config | None = None, environ: Mapping[str, str] | None = None, *,
                           agent_tools: Mapping[str, bool] | None = None) -> list[CheckResult]:
     """git et opencode toujours ; puis les outils exigés par les types de repos configurés
-    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring, flutter + dart pour Flutter).
+    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring, flutter + dart pour Flutter, python3 pour Python).
     Sans config : ancien comportement (git, opencode, npm).
 
     En mode agent (AGENT_RUNNER_URL), les outils sont EXÉCUTÉS par le service agent : c'est sa présence qui compte

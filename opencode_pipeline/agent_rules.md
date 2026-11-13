@@ -79,6 +79,8 @@ Elles doivent passer sans intervention et sans navigateur visible.
 - spring : `mvn -B -q test`
 - flutter : `flutter pub get` puis `flutter test` (le pipeline lance `flutter test --no-pub`). Pas d'émulateur ni de
   `integration_test` : ne modifie pas `pubspec.yaml` ni `analysis_options.yaml` pour faire passer les tests.
+- python : `pip install -r requirements.txt` puis `python3 -m pytest -q`. Écris les tests avec pytest ; ne modifie
+  ni `pytest.ini` ni la configuration pytest de `pyproject.toml` pour faire passer les tests.
 - docs : aucun test. Vérifie toi-même les liens et la syntaxe Markdown.
 
 ## Fin de tâche

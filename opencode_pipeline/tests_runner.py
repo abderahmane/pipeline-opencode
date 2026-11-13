@@ -21,7 +21,7 @@ from .output_redaction import redact_known
 logger = logging.getLogger(__name__)
 
 # Types pour lesquels une commande de test est définie (« docs » : aucun test, succès voulu).
-KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "flutter", "docs")
+KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "flutter", "python", "docs")
 
 
 def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
@@ -137,6 +137,83 @@ def _install_failure(result: CmdResult) -> CmdResult:
         result.exit_code or 1, result.stdout,
         "installation des dépendances npm en échec — tests NON lancés :\n" + result.stderr[-3000:],
     )
+
+
+# --- Python (pytest) ------------------------------------------------------------------------------------------------
+# Les dépendances sont installées dans `.venv/site` (pip --target) : `.venv` fait partie des dossiers jamais commités
+# (git_ops._UNWANTED_DIRS_ANYWHERE), et le service agent n'a besoin que de la commande `python3` (pas de venv ni de
+# PYTHONPATH à faire traverser l'allowlist d'environnement).
+_PY_SITE = ".venv/site"
+_PY_REQUIREMENTS = ("requirements.txt", "requirements-dev.txt")
+_PY_MANIFESTS = (*_PY_REQUIREMENTS, "pyproject.toml", "setup.py", "setup.cfg")
+_PY_DEPS_MARKER = "opencode-pipeline-py-deps"
+# pytest.main() depuis `python3 -c` : pas de dépendance au script `pytest`, le dossier du repo est déjà dans sys.path
+# (importation du code testé) et le cache pytest n'est pas écrit dans le repo.
+_PYTEST_LAUNCHER = (
+    "import os, sys; sys.path.append(os.path.abspath('" + _PY_SITE + "')); import pytest; "
+    "sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider']))"
+)
+
+
+def _python_install_command(repo_dir: Path) -> list[str]:
+    """pip install de requirements*.txt (sinon du projet pyproject/setup), plus pytest, dans `.venv/site`."""
+    args = [arg for name in _PY_REQUIREMENTS if (repo_dir / name).is_file() for arg in ("-r", name)]
+    if not args and any((repo_dir / name).is_file() for name in ("pyproject.toml", "setup.py")):
+        args = ["."]
+    return ["python3", "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--quiet", "--upgrade",
+            "--target", _PY_SITE, *args, "pytest"]
+
+
+def _python_fingerprint(repo_dir: Path) -> str | None:
+    digest = hashlib.sha256(" ".join(_python_install_command(repo_dir)).encode())
+    for name in _PY_MANIFESTS:
+        path = repo_dir / name
+        digest.update(b"\0" + name.encode() + b"\0")
+        if not path.is_file():
+            digest.update(b"<absent>")
+            continue
+        try:
+            if path.stat().st_size > _MAX_MANIFEST_BYTES:
+                return None
+            digest.update(path.read_bytes())
+        except OSError:
+            return None
+    return digest.hexdigest()
+
+
+def _python_install_if_needed(repo_dir: Path) -> CmdResult | None:
+    """Installe les dépendances Python si besoin. Retourne le résultat en ÉCHEC, ou None si tout va bien."""
+    git_dir = repo_dir / ".git"
+    marker = git_dir / _PY_DEPS_MARKER if git_dir.is_dir() and not git_dir.is_symlink() else None
+    fingerprint = _python_fingerprint(repo_dir)
+    try:
+        installed = marker.read_text(encoding="utf-8").strip() if marker and marker.is_file() else None
+    except OSError:
+        installed = None
+    if (repo_dir / _PY_SITE).is_dir() and fingerprint is not None and installed == fingerprint:
+        logger.debug("[tests] dépendances pip déjà à jour sur %s", repo_dir.name)
+        return None
+    command = _python_install_command(repo_dir)
+    logger.info("[tests] %s nécessaire sur %s", " ".join(command), repo_dir.name)
+    # setup.py / les wheels sources exécutent du code non fiable : pas de secrets.
+    result = run(command, cwd=repo_dir, timeout=600, env=untrusted_env())
+    if not result.ok:
+        logger.error("[tests] pip a échoué sur %s : %s", repo_dir.name, result.stderr[:300])
+        return result
+    if marker is not None and fingerprint is not None:
+        try:
+            marker.write_text(fingerprint + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.warning("[tests] marqueur de dépendances pip non écrit sur %s : %s", repo_dir.name, exc)
+    return None
+
+
+def _run_python_tests(repo_dir: Path, timeout: int) -> CmdResult:
+    failure = _python_install_if_needed(repo_dir)
+    if failure is not None:
+        return CmdResult(failure.exit_code or 1, failure.stdout,
+                         "installation des dépendances pip en échec — tests NON lancés :\n" + failure.stderr[-3000:])
+    return run(["python3", "-c", _PYTEST_LAUNCHER], cwd=repo_dir, timeout=timeout, env=untrusted_env())
 
 
 _BROWSER_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.,-]*")   # commence par une lettre : jamais une option
@@ -384,6 +461,8 @@ def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
                      cwd=repo_dir, timeout=timeout, env=untrusted_env())
     elif repo_type == "flutter":
         result = _run_flutter_tests(repo_dir, timeout)
+    elif repo_type == "python":
+        result = _run_python_tests(repo_dir, timeout)
     elif repo_type == "docs":
         logger.info("[tests] Type 'docs' : aucun test requis, succès forcé")
         result = CmdResult(0, "aucun test requis pour un repo de type docs", "")
