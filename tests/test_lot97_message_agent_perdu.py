@@ -237,6 +237,7 @@ def test_main_annonce_le_filet_manquant_dans_ses_logs(monkeypatch, caplog):
             raise KeyboardInterrupt
 
     monkeypatch.setattr(agent_server, "LimitedHTTPServer", FakeServer)
+    monkeypatch.setattr(agent_server, "deny_proc_inspection", lambda: True)
     with caplog.at_level(logging.WARNING, logger="opencode_pipeline.agent_server"):
         with pytest.raises(KeyboardInterrupt):
             agent_server.main(env)

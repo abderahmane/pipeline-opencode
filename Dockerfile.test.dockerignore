@@ -73,3 +73,6 @@ data/
 
 # État privé du pipeline isolé depuis lot 1.
 state/
+
+# Exclure les anciennes configurations du contexte Docker.
+*.bak

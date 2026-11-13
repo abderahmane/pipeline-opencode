@@ -124,3 +124,28 @@ def test_dashboard_relay_restarts_with_compose_managed_omniroute():
         'iptables -A OUTPUT -d "$TARGET_IP"/32 -p tcp --dport 20128 -j ACCEPT'
         in entrypoint
     )
+
+
+def test_agent_up_starts_relay_in_omniroute_mode():
+    makefile = (ROOT / "Makefile").read_text()
+    assert "AGENT_SERVICES += omniroute-dashboard-relay" in makefile
+    assert "$(COMPOSE_AGENT) up -d $(AGENT_SERVICES)" in makefile
+
+
+def test_omniroute_image_explicit_and_no_pull():
+    compose = (ROOT / "docker-compose.omniroute.yml").read_text()
+    omniroute = compose.split("  omniroute:\n", 1)[1].split("\nvolumes:", 1)[0]
+    assert "${OMNIROUTE_IMAGE:?" in omniroute
+    assert "pull_policy: never" in omniroute
+    assert "diegosouzapw/omniroute:latest" not in omniroute
+
+
+def test_relay_healthcheck_on_ip_change():
+    dockerfile = (ROOT / "config/relay/Dockerfile").read_text()
+    entrypoint = (ROOT / "config/relay/entrypoint.sh").read_text()
+    healthcheck = (ROOT / "config/relay/healthcheck.sh").read_text()
+    assert "COPY healthcheck.sh" in dockerfile and "HEALTHCHECK" in dockerfile
+    assert "COPY config/relay/healthcheck.sh" in (ROOT / "Dockerfile.test").read_text()
+    assert '"$TARGET_IP" > /tmp/omniroute-target-ip' in entrypoint
+    for expected in ("getent ahostsv4 omniroute", "iptables -F OUTPUT", "ip6tables -F OUTPUT", "kill -TERM 1"):
+        assert expected in healthcheck

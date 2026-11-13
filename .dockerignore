@@ -67,3 +67,6 @@ state/
 requirements-dev.lock
 requirements-audit.lock
 requirements-audit.txt
+
+# Exclure les anciennes configurations du contexte Docker.
+*.bak

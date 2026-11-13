@@ -36,7 +36,10 @@ services:
     memswap_limit: 256m
 
   omniroute:
-    image: ${OMNIROUTE_IMAGE:-diegosouzapw/omniroute:latest}
+    # Ne pas deployer silencieusement une image tierce : choix explicite,
+    # image deja presente sur la machine (pas de telechargement implicite).
+    image: ${OMNIROUTE_IMAGE:?Definir OMNIROUTE_IMAGE avec un tag local audite}
+    pull_policy: never
     restart: unless-stopped
     stop_grace_period: 40s
     depends_on:

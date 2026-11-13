@@ -16,6 +16,7 @@ import json
 import logging
 import math
 import os
+import re
 import selectors
 import shutil
 import socket
@@ -29,7 +30,7 @@ from typing import Any
 
 from . import cgroups, devmode
 from .agent_runner import TOKEN_ENV, is_denied_env
-from .hardening import INTERNAL_SECRET_ENV_VARS, SECRET_ENV_VARS
+from .hardening import INTERNAL_SECRET_ENV_VARS, SECRET_ENV_VARS, deny_proc_inspection
 from .output_redaction import SecretStream, redact_known
 from .procgroup import enable_subreaper, run_in_process_group
 
@@ -37,6 +38,21 @@ logger = logging.getLogger(__name__)
 
 _AGENT_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node", "flutter", "dart"})
 SCANNER_COMMANDS = frozenset({"semgrep", "trivy"})
+# Le code de depot (npm, node, mvn, etc.) ne recoit pas les secrets des IA.
+# IMPORTANT : le montage OAuth partage dans le conteneur reste un risque distinct.
+_MODEL_PROVIDER_PREFIXES = (
+    "OPENAI_", "ANTHROPIC_", "GOOGLE_", "GEMINI_", "GROQ_", "MISTRAL_",
+    "DEEPSEEK_", "OPENROUTER_", "XAI_", "AZURE_", "COHERE_", "PERPLEXITY_",
+    "TOGETHER_", "FIREWORKS_", "HF_", "HUGGINGFACE_", "OLLAMA_", "VLLM_",
+    "OPENCODE_", "OMNIROUTE_",
+)
+_SENSITIVE_ENV_NAME = re.compile(
+    r"(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH)", re.I
+)
+
+
+def _model_secret_or_config(name: str) -> bool:
+    return name.startswith(_MODEL_PROVIDER_PREFIXES) or bool(_SENSITIVE_ENV_NAME.search(name))
 
 
 def allowed_commands(environ: Mapping[str, str] | None = None) -> frozenset[str]:
@@ -438,7 +454,9 @@ def execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, 
         _EXECUTION.release()
 
 
-def child_environment(base: Mapping[str, str], request: Mapping[str, str]) -> dict[str, str]:
+def child_environment(
+    base: Mapping[str, str], request: Mapping[str, str], command: str = "opencode",
+) -> dict[str, str]:
     """Environnement du processus enfant (lot 73).
 
     Base : environnement du SERVICE agent — posé par le compose et .env.agent
@@ -459,20 +477,24 @@ def child_environment(base: Mapping[str, str], request: Mapping[str, str]) -> di
     DEUX côtés (second rempart lot 73, même si un appel direct contournait
     validate_request)."""
     secrets = (*SECRET_ENV_VARS, *INTERNAL_SECRET_ENV_VARS)
+    is_opencode = Path(command).name == "opencode"
     child = {key: value for key, value in base.items()
-             if not is_denied_env(key) and key not in secrets}
+             if not is_denied_env(key) and key not in secrets
+             and (is_opencode or not _model_secret_or_config(key))}
     for name in ("PATH", "HOME"):   # lot 97 : du SERVICE seulement, jamais de la requête
         if name in base:
             child[name] = base[name]
     for key, value in request.items():
         if is_denied_env(key) or key in secrets:
             continue
+        if not is_opencode and _model_secret_or_config(key):
+            continue
         child[key] = value
     return child
 
 
 def _execute(cmd: list[str], cwd: Path, timeout: float | None, env: Mapping[str, str], merge: bool) -> dict[str, Any]:
-    child = child_environment(os.environ, env)
+    child = child_environment(os.environ, env, cmd[0])
     out = _OutputTail(env)
     try:
         err = None if merge else _OutputTail(env)
@@ -679,6 +701,10 @@ def main(environ: Mapping[str, str] | None = None) -> None:
     secrets = present_secrets(env)
     if secrets:
         raise SystemExit(f"Refus de démarrer : {', '.join(secrets)} présent(s) dans le conteneur agent.")
+    # Le parent conserve les cles des fournisseurs. Refuser /proc/PID/environ
+    # aux autres processus du meme UID avant d'accepter les requetes.
+    if not deny_proc_inspection():
+        raise SystemExit("Refus de demarrer l'agent : protection /proc indisponible.")
     limits = server_limits(env)
     host, _, port = env.get("AGENT_LISTEN", "0.0.0.0:8765").rpartition(":")
     _Handler.token, _Handler.root = token, workspace_root(env)

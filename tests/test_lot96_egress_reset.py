@@ -131,11 +131,11 @@ def test_reset_est_tolerant_nechoue_jamais():
     assert "AVERTISSEMENT" in r and "démon" in r
 
 
-def test_egress_up_reessaie_exactement_une_fois():
+def test_egress_up_n_effectue_jamais_de_reset_automatique():
     r = _recette("egress-up")
-    assert r.count("egress-reset") == 1, "réessai unique attendu (un seul reset)"
-    assert r.count("up -d --build egress-proxy") == 2, "deux tentatives d'up attendues"
-    assert "|| {" in r and "}" in r, "la récupération doit être enchaînée au premier up"
+    assert r.count("up -d --build egress-proxy") == 1
+    assert "$(MAKE)" not in r and "docker rm" not in r
+    assert "|| {" in r and "exit 1" in r
 
 
 def test_egress_up_sans_remove_orphans():

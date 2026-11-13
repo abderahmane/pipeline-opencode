@@ -26,5 +26,8 @@ iptables -A OUTPUT -d "$TARGET_IP"/32 -p tcp --dport 20128 -j ACCEPT
 mkdir -p /tmp/nginx/client /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
 chown -R nginx:nginx /tmp/nginx
 sed "s/__OMNIROUTE_IP__/$TARGET_IP/g" /etc/nginx/nginx.conf > /tmp/nginx.conf
+# IP autorisee, controlee periodiquement par le healthcheck (fichier root).
+printf '%s\n' "$TARGET_IP" > /tmp/omniroute-target-ip
+chmod 0644 /tmp/omniroute-target-ip
 # Nginx runs without root or CAP_NET_ADMIN after the firewall is set.
 exec su-exec nginx:nginx nginx -e /tmp/nginx/error.log -c /tmp/nginx.conf -g 'daemon off;'

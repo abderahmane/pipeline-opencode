@@ -28,6 +28,9 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+# Sauvegardes de configuration locales (jamais versionnees ni embarquees).
+*.bak
+*.pre-relay.bak
 # Logs et fichiers temporaires (les logs de run vivent dans DATA_DIR/.pipeline-logs).
 *.log
 *.tmp

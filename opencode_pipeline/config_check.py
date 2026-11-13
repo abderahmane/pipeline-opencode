@@ -7,7 +7,6 @@ OpenCode, ni créer/modifier quoi que ce soit sur GitLab ou Telegram.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -40,6 +39,12 @@ from .ecc import (
     ECC_TDD_COMMAND,
     VALID_HOOK_PROFILES,
     ecc_model_for,
+)
+from .ecc_integrity import (
+    _ECC_INTEGRITY_BASELINE,
+    _ECC_INTEGRITY_MAX_BYTES as _ECC_INTEGRITY_MAX_BYTES,
+    _ECC_INTEGRITY_MAX_FILES as _ECC_INTEGRITY_MAX_FILES,
+    _ecc_tree_hashes,
 )
 from .egress import direct_connection_possible, proxy_allows, proxy_host_port, proxy_url
 from .git_ops import (
@@ -1379,28 +1384,6 @@ def check_reasoning_effort() -> CheckResult:
 # (prompts, commandes, plugins — tout ce que le pipeline exécute en tant qu'agent) comparée
 # à la baseline STATE_DIR/.pipeline-ecc-baseline.json à chaque --check-config. Une
 # modification silencieuse d'ECC (compromission, mise à jour non maîtrisée) est signalée.
-_ECC_INTEGRITY_MAX_FILES = 5000
-_ECC_INTEGRITY_MAX_BYTES = 8 * 1024 * 1024
-_ECC_INTEGRITY_BASELINE = ".pipeline-ecc-baseline.json"
-
-
-def _ecc_tree_hashes(folder: Path) -> dict[str, str]:
-    hashes: dict[str, str] = {}
-    for path in sorted(folder.rglob("*")):
-        if len(hashes) >= _ECC_INTEGRITY_MAX_FILES:
-            break
-        if path.is_symlink() or not path.is_file():
-            continue
-        try:
-            relative = path.relative_to(folder).as_posix()
-            if path.stat().st_size > _ECC_INTEGRITY_MAX_BYTES:
-                hashes[relative] = "<volumineux>"
-                continue
-            hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
-        except OSError:
-            hashes[relative] = "<illisible>"
-    return hashes
-
 
 def check_ecc_integrity(config: Config) -> CheckResult:
     """Lot 37 (optionnel, ECC_INTEGRITY_CHECK=true) : intégrité du dossier ECC.

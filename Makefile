@@ -165,16 +165,14 @@ egress-reset:
 	done; \
 	echo "état compose $(COMPOSE_PROJECT) réinitialisé — relancez make egress-up (ou check-agent)"
 
-# Lot 96 : réessai unique, même philosophie que la sonde _probe (lot 91) —
-# le premier `up` qui échoue (erreur de build comprise) déclenche egress-reset
-# (l'agent, s'il tournait, est recréé par l'étape suivante de agent-up /
-# check-agent) puis un second `up` ; s'il échoue encore, make échoue (échec
-# fermé). PAS de --remove-orphans ici : `up` n'ayant que le fichier egress,
-# il verrait l'agent (créé par l'invocation fusionnée, même projet compose)
-# comme orphelin et le supprimerait à CHAQUE egress-up — le WARN « Found
-# orphan containers » est bénin et attendu dans ce sens.
+# En cas d'echec de build ou de reseau, ne pas purger les autres services.
+# egress-reset reste une operation destructive MANUELLE apres diagnostic.
+# Pas de --remove-orphans : les autres overlays partagent le projet Compose.
 egress-up:
-	$(COMPOSE_EGRESS) up -d --build egress-proxy || { $(MAKE) --no-print-directory egress-reset; $(COMPOSE_EGRESS) up -d --build egress-proxy; }
+	@$(COMPOSE_EGRESS) up -d --build egress-proxy || { \
+	  echo 'Echec egress-up : aucun reset automatique (diagnostiquer avant make egress-reset)' >&2; \
+	  exit 1; \
+	}
 
 run-egress: build egress-up
 	$(COMPOSE_EGRESS) run --rm pipeline
@@ -202,6 +200,9 @@ COMPOSE_AGENT += -f docker-compose.omniroute.yml
 COMPOSE_AGENT += -f docker-compose.omniroute-dashboard.yml
 endif
 AGENT_SERVICES = agent
+ifeq ($(OMNIROUTE),1)
+AGENT_SERVICES += omniroute-dashboard-relay
+endif
 ifeq ($(SCANNER),1)
 COMPOSE_AGENT += -f docker-compose.scanner.yml
 AGENT_SERVICES += scanner

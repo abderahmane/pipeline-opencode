@@ -7,6 +7,11 @@ services:
   omniroute-dashboard-relay:
     build:
       context: ./config/relay
+      # Reproductibilite optionnelle via reference immuable @sha256.
+      args:
+        NGINX_BASE_IMAGE: ${OMNIROUTE_RELAY_NGINX_IMAGE:-nginx:1.27-alpine}
+      # Ne pas actualiser une image de base deja en cache lors du build.
+      pull: false
     restart: unless-stopped
     ports:
       - "127.0.0.1:${OMNIROUTE_DASHBOARD_HOST_PORT:-20128}:8080"
