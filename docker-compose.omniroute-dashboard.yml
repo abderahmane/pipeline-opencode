@@ -4,9 +4,32 @@ services:
       omniroute-dashboard:
         priority: 100
 
+  omniroute-dashboard-relay:
+    build:
+      context: ./config/relay
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OMNIROUTE_DASHBOARD_HOST_PORT:-20128}:8080"
+    networks:
+      - omniroute-dashboard
+      - dashboard-publish
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, CHOWN]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=32m
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - omniroute
+
 networks:
   omniroute-dashboard:
     driver: bridge
     internal: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  dashboard-publish:
+    driver: bridge
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"

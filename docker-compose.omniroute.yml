@@ -64,9 +64,6 @@ services:
       https_proxy: http://egress-proxy:3128
       NO_PROXY: localhost,127.0.0.1,redis,omniroute
       no_proxy: localhost,127.0.0.1,redis,omniroute
-    ports:
-      # Dashboard local uniquement ; l'API /v1 reste joignable sur le réseau Docker.
-      - "127.0.0.1:${OMNIROUTE_DASHBOARD_HOST_PORT:-20128}:20128"
     expose:
       - "20128"
     volumes:
