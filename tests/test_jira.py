@@ -318,7 +318,7 @@ def _config(monkeypatch, **env):
 def test_check_jira(monkeypatch):
     from opencode_pipeline import config_check
     assert config_check.check_jira(_config(monkeypatch)) == []
-    assert not config_check.check_jira(_config(monkeypatch, ISSUE_TRACKER="trello"))[0].ok
+    assert not config_check.check_jira(_config(monkeypatch, ISSUE_TRACKER="unknown_tracker"))[0].ok
     assert "JIRA_TOKEN" in config_check.check_jira(_config(monkeypatch, ISSUE_TRACKER="jira", JIRA_URL=BASE, JIRA_PROJECT="VID"))[0].detail
 
     def fake(self, method, path, **kw):

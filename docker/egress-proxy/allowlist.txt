@@ -20,6 +20,12 @@ dev.azure.com
 # GitLab auto-hébergé (GITLAB_URL) : remplacer .gitlab.com par l'hôte exact de ton instance.
 # Jira Cloud (ISSUE_TRACKER=jira) : le domaine de ton instance, par exemple
 .atlassian.net
+# Trackers de tâches externes (pipeline uniquement ; retirer ceux non utilisés).
+api.linear.app
+api.trello.com
+app.asana.com
+api.clickup.com
+# Azure DevOps Boards partage dev.azure.com déjà autorisé pour Azure Repos.
 # Notifications (pipeline seulement : pas dans allowlist-agent.txt)
 api.telegram.org
 hooks.slack.com

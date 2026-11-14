@@ -35,6 +35,7 @@ from .config_check import (
     check_security_profile,
     check_task_e2e,
     check_timeouts,
+    check_external_tracker,
 )
 from .egress import proxy_host_port
 from .git_ops import redact_text, run, unsafe_git_config_keys
@@ -451,6 +452,8 @@ def startup_checks(config: Config, gitlab_checks: bool = True) -> list[CheckResu
     if _failed(results):
         return results
     results.extend(check_git_repos(config))
+    if gitlab_checks:
+        results.extend(check_external_tracker(config))
     if not _failed(results) and gitlab_checks:
         results.extend(check_gitlab_readonly(config))
         if config.issue_tracker == "jira":

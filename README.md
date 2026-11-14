@@ -6,7 +6,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 
 ## Fonctionnalités essentielles
 
-- Traitement d’issues GitLab/GitHub/Jira ou de fichiers de tâches ; prise en charge de plusieurs dépôts.
+- Traitement d’issues GitLab/GitHub/Jira, de fichiers de tâches ou, en mode d'expérimentation sécurisé, de Linear, Azure Boards, Trello, Asana et ClickUp ; prise en charge de plusieurs dépôts.
 - Développement IA, tests adaptés au projet (Node, Angular, Spring/Maven, **Gradle**, Flutter, Python/pytest) et auto-correction avec budgets et limites.
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
 - Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
@@ -57,6 +57,7 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 | Exploitation, incidents, durcissement et déploiement | [Guide d’exploitation](GUIDE_EXPLOITATION.md) |
 | OmniRoute, relais Nginx, réseau Docker | [Guide OmniRoute](OMNIROUTE.md) |
 | Hébergeurs de dépôts (GitLab, GitHub, Bitbucket, Gitea/Forgejo, Azure) | [Guide des forges](FORGES.md) |
+| Sources de tâches (Linear, Azure Boards, Trello, Asana, ClickUp) | [Guide des trackers](TRACKERS.md) |
 | Suivi des lots et changements techniques | [LOTS.md](LOTS.md) et [CHANGELOG.md](CHANGELOG.md) |
 | Modèle de menace et tests adversariaux | [SECURITE_ADVERSARIALE.md](SECURITE_ADVERSARIALE.md) |
 | Instructions pour les agents | [AGENTS.md](AGENTS.md) |

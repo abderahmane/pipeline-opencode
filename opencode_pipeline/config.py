@@ -361,6 +361,23 @@ class Config:
     jira_project: str = field(default_factory=lambda: os.environ.get("JIRA_PROJECT", "").strip())
     jira_email: str = field(default_factory=lambda: os.environ.get("JIRA_EMAIL", "").strip())
     jira_token: str = field(default_factory=lambda: os.environ.get("JIRA_TOKEN", ""))
+    # Trackers de tâches externes (distincts des forges de code).
+    linear_api_key: str = field(default_factory=lambda: os.environ.get("LINEAR_API_KEY", ""))
+    linear_team_key: str = field(default_factory=lambda: os.environ.get("LINEAR_TEAM_KEY", "").strip().upper())
+    linear_team_id: str = field(default_factory=lambda: os.environ.get("LINEAR_TEAM_ID", "").strip())
+    azure_boards_token: str = field(default_factory=lambda: os.environ.get("AZURE_BOARDS_TOKEN", ""))
+    trello_key: str = field(default_factory=lambda: os.environ.get("TRELLO_KEY", "").strip())
+    trello_token: str = field(default_factory=lambda: os.environ.get("TRELLO_TOKEN", ""))
+    trello_board_id: str = field(default_factory=lambda: os.environ.get("TRELLO_BOARD_ID", "").strip())
+    asana_token: str = field(default_factory=lambda: os.environ.get("ASANA_TOKEN", ""))
+    asana_project_gid: str = field(default_factory=lambda: os.environ.get("ASANA_PROJECT_GID", "").strip())
+    asana_status_tags: tuple[str, str, str, str] = field(default_factory=lambda: (
+        os.environ.get("ASANA_TODO_TAG_GID", "").strip(),
+        os.environ.get("ASANA_IN_PROGRESS_TAG_GID", "").strip(),
+        os.environ.get("ASANA_TO_TEST_TAG_GID", "").strip(),
+        os.environ.get("ASANA_ERROR_TAG_GID", "").strip()))
+    clickup_token: str = field(default_factory=lambda: os.environ.get("CLICKUP_TOKEN", ""))
+    clickup_list_id: str = field(default_factory=lambda: os.environ.get("CLICKUP_LIST_ID", "").strip())
     # Repos de CODE hébergés sur GitHub (sous-ensemble de GITLAB_REPOS, séparés par des virgules) : clone/push et
     # Pull Requests y vont ; les issues et leurs statuts restent sur GitLab. Propriétaire par défaut : GITLAB_NAMESPACE.
     github_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("GITHUB_REPOS", "").split(",") if r.strip()])
@@ -974,6 +991,19 @@ class Config:
             return f"{self.jira_url.rstrip('/')}/browse/{self.jira_project}-{iid}"
         if self.issue_tracker == "github":
             return f"https://github.com/{self.github_issues_repo}/issues/{iid}"
+        if self.issue_tracker == "linear":
+            return f"https://linear.app/issue/{self.linear_team_key}-{iid}"
+        if self.issue_tracker == "azure_boards":
+            from urllib.parse import quote
+            return (f"https://dev.azure.com/{quote(self.azure_organization)}/{quote(self.azure_project)}"
+                    f"/_workitems/edit/{iid}")
+        if self.issue_tracker == "trello":
+            return f"https://trello.com/c/{iid:024x}"
+        if self.issue_tracker == "asana":
+            return f"https://app.asana.com/0/{self.asana_project_gid}/{iid}"
+        if self.issue_tracker == "clickup":
+            from .task_trackers import ClickUpTracker
+            return f"https://app.clickup.com/t/{ClickUpTracker._number(iid)}"
         return f"{self.gitlab_base_url}/{self.tasks_project}/-/issues/{iid}"
 
     @property

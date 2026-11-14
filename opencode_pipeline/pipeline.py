@@ -131,6 +131,7 @@ from .task_e2e import (
 )
 from .task_e2e_evidence import publish_e2e_note
 from .telegram_client import TelegramClient
+from .task_trackers import make_tracker
 from .tests_runner import run_tests
 from .tests_summary import summarize_tests
 
@@ -358,6 +359,9 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
     else:
         code_gitlab = (GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
                        if config.needs_gitlab else None)
+        if config.issue_tracker not in ("gitlab", "github", "jira", "linear", "azure_boards",
+                                        "trello", "asana", "clickup"):
+            raise ValueError("ISSUE_TRACKER non pris en charge")
         if (config.github_repos or config.bitbucket_repos or config.gitea_repos
                 or config.azure_repos or config.issue_tracker != "gitlab"):
             tracker: Any = None
@@ -366,6 +370,8 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
                                      dry_run=config.dry_run)
             elif config.issue_tracker == "github":
                 tracker = GitHubIssues(config.github_token, config.github_issues_repo, dry_run=config.dry_run)
+            elif config.issue_tracker in ("linear", "azure_boards", "trello", "asana", "clickup"):
+                tracker = make_tracker(config)
             gitlab = ForgeRouter(
                 code_gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
                 config.github_project_map(), issues=tracker,

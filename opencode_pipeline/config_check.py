@@ -241,10 +241,10 @@ def check_azure(config: Config) -> list[CheckResult]:
 
 def check_jira(config: Config) -> list[CheckResult]:
     """ISSUE_TRACKER=jira : configuration complète, libellés de statut valides pour Jira, compte et projet accessibles."""
-    if config.issue_tracker in ("gitlab", "github"):
+    if config.issue_tracker in ("gitlab", "github", "linear", "azure_boards", "trello", "asana", "clickup"):
         return []
     if config.issue_tracker != "jira":
-        return [CheckResult("Tracker d'issues", False, "ISSUE_TRACKER doit valoir gitlab, jira ou github")]
+        return [CheckResult("Tracker d'issues", False, "ISSUE_TRACKER inconnu")]
     missing = [name for name, value in (("JIRA_URL", config.jira_url), ("JIRA_PROJECT", config.jira_project),
                                         ("JIRA_TOKEN", config.jira_token)) if not value]
     if missing:
@@ -314,9 +314,40 @@ def check_github_issues(config: Config) -> list[CheckResult]:
     return results
 
 
+def check_external_tracker(config: Config) -> list[CheckResult]:
+    """Validate source strictly before any AI call, without printing credentials."""
+    kind = config.issue_tracker
+    if kind not in ("linear", "azure_boards", "trello", "asana", "clickup"):
+        return []
+    from .task_trackers import make_tracker
+    try:
+        make_tracker(config)  # local validation, no network calls
+    except (ValueError, TypeError) as exc:
+        return [CheckResult("Tracker " + kind, False, str(exc))]
+    # The current GitLab provenance policy cannot be replaced by "no history".
+    # An operator can explicitly opt out only in dev/test profiles; in
+    # production the existing security profile refuses that opt-out.
+    if config.issue_provenance_check:
+        return [CheckResult("Provenance " + kind, False,
+                "historique des modifications non audité : aucune tâche ne peut être exécutée avec "
+                "ISSUE_PROVENANCE_CHECK=true. Utiliser GitLab/GitHub/Jira pour la production.")]
+    if not config.allowed_authors:
+        return [CheckResult("Auteurs " + kind, False,
+                "ALLOWED_AUTHORS obligatoire pour les trackers externes")]
+    if config.security_profile == "production":
+        return [CheckResult("Tracker " + kind, False,
+                "tracker externe en mode sans provenance interdit en production")]
+    return [CheckResult("Tracker " + kind, True,
+            "mode dev/test explicitement sans provenance ; auteur et empreinte du texte contrôlés")]
+
+
 def check_gitlab_project(config: Config, token_ok: bool) -> CheckResult:
-    if config.issue_tracker in ("jira", "github"):
-        return CheckResult("Projet GitLab (tasks_project)", True, f"non utilisé : issues sur {'GitHub' if config.issue_tracker == 'github' else 'Jira'}")
+    if config.issue_tracker != "gitlab":
+        names = {"jira": "Jira", "github": "GitHub", "linear": "Linear",
+                 "azure_boards": "Azure Boards", "trello": "Trello",
+                 "asana": "Asana", "clickup": "ClickUp"}
+        return CheckResult("Projet GitLab (tasks_project)", True,
+                           "non utilisé : issues sur " + names.get(config.issue_tracker, config.issue_tracker))
     if not token_ok:
         return CheckResult("Projet GitLab (tasks_project)", False, "ignoré (token GitLab invalide)")
     try:
@@ -1630,6 +1661,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.extend(check_azure(config))
     results.extend(check_jira(config))
     results.extend(check_github_issues(config))
+    results.extend(check_external_tracker(config))
 
     results.append(check_telegram_bot(config))
     results.append(check_telegram_chat_id(config))
