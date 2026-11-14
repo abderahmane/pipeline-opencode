@@ -369,6 +369,12 @@ class Config:
         default_factory=lambda: os.environ.get("GIT_DEFAULT_BRANCH", "").strip() or "main"
     )
 
+    # --- Notifications supplémentaires (optionnelles, désactivées par défaut) ---
+    slack_webhook_url: str = field(default_factory=lambda: os.environ.get("SLACK_WEBHOOK_URL", "").strip())
+    resend_api_key: str = field(default_factory=lambda: os.environ.get("RESEND_API_KEY", "").strip())
+    email_from: str = field(default_factory=lambda: os.environ.get("EMAIL_FROM", "").strip())
+    email_to: list[str] = field(default_factory=lambda: _parse_csv(os.environ.get("EMAIL_TO")))
+
     # --- Telegram ---
     telegram_bot_token: str = field(default_factory=lambda: os.environ.get("TELEGRAM_BOT_TOKEN", ""))
     telegram_chat_id: str = field(default_factory=lambda: os.environ.get("TELEGRAM_CHAT_ID", ""))

@@ -7,9 +7,9 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 ## Fonctionnalités essentielles
 
 - Traitement d’issues GitLab/GitHub/Jira ou de fichiers de tâches ; prise en charge de plusieurs dépôts.
-- Développement IA, tests adaptés au projet et auto-correction avec budgets et limites.
+- Développement IA, tests adaptés au projet (Node, Angular, Spring, Flutter, **Python/pytest**) et auto-correction avec budgets et limites.
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
-- Exécution isolée avec Docker Compose, historique, notifications et visualiseur des logs.
+- Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
 
 ## Démarrage rapide
@@ -64,3 +64,18 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 `make test` exécute les tests Python et JavaScript dans une image Docker de test. Pour une vérification légère sans construction Docker, utiliser `python3 scripts/check_env.py` après configuration du `.env`.
 
 Le dépôt ne doit contenir **aucun jeton, mot de passe, fichier `.env` rempli ni fichier d’authentification OpenCode**.
+
+## Notifications
+
+Telegram est conservé. Slack (webhook entrant) et l'e-mail (API HTTPS Resend)
+s'activent indépendamment avec `SLACK_WEBHOOK_URL`, `RESEND_API_KEY`,
+`EMAIL_FROM` et `EMAIL_TO` dans le `.env` local. Sans ces valeurs, rien ne
+change. Les messages de tâche, erreurs et récapitulatifs sont dupliqués vers
+les canaux activés ; `DRY_RUN=true` simule les envois internes (les alertes de statut GitHub Actions restent réelles, comme Telegram). Le plafond
+`TELEGRAM_MAX_MESSAGES_PER_RUN` s'applique également aux canaux supplémentaires,
+avec exception pour le récapitulatif final.
+
+Le domaine SMTP n'est pas ouvert : e-mail via `api.resend.com` et Slack via
+`hooks.slack.com` sont autorisés **uniquement pour le conteneur pipeline** dans
+`docker/egress-proxy/allowlist.txt`. Après modification de la liste, redémarrer
+le proxy. Ne jamais fournir ces identifiants au service `agent`.

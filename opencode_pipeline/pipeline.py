@@ -126,6 +126,7 @@ from .task_e2e import (
     seal_specs,
 )
 from .task_e2e_evidence import publish_e2e_note
+from .notification_client import NotificationFanout
 from .telegram_client import TelegramClient
 from .tests_runner import run_tests
 from .tests_summary import summarize_tests
@@ -189,7 +190,7 @@ def _reject_line(task: dict) -> str:
     return f"• #{task['row_number']} — {reason}"
 
 
-def _notify_rejected_issues(config: Config, telegram: TelegramClient, rejected: list[dict]) -> None:
+def _notify_rejected_issues(config: Config, telegram: TelegramClient | NotificationFanout, rejected: list[dict]) -> None:
     """Journalise chaque run les issues rejetées, mais ne prévient sur Telegram
     qu'UNE fois par issue (sinon un message toutes les 10 minutes tant que l'issue
     reste status::todo)."""
@@ -359,8 +360,16 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         else:
             assert code_gitlab is not None   # needs_gitlab est vrai quand les issues sont sur GitLab
             gitlab = code_gitlab
-    telegram = TelegramClient(
-        config.telegram_bot_token, dry_run=config.dry_run,
+    telegram = NotificationFanout(
+        TelegramClient(
+            config.telegram_bot_token, dry_run=config.dry_run,
+            max_messages_per_run=config.telegram_max_messages_per_run,
+        ),
+        slack_webhook_url=config.slack_webhook_url,
+        resend_api_key=config.resend_api_key,
+        email_from=config.email_from,
+        email_to=config.email_to,
+        dry_run=config.dry_run,
         max_messages_per_run=config.telegram_max_messages_per_run,
     )
 
@@ -423,7 +432,7 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
     return outcome
 
 
-def _init_run_state(config: Config, gitlab: GitlabSink, telegram: TelegramClient,
+def _init_run_state(config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout,
                     target_issue: int | None, local: bool = False) -> int | None:
     """Lot 41 : archive l'état d'un run précédent tué, calcule le numéro de tentative
     puis ouvre l'état du run courant. Retourne le numéro de tentative (None si l'état
@@ -551,7 +560,7 @@ def _write_heartbeat(config: Config) -> None:
 
 
 def _run_pipeline_locked(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient, target_issue: int | None = None,
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, target_issue: int | None = None,
     resume: bool = False, *, run_deadline: float | None = None, stop_out: dict | None = None,
     local_task: dict | None = None,
 ) -> dict:
@@ -792,7 +801,7 @@ def _run_pipeline_locked(
 
 def _send_run_summary(
     config: Config,
-    telegram: TelegramClient,
+    telegram: TelegramClient | NotificationFanout,
     branch_name: str,
     tasks_ok: int,
     tasks_ko: int,
@@ -880,7 +889,7 @@ def _send_run_summary(
 
 
 def _create_branches(
-    config: Config, telegram: TelegramClient, touched_repos: list[str], branch_name: str,
+    config: Config, telegram: TelegramClient | NotificationFanout, touched_repos: list[str], branch_name: str,
     *, start_from_remote: bool = False,
 ) -> list[str]:
     """Crée/checkout la branche de travail sur chaque repo touché. Retourne la
@@ -962,7 +971,7 @@ def _scan_before_ai(repo_dir: Path, config: Config) -> ShieldOutcome | None:
 def _run_tasks(
     config: Config,
     gitlab: GitlabSink,
-    telegram: TelegramClient,
+    telegram: TelegramClient | NotificationFanout,
     batch: list[dict],
     touched_repos: list[str],
     branch_name: str,
@@ -1482,7 +1491,7 @@ def _start_branch_problem(task: dict, batch_size: int) -> str | None:
 
 
 def _reject_invalid_start_branches(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient, batch: list[dict]
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, batch: list[dict]
 ) -> list[dict]:
     """Passe en status::error les tâches dont la « Branche de départ » est refusée ; retourne les autres."""
     valid: list[dict] = []
@@ -1498,7 +1507,7 @@ def _reject_invalid_start_branches(
 
 
 def _reject_invalid_repo_tasks(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient, batch: list[dict]
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, batch: list[dict]
 ) -> list[dict]:
     """Passe en status::error les tâches dont un repo est refusé ; retourne les autres."""
     valid: list[dict] = []
@@ -1570,7 +1579,7 @@ def _to_test_candidates(task_results: list[dict], repo_results: list[dict]) -> l
 
 
 def _confirm_to_test_after_publish(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient,
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout,
     task_results: list[dict], repo_results: list[dict],
 ) -> int:
     """Lot 71 : pose status::to_test APRÈS la publication, pour les tâches dont
@@ -1605,7 +1614,7 @@ def _confirm_to_test_after_publish(
     return confirmees
 
 
-def _recover_orphaned_tasks(config: Config, gitlab: GitlabSink, telegram: TelegramClient) -> int:
+def _recover_orphaned_tasks(config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout) -> int:
     """Sort de status::in_progress les issues orphelines d'un run précédent
     interrompu brutalement (kill -9, panne machine, crash du process).
 
@@ -1639,7 +1648,7 @@ def _recover_orphaned_tasks(config: Config, gitlab: GitlabSink, telegram: Telegr
 
 
 def _fail_task(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient, row: int, message: str, branch_name: str
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, row: int, message: str, branch_name: str
 ) -> None:
     _safe(
         "Statut → error",
@@ -1659,7 +1668,7 @@ def _fail_task(
 
 
 def _requeue_rate_limited(
-    config: Config, gitlab: GitlabSink, telegram: TelegramClient, row: int, detail: str, branch_name: str,
+    config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, row: int, detail: str, branch_name: str,
 ) -> None:
     """Lot 37 : limite de débit (provider IA ou API GitLab) → remise en `status::todo`
     au lieu de `status::error`. La tâche sera reprise par un run ultérieur ; le travail
@@ -1832,7 +1841,7 @@ def _baselines_publication(
 def _test_commit_push(
     config: Config,
     gitlab: GitlabSink,
-    telegram: TelegramClient,
+    telegram: TelegramClient | NotificationFanout,
     touched_repos: list[str],
     branch_name: str,
     task_descriptions: list[dict],

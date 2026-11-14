@@ -74,6 +74,10 @@ jobs:
       DRY_RUN_INPUT: ${{ inputs.dry_run == true && 'true' || '' }}
       GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      EMAIL_FROM: ${{ vars.EMAIL_FROM || '' }}
+      EMAIL_TO: ${{ vars.EMAIL_TO || '' }}
       # Variable et pas un secret (classification du pipeline —
       # hardening.SECRET_ENV_VARS n'inclut pas le chat id).
       TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID || '' }}
@@ -465,6 +469,10 @@ jobs:
             # Lot 89 : sans lui les notifications internes du pipeline
             # (début, MR, fin) restent silencieusement ignorées.
             ecrire TELEGRAM_CHAT_ID "$TELEGRAM_CHAT_ID"
+            ecrire SLACK_WEBHOOK_URL "$SLACK_WEBHOOK_URL"
+            ecrire RESEND_API_KEY "$RESEND_API_KEY"
+            ecrire EMAIL_FROM "$EMAIL_FROM"
+            ecrire EMAIL_TO "$EMAIL_TO"
             ecrire GITLAB_URL "$GITLAB_URL"
             ecrire GITLAB_NAMESPACE "$GITLAB_NAMESPACE"
             ecrire GITLAB_TASKS_PROJECT "$GITLAB_TASKS_PROJECT"
@@ -1035,3 +1043,35 @@ jobs:
         env:
           JOB_STATUS: ${{ job.status }}
           EVENT_NAME: ${{ github.event_name }}
+
+      - name: Notification Slack et e-mail de fin de run
+        if: ${{ always() && steps.sonde.outputs.todo != 'false' }}
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          texte=$(printf '%s\n' "OpenCode Pipeline — GitHub Actions" \
+            "Statut : $JOB_STATUS" "Dépôt : $GITHUB_REPOSITORY" \
+            "Run : https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            case "$SLACK_WEBHOOK_URL" in
+              https://hooks.slack.com/services/*)
+                # JSON via Python : le texte (issu de GitHub) ne doit jamais casser le JSON.
+                code=$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$texte" |
+                  curl -sS --connect-timeout 5 --max-time 15 --max-redirs 0 \
+                    -o /dev/null -w '%{http_code}' -X POST \
+                    -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" || true)
+                echo "Slack : HTTP ${code:-réseau indisponible}"
+                ;;
+              *) echo "Slack : URL non autorisée" ;;
+            esac
+          fi
+          if [ -n "$RESEND_API_KEY" ] && [ -n "$EMAIL_FROM" ] && [ -n "$EMAIL_TO" ]; then
+            json=$(python3 -c 'import json,os,sys; print(json.dumps({"from":os.environ["EMAIL_FROM"], "to":[x.strip() for x in os.environ["EMAIL_TO"].split(",") if x.strip()], "subject":"OpenCode Pipeline — GitHub Actions", "text":sys.argv[1]}))' "$texte")
+            code=$(printf '%s' "$json" |
+              curl -sS --connect-timeout 5 --max-time 15 --max-redirs 0 \
+                -o /dev/null -w '%{http_code}' -X POST 'https://api.resend.com/emails' \
+                -H "Authorization: Bearer $RESEND_API_KEY" \
+                -H 'Content-Type: application/json' --data-binary @- || true)
+            echo "E-mail : HTTP ${code:-réseau indisponible}"
+          fi

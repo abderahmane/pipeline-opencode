@@ -1,4 +1,4 @@
-"""React/Vue/… = node ; scripts npm optionnels (NODE_EXTRA_CHECKS) après npm test."""
+"""Alias JS vers node, alias Django/Flask/FastAPI vers python et commandes npm."""
 from __future__ import annotations
 
 import json
@@ -9,10 +9,26 @@ from opencode_pipeline import config, tests_runner
 from opencode_pipeline.git_ops import CmdResult
 
 
-@pytest.mark.parametrize("alias", sorted(config.REPO_TYPE_ALIASES))
-def test_aliases_become_node(alias):
+@pytest.mark.parametrize("alias", [
+    "react", "vue", "svelte", "next", "nextjs", "nuxt", "vite", "nest", "nestjs", "express",
+])
+def test_javascript_aliases_become_node(alias):
     repos = config._parse_repos(f"web:{alias}:develop")
     assert [(r.name, r.type, r.branch) for r in repos] == [("web", "node", "develop")]
+
+
+@pytest.mark.parametrize("alias", ["django", "fastapi", "flask"])
+def test_python_aliases_become_python(alias):
+    repos = config._parse_repos(f"web:{alias}:develop")
+    assert [(r.name, r.type, r.branch) for r in repos] == [("web", "python", "develop")]
+
+
+def test_all_aliases_are_covered():
+    """Toute évolution de la table des alias demande un test explicite."""
+    assert set(config.REPO_TYPE_ALIASES) == {
+        "react", "vue", "svelte", "next", "nextjs", "nuxt", "vite", "nest", "nestjs", "express",
+        "django", "flask", "fastapi",
+    }
 
 
 def test_known_types_and_unknown_are_untouched():

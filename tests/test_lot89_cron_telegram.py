@@ -33,7 +33,7 @@ HARDENING = RACINE / "opencode_pipeline" / "hardening.py"
 
 # Les trois secrets du lot 88 — inchangés : le chat id Telegram n'en est PAS
 # un (classification du pipeline : hardening.SECRET_ENV_VARS l'exclut).
-SECRETS_AUTORISES = {"GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON"}
+SECRETS_AUTORISES = {"GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON", "SLACK_WEBHOOK_URL", "RESEND_API_KEY"}
 
 CRON_ATTENDU = r'cron:\s*"0 20 \* \* \*"'
 

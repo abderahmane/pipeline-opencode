@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -270,6 +270,35 @@ def check_telegram_chat_id(config: Config) -> CheckResult:
     if not config.telegram_chat_id:
         return CheckResult("Chat ID Telegram", False, "TELEGRAM_CHAT_ID absent", critical=False)
     return CheckResult("Chat ID Telegram", True, config.telegram_chat_id, critical=False)
+
+
+
+def check_notification_channels(config: Config) -> CheckResult:
+    """Contrôle local des canaux facultatifs (sans jamais envoyer de message)."""
+    if config.slack_webhook_url:
+        try:
+            url = urlsplit(config.slack_webhook_url)
+            valid = (url.scheme == "https" and url.hostname == "hooks.slack.com"
+                     and not url.username and not url.password and not url.port
+                     and not url.query and not url.fragment
+                     and url.path.startswith("/services/") and len(url.path) > len("/services/"))
+        except ValueError:
+            valid = False
+        if not valid:
+            return CheckResult("Notifications Slack/e-mail", False,
+                               "SLACK_WEBHOOK_URL invalide : HTTPS hooks.slack.com/services/ requis")
+    email_enabled = bool(config.resend_api_key or config.email_from or config.email_to)
+    if email_enabled:
+        addresses = [config.email_from, *config.email_to]
+        if (not config.resend_api_key or not config.email_from or not config.email_to or
+                len(config.email_to) > 10 or
+                any(not v or "@" not in v or any(c in v for c in "\r\n\x00") for v in addresses)):
+            return CheckResult("Notifications Slack/e-mail", False,
+                               "e-mail incomplet/invalide : RESEND_API_KEY, EMAIL_FROM, EMAIL_TO requis")
+    enabled = [name for name, active in (("Slack", config.slack_webhook_url),
+                                         ("e-mail Resend", email_enabled)) if active]
+    return CheckResult("Notifications Slack/e-mail", True,
+                       ", ".join(enabled) if enabled else "désactivées", critical=False)
 
 
 def check_env_secrets(config: Config) -> CheckResult:
@@ -1502,6 +1531,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
 
     results.append(check_telegram_bot(config))
     results.append(check_telegram_chat_id(config))
+    results.append(check_notification_channels(config))
     results.append(check_allowed_authors(config))
     results.append(check_env_secrets(config))     # lot 29 (R4)
     results.append(check_env_allowlist(config))   # lot 73 : visibilité de la liste blanche

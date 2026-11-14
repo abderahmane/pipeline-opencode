@@ -35,9 +35,11 @@ WORKFLOW_CI = RACINE / ".github" / "workflows" / "ci.yml"
 GITLAB_CI = RACINE / ".gitlab-ci.yml"
 DOCKERFILE_TEST = RACINE / "Dockerfile.test"
 
-# Les trois secrets référencés — toute autre référence secrets.* est refusée
-# (oubli de documentation ou token en dur déguisé).
-SECRETS_AUTORISES = {"GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON"}
+# Secrets du pipeline + notifications optionnelles ; tout autre secret est refusé.
+SECRETS_AUTORISES = {
+    "GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON",
+    "SLACK_WEBHOOK_URL", "RESEND_API_KEY",
+}
 
 
 def _lire(chemin: Path) -> str:

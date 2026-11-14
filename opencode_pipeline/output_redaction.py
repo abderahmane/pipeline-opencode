@@ -19,6 +19,7 @@ _SECRET_NAME = re.compile(
     r"(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|(?:^|_)AUTH(?=$|_))", re.I)
 _VALUE_NAMES = {
     "AWS_SECRET_ACCESS_KEY", "AZURE_CLIENT_SECRET", "GOOGLE_API_KEY",
+    "SLACK_WEBHOOK_URL",
     # Lot 73 : URL de proxy (identifiants éventuels compris) — jamais en clair dans
     # les sorties, même quand le nom ne ressemble pas à un secret.
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",

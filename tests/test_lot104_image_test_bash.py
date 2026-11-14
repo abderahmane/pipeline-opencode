@@ -213,6 +213,23 @@ def test_sonde_reutilise_le_meme_helper_execute() -> None:
 # --- 3. Garde de dérive : tout binaire appelé par tests/ existe en image -----
 
 
+def _docker_optionnel_hors_image_test(chemin: Path, binaire: str) -> bool:
+    """Exception STRICTE pour le test Docker d'intégration, opt-in hors image.
+
+    Le binaire docker n'est pas disponible dans Dockerfile.test et ne doit pas
+    être ajouté à l'image pour un test désactivé par défaut. Une modification
+    qui retire la garde opt-in fera échouer cette vérification.
+    """
+    if binaire != "docker" or chemin.name != "test_omniroute_relay_runtime.py":
+        return False
+    source = chemin.read_text(encoding="utf-8")
+    assert '_ENABLED = os.environ.get("OPENCODE_RELAY_DOCKER_TEST") == "1"' in source
+    assert "pytestmark = pytest.mark.skipif(" in source
+    assert "not _ENABLED" in source
+    assert '"--pull", "never"' in source
+    return True
+
+
 def test_garde_derive_binaires_disponibles_dans_image_test() -> None:
     """Balaye tests/*.py, relève les binaires en premier élément de liste des
     appels subprocess (run/Popen/check_output/call/check_call) et exige chacun
@@ -224,7 +241,7 @@ def test_garde_derive_binaires_disponibles_dans_image_test() -> None:
     for chemin in sorted(_TESTS.glob("test_*.py")):
         relatif = chemin.relative_to(REPO)
         for binaire in _binaires_appelles(chemin):
-            if binaire not in autorises:
+            if binaire not in autorises and not _docker_optionnel_hors_image_test(chemin, binaire):
                 derives.append(
                     f"{relatif} appelle {binaire} absent de l'image de test (leçon lots 100/102/104)"
                 )

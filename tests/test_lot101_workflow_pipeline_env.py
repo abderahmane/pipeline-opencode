@@ -48,7 +48,10 @@ ENV_EXAMPLE = REPO / ".env.example"
 
 # Secrets (transitent par env: du job, jamais dans la garde) et inputs
 # workflow_dispatch (jetables, hors contrat de configuration).
-SECRETS_ENV = {"GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON"}
+SECRETS_ENV = {
+    "GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON",
+    "SLACK_WEBHOOK_URL", "RESEND_API_KEY",
+}
 INPUTS_ENV = {"ISSUE_INPUT", "RESUME_INPUT", "DRY_RUN_INPUT"}
 
 # Lot 116 (fusion du correctif opérateur, run réel) : variables
@@ -72,6 +75,8 @@ INFRA_ENV = {
 # vide n'ont pas de repli : la ligne n'est écrite que si la valeur est posée.
 DEFAUTS_WORKFLOW = {
     "TELEGRAM_CHAT_ID": "",
+    "EMAIL_FROM": "",
+    "EMAIL_TO": "",
     "GITLAB_URL": "https://gitlab.com",
     "GITLAB_NAMESPACE": "",
     "GITLAB_TASKS_PROJECT": "",

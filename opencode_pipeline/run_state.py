@@ -509,7 +509,8 @@ def recover_interrupted_run(config: Config, gitlab: Any, telegram: Any,
 def _notify(config: Config, telegram: Any, archive: dict[str, Any]) -> None:
     """Avertissement Telegram best-effort (jamais bloquant, jamais en double du
     récap du run : un seul message court au démarrage)."""
-    if not config.telegram_chat_id:
+    if not (config.telegram_chat_id or config.slack_webhook_url or
+            (config.resend_api_key and config.email_from and config.email_to)):
         return
     interrupted = archive.get("interrupted") or {}
     pending = interrupted.get("pending") or {}

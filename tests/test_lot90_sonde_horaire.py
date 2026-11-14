@@ -201,16 +201,27 @@ def test_artifact_et_notification_sur_run_reel_meme_en_echec() -> None:
         r"if:\s*\$\{\{ always\(\) && steps\.sonde\.outputs\.todo != 'false' \}\}",
         texte,
     ), "artifact et notification doivent porter always() && sonde"
-    assert texte.count("always() && steps.sonde.outputs.todo != 'false'") == 2
+    # Trois suites conditionnées : artifact, Telegram et Slack/e-mail.
+    assert texte.count("always() && steps.sonde.outputs.todo != 'false'") == 3
+    for etape in (
+        "Archive les logs et l'historique du run (artifact)",
+        "Notification Telegram de fin de run",
+        "Notification Slack et e-mail de fin de run",
+    ):
+        debut = texte.index("- name: " + etape)
+        fin = texte.find("\n      - name:", debut + 1)
+        bloc = texte[debut:fin if fin != -1 else None]
+        assert "always() && steps.sonde.outputs.todo != 'false'" in bloc
     assert "spam" in texte, "le silence sur run sauté doit être documenté (spam)"
 
 
 def test_aucun_nouveau_secret_pour_la_sonde() -> None:
-    """La sonde réutilise GITLAB_TOKEN du job env — la liste des secrets ne
-    grossit pas et aucun secret n'est interpolé dans un script."""
+    """La sonde réutilise GITLAB_TOKEN ; les nouveaux secrets de notification
+    ne doivent pas être interpolés directement dans le script de sonde."""
     texte = _lire(WORKFLOW_PIPELINE)
     assert set(re.findall(r"secrets\.([A-Z_0-9]+)", texte)) == {
         "GITLAB_TOKEN", "TELEGRAM_BOT_TOKEN", "OPENCODE_AUTH_JSON",
+        "SLACK_WEBHOOK_URL", "RESEND_API_KEY",
     }
     bloc = _bloc_sonde(texte)
     assert "${{ secrets." not in bloc and "glpat-" not in bloc

@@ -12,8 +12,10 @@
 .github.com
 # Jira Cloud (ISSUE_TRACKER=jira) : le domaine de ton instance, par exemple
 .atlassian.net
-# Telegram
+# Notifications (pipeline seulement : pas dans allowlist-agent.txt)
 api.telegram.org
+hooks.slack.com
+api.resend.com
 # Registres npm et Maven (npm install, mvn test)
 registry.npmjs.org
 repo.maven.apache.org
