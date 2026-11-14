@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 ENV_ENABLED = "AGENT_PERMISSIONS_ENABLED"
 ENV_EXTRA_DENY = "AGENT_BASH_DENY"
 OPENCODE_INLINE_CONFIG = "OPENCODE_CONFIG_CONTENT"
+OPENCODE_RUNTIME = "OPENCODE_RUNTIME"  # v1 par défaut ; v2 = pilote isolé
 
 DEFAULT_BASH_DENY: tuple[str, ...] = (
     # push destructifs (le push simple reste autorisé)
@@ -128,6 +129,11 @@ def agent_permission_env(environ: Mapping[str, str] | None = None) -> dict[str, 
     env = _env(environ)
     perms = permissions_enabled(env)
     rules_file = agent_rules_path(env)
+    runtime = env.get(OPENCODE_RUNTIME, "v1")
+    if runtime not in ("v1", "v2"):
+        raise ValueError(f"{OPENCODE_RUNTIME} doit être v1 ou v2")
+    if runtime == "v2" and (not perms or git_write_allowed(env)):
+        raise ValueError("OpenCode V2 exige AGENT_PERMISSIONS_ENABLED=true et AGENT_ALLOW_GIT_WRITE=false")
     if not perms and rules_file is None:
         return {}
     inline: dict[str, Any] = {}
@@ -141,7 +147,39 @@ def agent_permission_env(environ: Mapping[str, str] | None = None) -> dict[str, 
             inline = parsed
         else:
             logger.warning("[permissions] %s n'est pas un objet JSON : remplacé", OPENCODE_INLINE_CONFIG)
-    if perms:
+    if runtime == "v2":
+        # V2 : la configuration V1 est conservée sur disque pour le rollback,
+        # mais ne doit pas entrer en conflit avec le format natif V2 inline.
+        # Aucune option de désactivation de la barrière en mode expérimental.
+        if not perms or git_write_allowed(env):
+            raise ValueError("OpenCode V2 exige AGENT_PERMISSIONS_ENABLED=true et AGENT_ALLOW_GIT_WRITE=false")
+        inline.pop("permission", None)
+        existing_policies = inline.get("policies")
+        # Les politiques préexistantes `allow` pourraient rouvrir un refus plus
+        # large. Pour le pilote, conserver seulement les restrictions.
+        policies = ([r for r in existing_policies
+                     if isinstance(r, dict) and r.get("effect") == "deny"]
+                    if isinstance(existing_policies, list) else [])
+        deny = _bash_deny(env)
+        # Les politiques hard-deny prévalent sur les approbations déjà enregistrées.
+        policies.extend({"action": "tool.use", "resource": "shell:" + pat, "effect": "deny"}
+                        for pat in deny)
+        policies.extend([
+            {"action": "tool.use", "resource": "external_directory:*", "effect": "deny"},
+            {"action": "tool.use", "resource": "read:*.env", "effect": "deny"},
+            {"action": "tool.use", "resource": "read:*.env.*", "effect": "deny"},
+            {"action": "tool.use", "resource": "edit:*.env", "effect": "deny"},
+            {"action": "tool.use", "resource": "edit:*.env.*", "effect": "deny"},
+        ])
+        inline["policies"] = policies
+        inline["permissions"] = ([{"action": "shell", "resource": "*", "effect": "allow"}]
+                                 + [{"action": "shell", "resource": p, "effect": "deny"} for p in deny]
+                                 + [{"action": "external_directory", "resource": "*", "effect": "deny"},
+                                    {"action": "read", "resource": "*.env", "effect": "deny"},
+                                    {"action": "read", "resource": "*.env.*", "effect": "deny"},
+                                    {"action": "edit", "resource": "*.env", "effect": "deny"},
+                                    {"action": "edit", "resource": "*.env.*", "effect": "deny"}])
+    elif perms:
         perm = inline.get("permission")
         perm = dict(perm) if isinstance(perm, dict) else {}
         bash = perm.get("bash")
@@ -165,8 +203,9 @@ def effective_bash_rules(environ: Mapping[str, str] | None = None) -> dict[str, 
     if not permissions_enabled(_env(environ)):
         return None
     env = agent_permission_env(environ)
-    rules = json.loads(env[OPENCODE_INLINE_CONFIG])["permission"]["bash"]
-    return dict(rules)
+    config = json.loads(env[OPENCODE_INLINE_CONFIG])
+    rules = resolved_bash_rules(config)
+    return dict(rules) if rules is not None else None
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
@@ -246,7 +285,7 @@ def extract_json(text: str) -> dict[str, Any] | None:
             except ValueError:
                 continue
             if isinstance(obj, dict):
-                if "permission" in obj or "$schema" in obj:
+                if "permission" in obj or "permissions" in obj or "$schema" in obj:
                     return obj
                 found.append(obj)
         return found[0] if found else None
@@ -258,7 +297,7 @@ def extract_json(text: str) -> dict[str, Any] | None:
             i = text.find("{", i + 1)
             continue
         if isinstance(obj, dict):
-            if "permission" in obj or "$schema" in obj:
+            if "permission" in obj or "permissions" in obj or "$schema" in obj:
                 return obj
             found.append(obj)
         i = text.find("{", end)
@@ -267,6 +306,15 @@ def extract_json(text: str) -> dict[str, Any] | None:
 
 def resolved_bash_rules(resolved: Mapping[str, Any]) -> dict[str, str] | None:
     """Règles bash d'une config résolue par opencode (None : format non reconnu ou absent)."""
+    v2 = resolved.get("permissions")
+    if isinstance(v2, list):
+        commands: dict[str, str] = {}
+        for rule in v2:
+            if (isinstance(rule, dict) and rule.get("action") == "shell"
+                    and isinstance(rule.get("resource"), str)
+                    and rule.get("effect") in ("allow", "deny", "ask")):
+                commands[rule["resource"]] = rule["effect"]
+        return commands or None
     perm = resolved.get("permission")
     if isinstance(perm, str):
         return {"*": perm}
@@ -392,12 +440,28 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tup
             if stdout.strip():
                 return False, f"config JSON illisible ({len(stdout)} caractères, sortie tronquée ?)"
             return None, "`opencode debug config` ne renvoie rien"
-        if "permission" not in resolved:
+        runtime = env.get(OPENCODE_RUNTIME, "v1")
+        if runtime == "v2":
+            if "permissions" not in resolved:
+                return False, "aucune section permissions V2 dans la configuration résolue"
+        elif "permission" not in resolved:
             return False, f"aucune section permission : {OPENCODE_INLINE_CONFIG} n'est pas appliquée"
         rules = resolved_bash_rules(resolved)
         if rules is None:
             return None, "format de permissions non reconnu"
-        problems = check_rules(rules, os.environ)
+        problems = check_rules(rules, env)
+        if runtime == "v2":
+            needed = {("external_directory", "*", "deny"), ("read", "*.env", "deny"),
+                      ("read", "*.env.*", "deny")}
+            actual = {(r.get("action"), r.get("resource"), r.get("effect"))
+                      for r in resolved.get("permissions", []) if isinstance(r, dict)}
+            if not needed <= actual:
+                problems.append("permissions V2 : isolation des dossiers externes/secrets absente")
+            policies = {(r.get("action"), r.get("resource"), r.get("effect"))
+                        for r in resolved.get("policies", []) if isinstance(r, dict)}
+            for key in ("external_directory:*", "shell:*git push*", "shell:*git commit*"):
+                if ("tool.use", key, "deny") not in policies:
+                    problems.append(f"politique hard-deny V2 absente : {key}")
         rules_file = agent_rules_path()
         loaded = [str(x) for x in (resolved.get("instructions") or [])]
         if rules_file is not None and str(rules_file) not in loaded:

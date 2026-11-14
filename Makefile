@@ -271,3 +271,20 @@ version-check:
 	f=$$(cat VERSION); \
 	if [ "$$v" != "$$f" ]; then echo "INCOHERENCE : pyproject=$$v VERSION=$$f (régénérez-le : make version)" >&2; exit 1; fi; \
 	echo "version $$v cohérente avec CHANGELOG et VERSION"
+
+# Pilote OpenCode 2 (EXPERIMENTAL, aucun remplacement V1).
+# Base locale V1 requise. L'installation npm V2 peut consommer du réseau si hors cache.
+# Surtout : aucune tache de pipeline n'est lancée tant que les plugins ECC V1 ne sont pas portés.
+OPENCODE_V2_IMAGE ?= opencode-pipeline-v2-experimental
+OPENCODE_V2_VERSION ?= 2.3.0
+.PHONY: opencode-v2-build opencode-v2-smoke opencode-v2-test
+opencode-v2-build:
+	@docker image inspect $(IMAGE) >/dev/null || { echo 'Image V1 absente : construire V1 separement' >&2; exit 1; }
+	DOCKER_BUILDKIT=1 docker build --pull=false -f Dockerfile.opencode-v2 --build-arg BASE_IMAGE=$(IMAGE) --build-arg OPENCODE_V2_VERSION=$(OPENCODE_V2_VERSION) -t $(OPENCODE_V2_IMAGE) .
+
+opencode-v2-smoke:
+	@docker image inspect $(OPENCODE_V2_IMAGE) >/dev/null || { echo 'Image V2 absente : make opencode-v2-build' >&2; exit 1; }
+	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE) python3 -m opencode_pipeline.opencode_v2_preflight
+
+opencode-v2-test:
+	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py

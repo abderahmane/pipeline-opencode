@@ -1,0 +1,25 @@
+# Pilote OpenCode V2 ISOLE. Base locale V1 deja construite, jamais remplacee.
+# La couche npm V2 necessite des archives en cache ou un acces au registre AU MOMENT du build.
+# Ce fichier n'est utilise ni par `make build` ni par la CI de production.
+ARG BASE_IMAGE=opencode-pipeline:latest
+FROM ${BASE_IMAGE}
+USER root
+ARG OPENCODE_V2_VERSION=2.3.0
+RUN mkdir -p /opt/opencode-v2 \
+ && npm install --prefix /opt/opencode-v2 --omit=dev --ignore-scripts --no-audit --no-fund --save-exact "@opencode/cli@${OPENCODE_V2_VERSION}" \
+ && npm rebuild --prefix /opt/opencode-v2 @opencode/cli --foreground-scripts \
+ && test -x /opt/opencode-v2/node_modules/.bin/opencode \
+ && ln -sfn /opt/opencode-v2/node_modules/.bin/opencode /usr/local/bin/opencode \
+ && opencode --version | grep -F "${OPENCODE_V2_VERSION}"
+# Ne PAS charger /opt/ecc/opencode (ECC 2.2.3 est un plugin V1 incompatible).
+# Les authentifications V1 et V2 ne sont pas partagees par ce pilote.
+ENV OPENCODE_RUNTIME=v2 \
+    OPENCODE_CONFIG_DIR=/opt/opencode-v2-config \
+    AGENT_PERMISSIONS_ENABLED=true \
+    AGENT_ALLOW_GIT_WRITE=false
+RUN mkdir -p /opt/opencode-v2-config \
+ && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n' > /opt/opencode-v2-config/.gitignore
+COPY opencode_pipeline/agent_permissions.py /app/opencode_pipeline/agent_permissions.py
+COPY opencode_pipeline/opencode_v2_preflight.py /app/opencode_pipeline/opencode_v2_preflight.py
+USER node
+# Le smoke est volontairement au RUNTIME, pas au build : pas de modele ni d'ECC a appeler.

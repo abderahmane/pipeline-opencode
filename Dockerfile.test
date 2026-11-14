@@ -49,6 +49,8 @@ COPY LOTS.md ./
 # Lot 119 : image agent Flutter et sa surcouche compose, lues par tests/test_lot119_flutter.py.
 # Ligne dédiée (la ligne COPY des fichiers racine ci-dessus est verrouillée mot pour mot, lot 54).
 COPY Dockerfile.agent-flutter docker-compose.flutter.yml ./
+# Pilote OpenCode V2 : les nouveaux tests de migration lisent ces fichiers depuis /app.
+COPY Dockerfile.opencode-v2 OPENCODE_V2.md ./
 # Service scanner (Semgrep/Trivy) : lu par tests/test_env_drift.py (clés de compose). Ligne dédiée, comme ci-dessus.
 COPY Dockerfile.scanner docker-compose.scanner.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
