@@ -9,26 +9,7 @@ La source unique du numéro de version est `pyproject.toml` (lue par
 posé sur le commit de publication. Le détail lot par lot (verdicts et preuves)
 vit dans `LOTS.md` ; cet historique n'est pas répété ici.
 
-## Non publié (prochaine version)
-
-### Ajouté
-- Mode développement `DEV_MODE=true` : niveau DEBUG, commandes affichées, prompts envoyés à l'IA écrits en entier
-  (secrets masqués), étapes `[DEV]`, dernière sortie de l'IA à chaque battement de l'agent.
-- Chemin complet des logs : ligne `[logs] Fichier de log …` (chemin conteneur, chemin hôte, lien `file://`, visionneuse)
-  à chaque log réservé ; `HOST_DATA_DIR` (posé par `passage.sh`).
-- Service agent : battement toutes les 30 s (durée, octets, processus), chien de garde `flutter test`
-  (`AGENT_FLUTTER_TEST_MAX_SEC`), garde d'inactivité de `opencode run` (`AGENT_AI_STALL_SEC`, `AGENT_AI_QUIET_SEC`),
-  cause d'un code 126 écrite dans les logs de l'agent.
-- Flutter : `flutter test --concurrency=N` (`FLUTTER_TEST_CONCURRENCY`, défaut 1), y compris pour les appels de l'IA
-  (enveloppe `docker/flutter-wrapper.sh` dans l'image agent) ; journaux `[tests] lancement / terminé`.
-- `passage.sh` et `boucle.sh` : un passage ou une boucle par type de projet, avec verrou et rejeu automatique de
-  `make cgroup-setup`.
-- README : section « Déploiement : en local ou sur un VPS (node, angular, spring boot, flutter) ».
-
-### Modifié
-- Un timeout des tests (code 124) ne lance plus de correction par l'IA (`AUTOCORRECT_ON_TIMEOUT=true` rétablit l'ancien comportement).
-
-## [1.0.0] - 2026-10-20
+## [1.0.0] - 2026-11-14
 
 Première version stable. La promotion suit la règle posée à la rc : le tag
 1.0.0 n'est posé qu'après une validation de bout en bout sur une vraie issue —
@@ -46,7 +27,21 @@ agent, filet cgroup et 127 latent, hôte sans cgroup v2 nommé (94-98). Le job
 CI `smoke` (build+test) dont l'échec était connu a ses trois causes corrigées
 dans la lignée ; son re-run est décrit au `GUIDE_EXPLOITATION.md` § 7.
 
+Aucun tag `v1.0.0` n'ayant été poussé avant cette date, les ajouts listés
+ci-dessous (frameworks, forges, trackers de tâches, notifications, pilote
+OpenCode V2, mode développement) sont intégrés à cette 1.0.0 : elle porte tout
+l'état livré, pas seulement la validation du 2026-10-20.
+
 ### Ajouté
+- Frameworks : types de repos `python` (pytest), `gradle` (Kotlin, Ktor), `php` (Laravel, Symfony), `dotnet`
+  (ASP.NET Core), `go` (Gin, Fiber, Echo), `rust` (Axum, Actix) et `ruby` (Rails) ; voir `FRAMEWORKS.md`.
+- Forges : Bitbucket Cloud (`BITBUCKET_REPOS`), Gitea / Forgejo (`GITEA_REPOS`) et Azure DevOps Repos
+  (`AZURE_REPOS`), en plus de GitLab et GitHub ; voir `BITBUCKET.md` et `FORGES.md`.
+- Trackers de tâches : Linear, Azure Boards, Trello, Asana et ClickUp ; voir `TRACKERS.md`.
+- Notifications : Slack (webhook) et e-mail (Resend) en plus de Telegram, y compris l'alerte « silence radio » du
+  watchdog ; un canal en panne n'empêche plus les autres.
+- Pilote OpenCode V2, isolé et expérimental (`make opencode-v2-build`, `make opencode-v2-smoke`) : aucune tâche du
+  pipeline n'y est exécutée ; voir `OPENCODE_V2.md`. La V1 reste le mode opérationnel.
 - Fichiers de release : `LICENSE` (MIT, texte canonique), fichier `VERSION`
   dérivé régénéré par `make version`, `make version-check` en lecture seule
   (lot 87).
@@ -57,6 +52,21 @@ dans la lignée ; son re-run est décrit au `GUIDE_EXPLOITATION.md` § 7.
   contrat `/health` v3 du service agent (état du filet cgroup),
   `PIPELINE_CGROUP_ROOT`/`CGROUP_DELEGUE` honorés par le code et la recette,
   sortie de secours `PIPELINE_CGROUP_REQUIRED=false` documentée (lots 97-98).
+- Mode développement `DEV_MODE=true` : niveau DEBUG, commandes affichées, prompts envoyés à l'IA écrits en entier
+  (secrets masqués), étapes `[DEV]`, dernière sortie de l'IA à chaque battement de l'agent.
+- Chemin complet des logs : ligne `[logs] Fichier de log …` (chemin conteneur, chemin hôte, lien `file://`, visionneuse)
+  à chaque log réservé ; `HOST_DATA_DIR` (posé par `passage.sh`).
+- Service agent : battement toutes les 30 s (durée, octets, processus), chien de garde `flutter test`
+  (`AGENT_FLUTTER_TEST_MAX_SEC`), garde d'inactivité de `opencode run` (`AGENT_AI_STALL_SEC`, `AGENT_AI_QUIET_SEC`),
+  cause d'un code 126 écrite dans les logs de l'agent.
+- Flutter : `flutter test --concurrency=N` (`FLUTTER_TEST_CONCURRENCY`, défaut 1), y compris pour les appels de l'IA
+  (enveloppe `docker/flutter-wrapper.sh` dans l'image agent) ; journaux `[tests] lancement / terminé`.
+- `passage.sh` et `boucle.sh` : un passage ou une boucle par type de projet, avec verrou et rejeu automatique de
+  `make cgroup-setup`.
+- README : section « Déploiement : en local ou sur un VPS (node, angular, spring boot, flutter) ».
+
+### Modifié
+- Un timeout des tests (code 124) ne lance plus de correction par l'IA (`AUTOCORRECT_ON_TIMEOUT=true` rétablit l'ancien comportement).
 
 ### Corrigé
 - Build et fumée : échauffement de opencode masqué par le tmpfs `/home/node`
@@ -70,6 +80,14 @@ dans la lignée ; son re-run est décrit au `GUIDE_EXPLOITATION.md` § 7.
   échec annoncé (97) ; le 127 latent derrière le 126 est fermé (PATH/HOME du
   service, jamais injectables) (97) ; un hôte sans cgroup v2 est NOMMÉ avec
   sa sortie de secours au lieu d'un renvoi à la doc (98).
+
+### Limites connues
+- Linear, Azure Boards, Trello, Asana et ClickUp sont refusés en production lorsque le contrôle de provenance des
+  issues est actif : ils sont réservés aux profils de développement et de test.
+- Les SDK PHP, .NET, Go, Rust et Ruby ne sont pas dans l'image agent par défaut, et leurs tests tournent hors ligne
+  (dépendances préparées à l'avance) ; voir `FRAMEWORKS.md`.
+- La découverte et le clonage de `.github/workflows/pipeline.yml` restent propres à GitLab.
+- ECC 2.2.3 est un plugin OpenCode V1 : il n'est pas chargé par le pilote V2.
 
 ## [1.0.0-rc.1] - 2026-10-19
 

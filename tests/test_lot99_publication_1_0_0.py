@@ -63,10 +63,10 @@ def test_changelog_1_0_0_en_tete_et_rc_conservee() -> None:
     """L'entrée [1.0.0] est en tête, l'entrée [1.0.0-rc.1] reste derrière :
     l'historique du CHANGELOG est append-only."""
     entrees = [x.strip() for x in CHANGELOG.splitlines() if x.startswith("## [")]
-    assert entrees[0].startswith("## [1.0.0] - 2026-10-20"), entrees[0]
+    assert entrees[0].startswith("## [1.0.0] - 2026-11-14"), entrees[0]
     assert entrees[1].startswith("## [1.0.0-rc.1] - 2026-10-19"), entrees[1]
     # la promotion dit la condition de publication et renvoie au journal
-    bloc = CHANGELOG.split("## [1.0.0] - 2026-10-20", 1)[1].split("## [1.0.0-rc.1]", 1)[0]
+    bloc = CHANGELOG.split("## [1.0.0] - 2026-11-14", 1)[1].split("## [1.0.0-rc.1]", 1)[0]
     assert "tests/commit/push/MR" in bloc
     assert "LOTS.md" in bloc
     # familles de lots livrées depuis la rc

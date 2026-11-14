@@ -2990,7 +2990,7 @@ aucune commande, aucune condition préalable vérifiable localement.
 
 **La promotion suit la procédure du projet lui-même (GUIDE § 8).** La source
 unique de version passe à `1.0.0` (`pyproject.toml`), le `CHANGELOG.md` gagne
-l'entrée `[1.0.0] - 2026-10-20` (résumé des familles de lots 87-98, renvoi au
+l'entrée `[1.0.0] - 2026-11-14` (résumé des familles de lots 87-98, renvoi au
 journal détaillé, mention de la validation de bout en bout), `make version`
 régénère le fichier `VERSION` dérivé et `make version-check` reste vert
 (pyproject ↔ CHANGELOG ↔ VERSION). Le tag annoté `v1.0.0` est posé sur le
