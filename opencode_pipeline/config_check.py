@@ -223,8 +223,9 @@ def check_azure(config: Config) -> list[CheckResult]:
     if not config.azure_token:
         results.append(CheckResult("Azure : jeton", False, "AZURE_TOKEN absent"))
         return results
-    from requests.auth import HTTPBasicAuth
     from urllib.parse import quote
+
+    from requests.auth import HTTPBasicAuth
     for name in config.azure_repos:
         url = (f"https://dev.azure.com/{quote(config.azure_organization)}/{quote(config.azure_project)}"
                f"/_apis/git/repositories/{quote(name)}?api-version=7.1")
@@ -793,6 +794,11 @@ _TOOLS_BY_REPO_TYPE: dict[str, tuple[str, ...]] = {
     "gradle": ("gradle", "java"),
     "flutter": ("flutter", "dart"),
     "python": ("python3",),
+    "php": ("php",),
+    "dotnet": ("dotnet",),
+    "go": ("go",),
+    "rust": ("cargo", "rustc"),
+    "ruby": ("ruby", "bundle"),
 }
 _CHROMIUM_NAMES = ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable")
 
@@ -824,7 +830,7 @@ def _agent_tools(environ: Mapping[str, str] | None = None) -> dict[str, bool] | 
 def check_tools_installed(config: Config | None = None, environ: Mapping[str, str] | None = None, *,
                           agent_tools: Mapping[str, bool] | None = None) -> list[CheckResult]:
     """git et opencode toujours ; puis les outils exigés par les types de repos configurés
-    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring, gradle + java pour Gradle, flutter + dart pour Flutter, python3 pour Python).
+    (npm pour node/angular, Chromium pour Angular/Karma, mvn + java pour Spring, gradle + java pour Gradle, flutter + dart pour Flutter, python3 pour Python, et les SDK PHP/.NET/Go/Rust/Ruby adaptés).
     Sans config : ancien comportement (git, opencode, npm).
 
     En mode agent (AGENT_RUNNER_URL), les outils sont EXÉCUTÉS par le service agent : c'est sa présence qui compte
@@ -841,10 +847,13 @@ def check_tools_installed(config: Config | None = None, environ: Mapping[str, st
     for tool in tools:
         users = [r.name for r in repos if tool in _TOOLS_BY_REPO_TYPE.get(r.type, ())]
         label = "Navigateur Chromium (CHROME_BIN)" if tool == "chromium" else f"Outil '{tool}' installé"
-        if agent_tools is not None and tool != "git" and tool in agent_tools:
-            found = agent_tools[tool]
+        if agent_tools is not None and tool != "git":
+            # Ne jamais utiliser le PATH du conteneur pipeline comme repli :
+            # seul le conteneur agent exécute les tests des dépôts.
+            found = agent_tools.get(tool) is True
             detail = "présent dans le service agent" if found else (
-                "introuvable dans le service agent" + (f" — requis par {', '.join(users)}" if users else ""))
+                "absent ou non déclaré par le service agent" +
+                (f" — requis par {', '.join(users)}" if users else ""))
             results.append(CheckResult(label, found, detail))
             continue
         path = _find_chromium() if tool == "chromium" else shutil.which(tool)

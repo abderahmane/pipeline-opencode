@@ -62,13 +62,17 @@ class GiteaClient:
         path = self._repo(project) + "/pulls"
         result: list[dict] = []
         for page in range(1, _MAX_PAGES + 1):
-            resp = self._request("GET", path, params={"state": "open", "limit": 100, "page": page})
+            resp = self._request("GET", path, params={"state": "open", "limit": 50, "page": page})
             resp.raise_for_status()
             items = resp.json()
             if not isinstance(items, list) or any(not isinstance(v, dict) for v in items):
                 raise GiteaError("Liste de PR invalide")
-            result.extend(items)
-            if len(items) < 100:
+            seen = {pr.get("number") for pr in result}
+            fresh = [pr for pr in items if pr.get("number") not in seen]
+            result.extend(fresh)
+            # Gitea plafonne `limit` (50 par défaut, `MAX_RESPONSE_ITEMS`) : on demande 50, et une page
+            # plus courte, vide ou sans rien de nouveau marque la fin.
+            if not fresh or len(items) < 50:
                 return result
         raise GiteaError("Pagination Gitea trop longue : lecture refusée")
 

@@ -81,10 +81,14 @@ COPY docker-compose.omniroute.yml ./
 COPY docker-compose.omniroute-dashboard.yml ./
 # La revue R-09 teste les commandes du guide dans le conteneur de test.
 COPY OMNIROUTE.md ./
+# Nouveau guide des frameworks et overlay de SDK, lus par les tests de contrat.
+COPY FRAMEWORKS.md docker-compose.frameworks.yml ./
 # Le README renvoie vers BITBUCKET.md : test_readme_concis vérifie que chaque lien local existe dans /app.
 COPY BITBUCKET.md ./
 # Le README référence également le guide multi-forges (test de liens locaux).
 COPY FORGES.md ./
+# Idem pour le guide des trackers de tâches.
+COPY TRACKERS.md ./
 # Test des regles fail-closed du relais : copie dans /app uniquement pour pytest.
 COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh
 COPY config/relay/healthcheck.sh ./config/relay/healthcheck.sh

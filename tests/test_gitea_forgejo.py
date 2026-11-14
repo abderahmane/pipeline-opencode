@@ -6,8 +6,8 @@ import requests
 
 from opencode_pipeline.config import Config
 from opencode_pipeline.forge import ForgeRouter
-from opencode_pipeline.gitea_client import GiteaClient, GiteaError
 from opencode_pipeline.git_ops import _git_auth_env, _remote_url
+from opencode_pipeline.gitea_client import GiteaClient, GiteaError
 from opencode_pipeline.hardening import SECRET_ENV_VARS, untrusted_env
 
 BASE = "https://forge.example.com"
@@ -139,3 +139,12 @@ def test_gitea_no_cross_forge_double_assignment(monkeypatch):
     with pytest.raises(ValueError, match="plusieurs forges"):
         ForgeRouter(None, None, {}, gitea=object(), gitea_projects={"ns/r": "a/r"},
                     azure=object(), azure_projects={"ns/r": "r"})
+
+
+def test_gitea_pagination_follows_server_cap_of_50():
+    first = [pr(n) for n in range(1, 51)]
+    second = [pr(51, source="late")]
+    c = client({("GET", P): [Resp(body=first), Resp(body=second)]})
+    got = c.list_open_merge_requests("acme/service", "main")
+    assert got is not None and len(got) == 51
+    assert [call[2]["params"]["limit"] for call in c.session.calls] == [50, 50]

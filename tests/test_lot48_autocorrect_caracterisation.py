@@ -258,7 +258,7 @@ def test_carac_type_de_repo_inconnu_pas_de_correction(config, tmp_path):
     with patch("opencode_pipeline.pipeline.run_tests",
                lambda *a, **k: CmdResult(1, "", _ERR)), \
          patch("opencode_pipeline.pipeline.run_task", fix):
-        outcome = _test_with_autocorrect(config, "todo-backend", tmp_path, "ruby")
+        outcome = _test_with_autocorrect(config, "todo-backend", tmp_path, "haskell")
 
     assert not outcome.result.ok and outcome.attempts == 0
     fix.assert_not_called()

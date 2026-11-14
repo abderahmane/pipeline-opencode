@@ -130,3 +130,10 @@ def test_azure_config_and_git_url_and_secret(monkeypatch):
     assert _remote_url("acme/My Project/_git", "service", "https://dev.azure.com") == (
         "https://dev.azure.com/acme/My%20Project/_git/service")
     assert client({}, dry_run=True).create_merge_request("service", "fix", "main", "X", "Y", True)["iid"] == -1
+
+
+def test_azure_repo_name_comparison_ignores_case():
+    c = AzureReposClient("secret-token", "acme", "tools")
+    item = {"pullRequestId": 5, "repository": {"name": "Service"}, "status": "active",
+            "sourceRefName": "refs/heads/fix", "targetRefName": "refs/heads/main"}
+    assert c._checked(item, "service")["iid"] == 5

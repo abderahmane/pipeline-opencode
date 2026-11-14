@@ -92,7 +92,7 @@ class AzureReposClient:
         iid = item.get("pullRequestId")
         actual_repo = _obj(item.get("repository")).get("name")
         if (not isinstance(iid, int) or isinstance(iid, bool) or iid <= 0
-                or actual_repo != repo or item.get("status", "active") != "active"):
+                or not isinstance(actual_repo, str) or actual_repo.lower() != repo.lower() or item.get("status", "active") != "active"):
             raise AzureReposError("Réponse Azure PR non vérifiable")
         # Lien construit exclusivement à partir de la configuration validée, jamais d'une URL externe.
         url = f"{self.base_url}/_git/{quote(repo, safe='')}/pullrequest/{iid}"

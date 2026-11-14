@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class RepoConfig:
     name: str
-    type: str  # 'node' | 'angular' | 'spring' | 'gradle' | 'flutter' | 'python' | 'docs' (react… → 'node' ; django… → 'python' ; kotlin… → 'gradle')
+    type: str  # node/angular/spring/gradle/flutter/python/php/dotnet/go/rust/ruby/docs ; les alias sont normalisés
     branch: str | None = None  # branche cible ; None -> Config.default_branch
 
 
@@ -36,6 +36,15 @@ REPO_TYPE_ALIASES: dict[str, str] = {
     "django": "python", "flask": "python", "fastapi": "python",
     # Projets Java/Kotlin construits avec Gradle (`gradle test`) ; Maven reste « spring ».
     "kotlin": "gradle", "ktor": "gradle",
+    # PHP : Laravel et Symfony utilisent le même runtime, avec détection du lanceur.
+    "laravel": "php", "symfony": "php",
+    # .NET : le SDK et dotnet test sont communs aux variantes ASP.NET.
+    "aspnet": "dotnet", "aspnetcore": "dotnet", "asp-net-core": "dotnet",
+    # Go : le framework HTTP n'affecte pas la commande `go test`.
+    "gin": "go", "fiber": "go", "echo": "go",
+    # Rust : Cargo couvre les deux serveurs HTTP.
+    "axum": "rust", "actix": "rust", "actix-web": "rust",
+    "rails": "ruby", "ruby-on-rails": "ruby",
 }
 
 

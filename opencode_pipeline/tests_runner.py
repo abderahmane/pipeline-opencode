@@ -21,7 +21,7 @@ from .output_redaction import redact_known
 logger = logging.getLogger(__name__)
 
 # Types pour lesquels une commande de test est définie (« docs » : aucun test, succès voulu).
-KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "gradle", "flutter", "python", "docs")
+KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "gradle", "flutter", "python", "php", "dotnet", "go", "rust", "ruby", "docs")
 
 
 def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
@@ -423,6 +423,42 @@ def _run_flutter_tests(repo_dir: Path, timeout: int) -> CmdResult:
     return result
 
 
+
+def _sdk_test_env() -> dict[str, str]:
+    """Même politique que le service agent : jamais de credentials IA dans les SDK.
+
+    Aussi appliquée en mode local (hors agent), où le serveur ne peut pas
+    filtrer l'environnement une seconde fois.
+    """
+    from .agent_server import child_environment
+    return child_environment(untrusted_env(), {}, command="php")
+
+
+def _php_test_command(repo_dir: Path) -> list[str] | None:
+    """Détecte le lanceur PHP du dépôt, sans installer Composer ni lancer du code externe.
+
+    L'absence de lanceur doit échouer explicitement (jamais succès forcé).
+    """
+    if (repo_dir / "artisan").is_file():
+        return ["php", "artisan", "test", "--no-ansi"]
+    for script in ("bin/phpunit", "vendor/bin/phpunit", "vendor/bin/pest"):
+        if (repo_dir / script).is_file():
+            return ["php", script]
+    return None
+
+
+def _ruby_test_commands(repo_dir: Path) -> list[list[str]]:
+    """Rails/Minitest et RSpec ; exécute les deux si présents (sans en ignorer un)."""
+    if not (repo_dir / "Gemfile").is_file():
+        return []
+    commands = []
+    if (repo_dir / "bin/rails").is_file():
+        commands.append(["bundle", "exec", "rails", "test"])
+    if (repo_dir / "spec").is_dir():
+        commands.append(["bundle", "exec", "rspec"])
+    return commands
+
+
 def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
     logger.info("[tests] Lancement des tests sur %s (type=%s, timeout=%ss)", repo_dir.name, repo_type, timeout)
 
@@ -468,6 +504,35 @@ def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
         result = _run_flutter_tests(repo_dir, timeout)
     elif repo_type == "python":
         result = _run_python_tests(repo_dir, timeout)
+    elif repo_type == "php":
+        cmd = _php_test_command(repo_dir)
+        result = (run(cmd, cwd=repo_dir, timeout=timeout, env=_sdk_test_env()) if cmd
+                  else CmdResult(2, "", "PHP : lanceur de tests introuvable "
+                                 "(artisan, bin/phpunit, vendor/bin/phpunit ou vendor/bin/pest)"))
+    elif repo_type == "dotnet":
+        # Empêche la restauration NuGet implicite ; elle doit être préparée en amont.
+        env = {**_sdk_test_env(), "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+               "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+        result = run(["dotnet", "test", "--no-restore", "--nologo"],
+                     cwd=repo_dir, timeout=timeout, env=env)
+    elif repo_type == "go":
+        # Aucun téléchargement de modules ou de toolchain durant les tests.
+        env = {**_sdk_test_env(), "GOPROXY": "off", "GOTOOLCHAIN": "local"}
+        result = run(["go", "test", "./..."], cwd=repo_dir, timeout=timeout, env=env)
+    elif repo_type == "rust":
+        # --locked est adapté aux applications qui versionnent Cargo.lock.
+        cmd = ["cargo", "test", "--offline"]
+        if (repo_dir / "Cargo.lock").is_file():
+            cmd.append("--locked")
+        env = {**_sdk_test_env(), "CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"}
+        result = run(cmd, cwd=repo_dir, timeout=timeout, env=env)
+    elif repo_type == "ruby":
+        commands = _ruby_test_commands(repo_dir)
+        result = CmdResult(2, "", "Rails : Gemfile et bin/rails ou spec/ requis")
+        for cmd in commands:
+            result = run(cmd, cwd=repo_dir, timeout=timeout, env=_sdk_test_env())
+            if not result.ok:
+                break
     elif repo_type == "docs":
         logger.info("[tests] Type 'docs' : aucun test requis, succès forcé")
         result = CmdResult(0, "aucun test requis pour un repo de type docs", "")

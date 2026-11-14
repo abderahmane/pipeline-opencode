@@ -10,6 +10,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 - Développement IA, tests adaptés au projet (Node, Angular, Spring/Maven, **Gradle**, Flutter, Python/pytest) et auto-correction avec budgets et limites.
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
 - Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
+- Frameworks PHP, .NET, Go, Rust et Rails : commandes de tests dédiées ([guide](FRAMEWORKS.md)).
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
 - Code publié sur **GitLab (y compris auto-hébergé), GitHub, Bitbucket Cloud, Gitea/Forgejo ou Azure DevOps Repos** (voir [guide des forges](FORGES.md)).
 
@@ -61,6 +62,7 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 | Suivi des lots et changements techniques | [LOTS.md](LOTS.md) et [CHANGELOG.md](CHANGELOG.md) |
 | Modèle de menace et tests adversariaux | [SECURITE_ADVERSARIALE.md](SECURITE_ADVERSARIALE.md) |
 | Instructions pour les agents | [AGENTS.md](AGENTS.md) |
+| PHP, .NET, Go, Rust, Ruby et prérequis de leurs SDK | [Guide frameworks](FRAMEWORKS.md) |
 
 ## Vérifications
 

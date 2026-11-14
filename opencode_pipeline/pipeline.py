@@ -60,7 +60,6 @@ from .ecc import (
     run_task_kwargs,
 )
 from .forge import ForgeRouter
-from .gitea_client import GiteaClient
 from .git_ops import (
     CmdResult,
     GitCommandError,
@@ -80,6 +79,7 @@ from .git_ops import (
     validate_branch_name,
     write_local_patch,
 )
+from .gitea_client import GiteaClient
 from .github_client import GitHubClient
 from .github_issues import GitHubIssues
 from .gitlab_client import GitLabClient, IssueTextChangedError, issue_to_task
@@ -130,8 +130,8 @@ from .task_e2e import (
     seal_specs,
 )
 from .task_e2e_evidence import publish_e2e_note
-from .telegram_client import TelegramClient
 from .task_trackers import make_tracker
+from .telegram_client import TelegramClient
 from .tests_runner import run_tests
 from .tests_summary import summarize_tests
 

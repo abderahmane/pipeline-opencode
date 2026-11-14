@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -47,6 +48,17 @@ def _author(value: Any, *keys: str) -> dict:
     return {"username": name, "state": "active" if name else "blocked"}
 
 
+def _iso(value: Any) -> str:
+    """Normalise une date d'API en ISO 8601 UTC (ClickUp renvoie des millisecondes epoch)."""
+    text = str(value or "")
+    if text.isdigit():
+        try:
+            return datetime.fromtimestamp(int(text) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return text
+
+
 def _issue(iid: int, title: Any, description: Any, labels: list[str], author: dict,
            url: Any, updated: Any, *, closed: bool = False) -> dict:
     if iid <= 0:
@@ -79,7 +91,7 @@ class TaskTracker:
         response.raise_for_status()
         return response
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         raise NotImplementedError
 
     def _get_issue(self, iid: int) -> dict:
@@ -96,7 +108,7 @@ class TaskTracker:
 
     def list_issues_by_label(self, project: str, label: str,
                              updated_before: str | None = None) -> list[dict]:
-        issues = self._all_issues()
+        issues = self._all_issues(label)
         return [issue for issue in issues if issue["state"] == "opened" and label in issue["labels"]
                 and (not updated_before or issue["updated_at"] < updated_before)]
 
@@ -188,11 +200,12 @@ class LinearTracker(TaskTracker):
                       _author(raw.get("creator"), "name", "displayName"), raw.get("url"),
                       raw.get("updatedAt"), closed=str(_obj(raw.get("state")).get("type")) in ("completed", "canceled"))
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         out: list[dict] = []
         cursor: str | None = None
+        # Les issues terminées/annulées sont exclues : sinon l'historique complet dépasse vite la limite de 500.
         query = ("query($team:String!,$after:String){issues(first:100,after:$after,"
-                 "filter:{team:{id:{eq:$team}}}){nodes{identifier title description url updatedAt "
+                 "filter:{team:{id:{eq:$team}},state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title description url updatedAt "
                  "creator{name} team{id} state{type} labels{nodes{name}}} pageInfo{hasNextPage endCursor}}}")
         for _ in range(5):
             result = _obj(self._graphql(query, {"team": self.team_id, "after": cursor}).get("issues"))
@@ -282,9 +295,9 @@ class AzureBoardsTracker(TaskTracker):
                       url, fields.get("System.ChangedDate"),
                       closed=str(fields.get("System.State") or "").lower() in ("closed", "removed", "done"))
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         wiql = ("SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
-                "AND [System.Tags] CONTAINS '" + statuses.TODO.replace("'", "''") + "' ORDER BY [System.CreatedDate]")
+                "AND [System.Tags] CONTAINS '" + label.replace("'", "''") + "' ORDER BY [System.CreatedDate]")
         response = self._request("POST", "/_apis/wit/wiql", json={"query": wiql}, params={"$top": _MAX_TASKS + 1})
         ids = [str(row["id"]) for row in _list(_obj(response.json()).get("workItems"))]
         if len(ids) > _MAX_TASKS:
@@ -362,14 +375,14 @@ class TrelloTracker(TaskTracker):
         raw["creator"] = _obj(actions[0].get("memberCreator"))
         return raw
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         raw = _list(self._request("GET", f"/1/boards/{self.board_id}/cards",
                                   params={"fields": "all", "labels": "all"}).json())
         if len(raw) > _MAX_TASKS:
             raise TaskTrackerError("Trop de cartes Trello")
         # Fetch creator only for cards that could become tasks.
         return [self._from_raw(self._creator(item)) for item in raw if any(
-            isinstance(tag, dict) and tag.get("name") == statuses.TODO for tag in (item.get("labels") or []))]
+            isinstance(tag, dict) and tag.get("name") == label for tag in (item.get("labels") or []))]
 
     def _get_issue(self, iid: int) -> dict:
         raw = _obj(self._request("GET", f"/1/cards/{self._card_id(iid)}").json())
@@ -422,11 +435,12 @@ class AsanaTracker(TaskTracker):
                       _author(raw.get("created_by"), "name"), raw.get("permalink_url"),
                       raw.get("modified_at"), closed=bool(raw.get("completed")))
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         result: list[dict] = []
         offset: str | None = None
         for _ in range(5):
-            params = {"opt_fields": self._fields, "limit": 100}
+            # completed_since=now : seules les tâches non terminées (sinon l'historique dépasse la limite de 500).
+            params = {"opt_fields": self._fields, "limit": 100, "completed_since": "now"}
             if offset:
                 params["offset"] = offset
             payload = _obj(self._request("GET", f"/api/1.0/projects/{self.project_gid}/tasks", params=params).json())
@@ -499,9 +513,9 @@ class ClickUpTracker(TaskTracker):
         tags = [str(tag.get("name") or "") for tag in _list(raw.get("tags"))]
         return _issue(int(code, 36), raw.get("name"), raw.get("description"), tags,
                       _author(raw.get("creator"), "username", "email"), raw.get("url"),
-                      raw.get("date_updated"), closed=bool(raw.get("archived")))
+                      _iso(raw.get("date_updated")), closed=bool(raw.get("archived")))
 
-    def _all_issues(self) -> list[dict]:
+    def _all_issues(self, label: str = statuses.TODO) -> list[dict]:
         out: list[dict] = []
         for page in range(5):
             payload = _obj(self._request("GET", f"/api/v2/list/{self.list_id}/task",

@@ -201,3 +201,12 @@ def test_new_secrets_excluded_from_untrusted_env():
     from opencode_pipeline.hardening import SECRET_ENV_VARS
     assert {"LINEAR_API_KEY", "AZURE_BOARDS_TOKEN", "TRELLO_TOKEN", "TRELLO_KEY", "ASANA_TOKEN",
             "CLICKUP_TOKEN"} <= set(SECRET_ENV_VARS)
+
+
+def test_clickup_epoch_milliseconds_become_iso_for_stale_comparison():
+    from opencode_pipeline.task_trackers import _iso
+
+    assert _iso("1700000000000") == "2023-11-14T22:13:20Z"
+    assert _iso("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00Z"
+    assert _iso(None) == ""
+    assert _iso("1700000000000") < "2026-01-01T00:00:00Z"

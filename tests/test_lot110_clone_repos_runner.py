@@ -130,7 +130,9 @@ def test_mecanisme_jeton_miroir_de_git_ops() -> None:
     manquants = [m for m in attendus if m not in texte]
     assert not manquants, f"mécanisme _git_auth_env incomplet dans l'étape : {manquants}"
     source_git_ops = _lire(GIT_OPS)
-    assert "username=oauth2" in source_git_ops, "git_ops doit rester le référent du mécanisme"
+    # git_ops reste le référent : oauth2 est le nom d'utilisateur par défaut (GitLab) ; seul Gitea/Forgejo
+    # le remplace via PIPELINE_GIT_USERNAME, ce que l'étape de clone (GitLab uniquement) n'utilise pas.
+    assert "PIPELINE_GIT_USERNAME:-oauth2" in source_git_ops, "git_ops doit rester le référent du mécanisme"
     assert "username=oauth2" in texte, "l'étape partage le helper de git_ops (oauth2 + token en env)"
     assert "git_ops._git_auth_env" in texte, "l'étape cite son référent (commentaire)"
 

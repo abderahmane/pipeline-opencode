@@ -27,6 +27,7 @@ from .config_check import (
     check_agentshield,
     check_egress,
     check_env_secrets,
+    check_external_tracker,
     check_models_configured,
     check_profile_enforcement,
     check_protection_posture,
@@ -35,7 +36,6 @@ from .config_check import (
     check_security_profile,
     check_task_e2e,
     check_timeouts,
-    check_external_tracker,
 )
 from .egress import proxy_host_port
 from .git_ops import redact_text, run, unsafe_git_config_keys

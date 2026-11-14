@@ -1,0 +1,7 @@
+# Surcouche facultative : seulement pour un agent déjà construit localement avec
+# les SDK nécessaires ET l'application OpenCode Pipeline. AUCUN pull automatique.
+# À utiliser après docker-compose.egress.yml + docker-compose.agent.yml.
+services:
+  agent:
+    image: ${OPENCODE_FRAMEWORKS_AGENT_IMAGE:?Image agent avec SDK requis}
+    pull_policy: never
