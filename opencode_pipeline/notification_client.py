@@ -110,8 +110,13 @@ class NotificationFanout:
         bypass_rate_limit: bool = False,
     ) -> bool:
         # Conserver la sémantique Telegram existante et son propre rate-limit.
-        sent = bool(self.telegram.send_message(chat_id, text, parse_mode=parse_mode,
-                                                bypass_rate_limit=bypass_rate_limit))
+        # Un canal en panne ne doit jamais empêcher les autres : toute exception Telegram est isolée.
+        try:
+            sent = bool(self.telegram.send_message(chat_id, text, parse_mode=parse_mode,
+                                                    bypass_rate_limit=bypass_rate_limit))
+        except Exception as exc:
+            logger.warning("[Telegram] Échec inattendu (%s)", type(exc).__name__)
+            sent = False
         if not (self.slack_webhook_url or self.resend_api_key or self.email_from or self.email_to):
             return sent
         if self.dry_run:

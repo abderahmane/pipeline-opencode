@@ -1,6 +1,6 @@
 # Hébergeurs de dépôts — OpenCode Pipeline
 
-Le *tracker* des tâches et la *forge du code* sont indépendants. Les tâches proviennent de GitLab Issues, GitHub Issues, Jira ou `--task-file`. Le pipeline sélectionne la forge pour les **branches, push, PR/MR et commentaires** selon le nom du dépôt dans `REPOS`.
+Le *tracker* des tâches et la *forge du code* sont indépendants. Les tâches proviennent de GitLab Issues, GitHub Issues, Jira, Linear, Azure Boards, Trello, Asana, ClickUp (voir [TRACKERS.md](TRACKERS.md)) ou `--task-file`. Le pipeline sélectionne la forge pour les **branches, push, PR/MR et commentaires** selon le nom du dépôt dans `REPOS`.
 
 | Hébergeur | Variable de sélection | Support |
 |---|---|---|

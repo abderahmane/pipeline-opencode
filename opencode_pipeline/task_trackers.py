@@ -184,9 +184,10 @@ class LinearTracker(TaskTracker):
     def _graphql(self, query: str, variables: dict) -> dict:
         resp = self._request("POST", "/graphql", json={"query": query, "variables": variables})
         payload = _obj(resp.json())
-        if payload.get("errors") or not isinstance(payload.get("data"), dict):
+        data = payload.get("data")
+        if payload.get("errors") or not isinstance(data, dict):
             raise TaskTrackerError("Réponse GraphQL Linear invalide ; opération refusée")
-        return payload["data"]
+        return data
 
     def _from_raw(self, raw: dict) -> dict:
         if str(_obj(raw.get("team")).get("id") or "") != self.team_id:
@@ -463,7 +464,10 @@ class AsanaTracker(TaskTracker):
         return iid
 
     def _replace_labels(self, iid: int, old: dict, labels: list[str]) -> None:
-        task = _obj(self._request("GET", f"/api/1.0/tasks/{iid}", params={"opt_fields": self._fields}).json()).get("data")
+        payload = _obj(self._request("GET", f"/api/1.0/tasks/{iid}", params={"opt_fields": self._fields}).json())
+        task = payload.get("data")
+        if not isinstance(task, dict):
+            raise TaskTrackerError("Réponse Asana invalide : tâche absente")
         present = {str(t.get("name")): str(t.get("gid")) for t in _list(task.get("tags"))}
         for name in labels:
             if name not in old["labels"]:

@@ -81,6 +81,13 @@ def test_linear_graphql_errors_fail_closed():
         c.list_todo_issues("unused")
 
 
+def test_linear_graphql_malformed_data_fails_closed():
+    c = LinearTracker("fake-key", "ENG", "uuid")
+    fake(c, {"/graphql": {"data": None}})
+    with pytest.raises(TaskTrackerError, match="GraphQL Linear invalide"):
+        c.list_todo_issues("unused")
+
+
 def test_azure_boards_wiql_and_revision_checked():
     c = AzureBoardsTracker("fake-pat", "my-org", "my-project")
     raw = {"id": 42, "rev": 7, "fields": {"System.Title": "Work item", "System.Description": "## Prompt\nFix",
@@ -141,6 +148,15 @@ def test_asana_tags_and_comment():
     c.post_note("", 765, "Salut")
     assert [method for method, url, _ in calls if url.endswith("/addTag") or url.endswith("/removeTag")] == ["POST", "POST"]
     assert any(url.endswith("/stories") for _, url, _ in calls)
+
+
+def test_asana_missing_task_data_fails_closed_before_writing():
+    tags = {s: str(i) for i, s in enumerate(statuses.LABELS.all, start=100)}
+    c = AsanaTracker("fake-token", "123", tags)
+    calls = fake(c, {"/tasks/765": {"data": None}})
+    with pytest.raises(TaskTrackerError, match="Réponse Asana invalide"):
+        c._replace_labels(765, {"labels": [statuses.TODO]}, [statuses.IN_PROGRESS])
+    assert [method for method, _, _ in calls] == ["GET"]
 
 
 def test_clickup_roundtrip_tags_and_comment():

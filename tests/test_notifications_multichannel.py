@@ -217,3 +217,20 @@ def test_extra_channels_use_custom_status_labels(monkeypatch):
         assert "statut::à_valider" in message
         assert "statut::échec" in message
         assert "status::todo" not in message
+
+
+def test_unexpected_telegram_exception_does_not_stop_other_channels(monkeypatch):
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return Mock(status_code=200 if "slack.com" in url else 201, text="ok")
+
+    monkeypatch.setattr(requests, "post", post)
+    telegram = Mock()
+    telegram.send_message.side_effect = RuntimeError("boom")
+    client = NotificationFanout(telegram, slack_webhook_url="https://hooks.slack.com/services/A/B/C",
+                                resend_api_key="resend_fake", email_from="bot@example.org",
+                                email_to=["admin@example.org"])
+    assert client.send_message("123", "hello") is True  # Slack et e-mail ont livré malgré Telegram
+    assert any("slack.com" in url for url in calls)
