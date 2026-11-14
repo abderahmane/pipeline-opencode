@@ -11,6 +11,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
 - Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
+- Code publié sur **GitLab, GitHub ou Bitbucket Cloud** (voir [guide Bitbucket](BITBUCKET.md)).
 
 ## Démarrage rapide
 

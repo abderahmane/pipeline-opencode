@@ -299,7 +299,8 @@ def main() -> int:
             return 5
         if args.publish:
             missing_tokens = sorted({
-                ("GITHUB_TOKEN" if config.is_github(r) else "GITLAB_TOKEN")
+                ("BITBUCKET_TOKEN" if config.is_bitbucket(r) else
+                 "GITHUB_TOKEN" if config.is_github(r) else "GITLAB_TOKEN")
                 for r in (x.strip() for x in local_task["Repo"].split(",")) if r and not config.code_remote(r)[1]
             })
             if missing_tokens:

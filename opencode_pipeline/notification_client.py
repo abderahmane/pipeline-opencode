@@ -6,11 +6,13 @@ les logs. L'e-mail passe par HTTPS : le réseau Docker interne interdit SMTP.
 from __future__ import annotations
 
 import logging
+from html import escape
 from typing import Any
 from urllib.parse import urlsplit
 
 import requests
 
+from . import statuses
 from .output_redaction import redact_known
 
 logger = logging.getLogger(__name__)
@@ -125,14 +127,22 @@ class NotificationFanout:
         # La donnée de tâche peut être non fiable ; masquer les valeurs secrètes
         # connues avant toute transmission aux canaux supplémentaires.
         try:
-            clean = redact_known(text)
+            # Telegram localise déjà les statuts dans son client ; les autres
+            # canaux doivent recevoir exactement les mêmes libellés configurés.
+            clean = redact_known(statuses.localize(text))
         except (ValueError, UnicodeError):
             logger.warning("[Notifications] Filtrage des secrets indisponible : envoi annulé")
             return sent
         if len(clean) > _MAX_TEXT:
             clean = clean[:_MAX_TEXT - 28] + "\n[notification tronquée]"
         if self.slack_webhook_url:
-            sent = self._post_slack(clean) or sent
+            # Slack interprète <!channel>, <@U...>, <liens> comme du mrkdwn.
+            # Échapper le contenu (y compris les titres d'issues non fiables)
+            # pour éviter les mentions massives. L'e-mail reste du texte brut.
+            slack_text = escape(clean, quote=False)
+            if len(slack_text) > _MAX_TEXT:
+                slack_text = slack_text[:_MAX_TEXT - 28] + "\n[notification tronquée]"
+            sent = self._post_slack(slack_text) or sent
         if self.resend_api_key or self.email_from or self.email_to:
             sent = self._post_email(clean) or sent
         return sent

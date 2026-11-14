@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import requests
 
+from opencode_pipeline import statuses
 from opencode_pipeline.config import Config
 from opencode_pipeline.hardening import SECRET_ENV_VARS, untrusted_env
 from opencode_pipeline.notification_client import NotificationFanout
@@ -181,3 +182,38 @@ def test_check_config_reports_enabled_channels_without_secret_leak(config):
     assert result.ok
     assert "resend_secret" not in result.detail
     assert "SECRET" not in result.detail
+
+
+def test_slack_escapes_mass_mentions_and_email_remains_plain_text(monkeypatch):
+    """Un titre d'issue ne doit pas pouvoir déclencher <!channel> / <!here>."""
+    posts = []
+    def fake_post(url, **kwargs):
+        posts.append((url, kwargs))
+        return Mock(status_code=200 if "slack.com" in url else 201, text="ok")
+    monkeypatch.setattr(requests, "post", fake_post)
+    text = "Issue <red> & <!channel> <!here> <@U1234>"
+    assert factory().send_message("", text) is True
+    assert posts[0][1]["json"]["text"] == (
+        "Issue &lt;red&gt; &amp; &lt;!channel&gt; &lt;!here&gt; &lt;@U1234&gt;"
+    )
+    assert posts[1][1]["json"]["text"] == text
+
+
+def test_extra_channels_use_custom_status_labels(monkeypatch):
+    posts = []
+    def fake_post(url, **kwargs):
+        posts.append((url, kwargs))
+        return Mock(status_code=200 if "slack.com" in url else 201, text="ok")
+    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(statuses, "LABELS", statuses.StatusLabels(
+        todo="statut::à_faire", in_progress="statut::en_cours",
+        to_test="statut::à_valider", error="statut::échec",
+    ))
+    assert factory().send_message("", "status::todo → status::to_test ; status::error")
+    assert len(posts) == 2
+    for _url, params in posts:
+        message = params["json"]["text"]
+        assert "statut::à_faire" in message
+        assert "statut::à_valider" in message
+        assert "statut::échec" in message
+        assert "status::todo" not in message

@@ -10,6 +10,8 @@
 # puis redémarre le proxy (docker compose -f docker-compose.egress.yml restart egress-proxy). Un seul suffixe couvre
 # github.com et api.github.com (ne pas lister les deux).
 .github.com
+# Bitbucket Cloud : accès REST + clone/push seulement depuis le pipeline (jamais l’agent).
+.bitbucket.org
 # Jira Cloud (ISSUE_TRACKER=jira) : le domaine de ton instance, par exemple
 .atlassian.net
 # Notifications (pipeline seulement : pas dans allowlist-agent.txt)

@@ -364,6 +364,10 @@ class Config:
     github_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("GITHUB_REPOS", "").split(",") if r.strip()])
     github_owner: str = field(default_factory=lambda: os.environ.get("GITHUB_OWNER", "").strip())
     github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))
+    # Bitbucket Cloud : troisième forge de CODE, distincte du tracker d’issues.
+    bitbucket_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("BITBUCKET_REPOS", "").split(",") if r.strip()])
+    bitbucket_workspace: str = field(default_factory=lambda: os.environ.get("BITBUCKET_WORKSPACE", "").strip())
+    bitbucket_token: str = field(default_factory=lambda: os.environ.get("BITBUCKET_TOKEN", ""))
     # Branche de base (checkout/pull/merge) et cible des MR, sauf si GITLAB_REPOS en précise une.
     default_branch: str = field(
         default_factory=lambda: os.environ.get("GIT_DEFAULT_BRANCH", "").strip() or "main"
@@ -773,6 +777,8 @@ class Config:
     )
 
     def __post_init__(self) -> None:
+        if set(self.github_repos) & set(self.bitbucket_repos):
+            raise ValueError("Un dépôt ne peut pas appartenir à GITHUB_REPOS et BITBUCKET_REPOS simultanément")
         self.gitlab_url = normalize_gitlab_url(self.gitlab_url)
         self.log_base_url = normalize_log_base_url(self.log_base_url)
         if not 1024 <= self.history_max_bytes <= 64 * 1024 * 1024:
@@ -950,7 +956,9 @@ class Config:
     def needs_gitlab(self) -> bool:
         """GitLab n'est utilisé que si les issues y sont ou si au moins un repo de code n'est pas sur GitHub : sinon
         (issues sur GitHub ou Jira, tous les repos dans GITHUB_REPOS) GITLAB_TOKEN n'est pas exigé."""
-        return self.issue_tracker == "gitlab" or any(not self.is_github(r) for r in self.repo_names())
+        return self.issue_tracker == "gitlab" or any(
+            not (self.is_github(r) or self.is_bitbucket(r)) for r in self.repo_names()
+        )
 
     def is_github(self, name: str) -> bool:
         return name in self.github_repos
@@ -963,8 +971,20 @@ class Config:
         """« namespace/repo » (clé interne du pipeline) -> « propriétaire/repo » GitHub."""
         return {f"{self.namespace}/{name}": self.github_project(name) for name in self.github_repos}
 
+    def is_bitbucket(self, name: str) -> bool:
+        return name in self.bitbucket_repos
+
+    def bitbucket_project(self, name: str) -> str:
+        """« workspace/repo » du dépôt Bitbucket Cloud."""
+        return f"{self.bitbucket_workspace}/{name}"
+
+    def bitbucket_project_map(self) -> dict[str, str]:
+        return {f"{self.namespace}/{name}": self.bitbucket_project(name) for name in self.bitbucket_repos}
+
     def code_remote(self, name: str) -> tuple[str, str, str]:
-        """(namespace, token, URL de base) du remote git du repo : GitHub ou GitLab selon GITHUB_REPOS."""
+        """(namespace, token, URL HTTPS sans identifiants) pour la forge du dépôt."""
+        if self.is_bitbucket(name):
+            return (self.bitbucket_workspace, self.bitbucket_token, "https://bitbucket.org")
         if self.is_github(name):
             return (self.github_owner or self.namespace, self.github_token, "https://github.com")
         return (self.namespace, self.gitlab_token, self.gitlab_base_url)

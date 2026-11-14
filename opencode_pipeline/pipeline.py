@@ -50,6 +50,7 @@ from .autocorrect_guard import (
     modified_tests_mr_section,
     snapshot_tree,
 )
+from .bitbucket_client import BitbucketClient
 from .config import Config
 from .ecc import (
     ECC_TDD_COMMAND,
@@ -85,6 +86,7 @@ from .issue_trust import author_rejection, filter_issue_provenance, parse_allowl
 from .jira_client import JiraClient
 from .local_delivery import LocalDelivery
 from .lock import acquire_lock, release_lock
+from .notification_client import NotificationFanout
 from .opencode_runner import (
     classify_failure,
     classify_provider_failure,
@@ -126,7 +128,6 @@ from .task_e2e import (
     seal_specs,
 )
 from .task_e2e_evidence import publish_e2e_note
-from .notification_client import NotificationFanout
 from .telegram_client import TelegramClient
 from .tests_runner import run_tests
 from .tests_summary import summarize_tests
@@ -338,16 +339,18 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         # (notes, statuts, captures) restent enregistrés dans report.md — aucun tracker contacté.
         assert local_task is not None and local_sink is not None
         task_repos = [r.strip() for r in local_task["Repo"].split(",") if r.strip()]
-        needs_gitlab = any(not config.is_github(r) for r in task_repos)
+        needs_gitlab = any(not (config.is_github(r) or config.is_bitbucket(r)) for r in task_repos)
         gitlab = ForgeRouter(
             GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
             if needs_gitlab else None,
             GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
-            config.github_project_map(), issues=local_sink)
+            config.github_project_map(), issues=local_sink,
+            bitbucket=BitbucketClient(config.bitbucket_token, dry_run=config.dry_run) if config.bitbucket_repos else None,
+            bitbucket_projects=config.bitbucket_project_map())
     else:
         code_gitlab = (GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
                        if config.needs_gitlab else None)
-        if config.github_repos or config.issue_tracker != "gitlab":
+        if config.github_repos or config.bitbucket_repos or config.issue_tracker != "gitlab":
             tracker: Any = None
             if config.issue_tracker == "jira":
                 tracker = JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email,
@@ -356,7 +359,9 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
                 tracker = GitHubIssues(config.github_token, config.github_issues_repo, dry_run=config.dry_run)
             gitlab = ForgeRouter(
                 code_gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
-                config.github_project_map(), issues=tracker)
+                config.github_project_map(), issues=tracker,
+                bitbucket=BitbucketClient(config.bitbucket_token, dry_run=config.dry_run) if config.bitbucket_repos else None,
+                bitbucket_projects=config.bitbucket_project_map())
         else:
             assert code_gitlab is not None   # needs_gitlab est vrai quand les issues sont sur GitLab
             gitlab = code_gitlab

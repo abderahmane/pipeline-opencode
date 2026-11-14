@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+
 import pytest
+
 from opencode_pipeline import agent_server
 
 

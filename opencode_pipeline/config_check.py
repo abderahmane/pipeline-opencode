@@ -42,9 +42,13 @@ from .ecc import (
 )
 from .ecc_integrity import (
     _ECC_INTEGRITY_BASELINE,
-    _ECC_INTEGRITY_MAX_BYTES as _ECC_INTEGRITY_MAX_BYTES,
-    _ECC_INTEGRITY_MAX_FILES as _ECC_INTEGRITY_MAX_FILES,
     _ecc_tree_hashes,
+)
+from .ecc_integrity import (
+    _ECC_INTEGRITY_MAX_BYTES as _ECC_INTEGRITY_MAX_BYTES,
+)
+from .ecc_integrity import (
+    _ECC_INTEGRITY_MAX_FILES as _ECC_INTEGRITY_MAX_FILES,
 )
 from .egress import direct_connection_possible, proxy_allows, proxy_host_port, proxy_url
 from .git_ops import (
@@ -140,6 +144,34 @@ def check_github(config: Config) -> list[CheckResult]:
                                        "accès en écriture" if can_push else "lecture seule : le token doit pouvoir pousser et ouvrir des PR"))
     except requests.RequestException as exc:
         results.append(CheckResult("Token GitHub", False, f"erreur réseau : {type(exc).__name__}"))
+    return results
+
+
+def check_bitbucket(config: Config) -> list[CheckResult]:
+    """Validation statique + accès en lecture au dépôt (l'écriture exige un essai Git/PR)."""
+    if not config.bitbucket_repos:
+        return []
+    from .bitbucket_client import API_URL, valid_project
+    results: list[CheckResult] = []
+    unknown = [r for r in config.bitbucket_repos if r not in config.repo_names()]
+    if unknown:
+        results.append(CheckResult("Bitbucket : BITBUCKET_REPOS", False, "absents de REPOS : " + ", ".join(unknown)))
+    if not config.bitbucket_workspace or any(not valid_project(config.bitbucket_project(r)) for r in config.bitbucket_repos):
+        results.append(CheckResult("Bitbucket : BITBUCKET_WORKSPACE", False, "workspace/repo invalide"))
+        return results
+    if not config.bitbucket_token:
+        results.append(CheckResult("Token Bitbucket", False, "BITBUCKET_TOKEN absent"))
+        return results
+    headers = {"Authorization": f"Bearer {config.bitbucket_token}", "Accept": "application/json"}
+    for name in config.bitbucket_repos:
+        project = config.bitbucket_project(name)
+        try:
+            response = requests.get(f"{API_URL}/repositories/{project}", headers=headers, timeout=10, allow_redirects=False)
+            results.append(CheckResult(f"Bitbucket {project}", response.status_code == 200,
+                "dépôt accessible (droits d'écriture à confirmer par push/PR)" if response.status_code == 200
+                else f"HTTP {response.status_code} (dépôt ou jeton inaccessible)"))
+        except requests.RequestException as exc:
+            results.append(CheckResult(f"Bitbucket {project}", False, f"erreur réseau : {type(exc).__name__}"))
     return results
 
 
@@ -734,7 +766,7 @@ def check_repos_are_git(config: Config) -> list[CheckResult]:
     results = []
     for repo in config.repos:
         remote_ns, remote_token, remote_url = config.code_remote(repo.name)
-        forge = "GitHub" if config.is_github(repo.name) else "GitLab"
+        forge = "Bitbucket" if config.is_bitbucket(repo.name) else "GitHub" if config.is_github(repo.name) else "GitLab"
         env = _git_auth_env(remote_token, remote_url) if remote_token else None
         repo_dir = config.data_dir / repo.name
         if not repo_dir.is_dir():
@@ -1526,6 +1558,7 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.append(token_check)
     results.append(check_gitlab_project(config, token_ok=token_check.ok))
     results.extend(check_github(config))
+    results.extend(check_bitbucket(config))
     results.extend(check_jira(config))
     results.extend(check_github_issues(config))
 

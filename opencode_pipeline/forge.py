@@ -1,6 +1,7 @@
-"""Aiguillage par repo : issues et statuts restent sur GitLab, le CODE (branche, MR/PR, note de revue) va sur la
-forge du repo. Les repos listés dans GITHUB_REPOS passent par GitHub ; tous les autres, et tout le reste de l'API
-(issues, labels, notes d'issue, captures), par le client GitLab inchangé."""
+"""Route les opérations CODE vers GitLab, GitHub ou Bitbucket Cloud.
+
+Le tracker des issues (GitLab, GitHub, Jira, fichier) reste indépendant.
+"""
 from __future__ import annotations
 
 from typing import Any
@@ -10,24 +11,31 @@ class ForgeRouter:
     """Se comporte comme le client GitLab ; ne redirige que les cinq appels « code » dont le projet
     (« namespace/repo », clé construite par le pipeline) est déclaré sur GitHub."""
 
-    def __init__(self, gitlab: Any, github: Any, projects: dict[str, str], issues: Any = None) -> None:
+    def __init__(self, gitlab: Any, github: Any, projects: dict[str, str], issues: Any = None,
+                 *, bitbucket: Any = None, bitbucket_projects: dict[str, str] | None = None) -> None:
         self._gitlab = gitlab
         self._github = github
         self._issues = issues             # tracker d'issues (Jira) ; None : les issues restent sur GitLab
         self._projects = dict(projects)   # « namespace/repo » GitLab -> « propriétaire/repo » GitHub
+        self._bitbucket = bitbucket
+        self._bitbucket_projects = dict(bitbucket_projects or {})
+        if set(self._projects) & set(self._bitbucket_projects):
+            raise ValueError("Dépôt déclaré simultanément sur GitHub et Bitbucket")
 
     def __getattr__(self, name: str) -> Any:
         # Tout ce qui n'est pas un appel « code » : issues, statuts, notes, captures -> tracker (Jira) ou GitLab.
         return getattr(self._issues if self._issues is not None else self._gitlab, name)
 
     def _pick(self, project: str) -> tuple[Any, str]:
+        if project in self._bitbucket_projects:
+            return self._bitbucket, self._bitbucket_projects[project]
         target = self._projects.get(project)
         return (self._github, target) if target else (self._gitlab, project)
 
     def list_open_merge_requests(self, project: str, target_branch: str, author_username: str | None = None) -> list[dict] | None:
         client, name = self._pick(project)
         author = author_username
-        if author_username and (client is self._github or self._issues is not None):
+        if author_username and (client is self._github or client is self._bitbucket or self._issues is not None):
             # Le filtre d'auteur vient du compte du tracker (GitLab, ou Jira) : il faut le compte du token de la
             # forge qui héberge le code (GitHub, ou GitLab quand les issues sont sur Jira).
             try:

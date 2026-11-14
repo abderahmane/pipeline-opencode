@@ -4,7 +4,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-
 from opencode_pipeline import config_check
 from opencode_pipeline.ecc_integrity import _ecc_tree_hashes
 

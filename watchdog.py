@@ -4,15 +4,15 @@ Dead man's switch — à lancer par SON PROPRE cron, séparé de celui du pipeli
 
 Vérifie qu'un run a acquis le verrou récemment (heartbeat écrit par
 pipeline.run_pipeline() APRÈS acquisition, pas sur une invocation refusée).
-S'il est absent ou trop vieux, alerte sur Telegram : le cron/conteneur peut
+S'il est absent ou trop vieux, alerte sur les canaux configurés (Telegram,
+Slack et e-mail) : le cron/conteneur peut
 être arrêté, ou un run bloqué peut empêcher les suivants de démarrer.
 Régler HEARTBEAT_MAX_AGE_SEC au-dessus de la durée maximale du run et de
 l'intervalle cron pour éviter les fausses alertes. Ce signal ne prouve pas
 le succès du run.
 
-Ce script est volontairement autonome et minimal : il n'importe que Config et
-TelegramClient (et timeutil, sans dépendance), pas le reste du pipeline — pour rester utilisable même si une
-autre partie du code est cassée.
+Ce script ne dépend pas du moteur de pipeline : il partage uniquement les
+clients de notification et Config, pour rester utilisable indépendamment.
 
 Rate-limiting : la panne peut durer des heures pendant qu'un cron toutes les
 15 min continue de checker — sans garde-fou, ça enverrait une alerte
@@ -29,7 +29,7 @@ Usage :
                                   # que les anomalies)
 
 Exit code : 0 si le heartbeat est frais (ou si un problème structurel comme
-Telegram non configuré t'invite à vérifier ta config), 1 si une alerte a été
+aucun canal configuré t'invite à vérifier ta config), 1 si une alerte a été
 déclenchée. Permet aussi de surveiller ce script lui-même via le cron/systemd
 (un exit != 0 peut lui-même remonter dans les logs système).
 
@@ -53,6 +53,7 @@ except ImportError:
 from opencode_pipeline.config import Config
 from opencode_pipeline.hardening import write_state_file
 from opencode_pipeline.logging_setup import configure_logging
+from opencode_pipeline.notification_client import NotificationFanout
 from opencode_pipeline.telegram_client import TelegramClient
 from opencode_pipeline.timeutil import parse_utc
 
@@ -133,12 +134,23 @@ def main() -> int:
     healthy, message = check_heartbeat(config)
     # Jamais en dry-run : DRY_RUN concerne les actions du pipeline (push, MR, notes),
     # pas la surveillance. L'hériter couperait les vraies alertes « silence radio ».
-    telegram = TelegramClient(config.telegram_bot_token, dry_run=False, max_messages_per_run=None)
+    # Le watchdog est indépendant du DRY_RUN et des plafonds du pipeline.
+    # Tous les canaux restent best-effort ; le cooldown s'applique dès qu'au
+    # moins un canal a confirmé la livraison (convention historique).
+    notifier = NotificationFanout(
+        TelegramClient(config.telegram_bot_token, dry_run=False, max_messages_per_run=None),
+        slack_webhook_url=config.slack_webhook_url,
+        resend_api_key=config.resend_api_key,
+        email_from=config.email_from,
+        email_to=config.email_to,
+        dry_run=False,
+        max_messages_per_run=None,
+    )
 
     if healthy:
         if _alert_state_file(config).exists():
             # On était en alerte, et ça va mieux maintenant : ferme la boucle.
-            if telegram.send_message(
+            if notifier.send_message(
                 config.telegram_chat_id,
                 f"✅ *Pipeline OpenCode rétabli* — {message}",
             ):
@@ -153,14 +165,14 @@ def main() -> int:
     print(f"❌ {message}")
 
     if _should_send_alert(config):
-        if telegram.send_message(
+        if notifier.send_message(
             config.telegram_chat_id,
             f"🚨 *Alerte pipeline OpenCode* — silence radio\n{message}",
         ):
             _record_alert_sent(config)
         else:
             # Pas de cooldown pour une alerte qui n'est pas partie : on réessaie au prochain passage.
-            logger.error("Alerte NON délivrée sur Telegram — nouvel essai au prochain passage du watchdog")
+            logger.error("Alerte NON délivrée sur aucun canal — nouvel essai au prochain passage du watchdog")
     else:
         logger.warning("Alerte supprimée (cooldown de %ds pas encore écoulé depuis la dernière)", config.watchdog_alert_cooldown_sec)
 

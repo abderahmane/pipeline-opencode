@@ -178,3 +178,80 @@ def test_check_heartbeat_accepts_z_suffix(config):
     recent = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5)).replace(tzinfo=None)
     config.heartbeat_file.write_text(recent.isoformat() + "Z")
     assert check_heartbeat(config)[0] is True
+
+
+def test_watchdog_fanout_delivers_alert_and_recovery_through_slack_and_email(config, monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    _stale(config)
+    config.slack_webhook_url = "https://hooks.slack.com/services/A/B/C"
+    config.resend_api_key = "re_test"
+    config.email_from = "bot@example.org"
+    config.email_to = ["ops@example.org"]
+    posts = []
+    def fake_post(url, **kwargs):
+        posts.append((url, kwargs["json"]["text"]))
+        return Mock(status_code=200 if "slack.com" in url else 201, text="ok")
+    monkeypatch.setattr(requests, "post", fake_post)
+    with patch.object(watchdog.TelegramClient, "send_message", return_value=False) as telegram_send, \
+         patch("watchdog.Config", return_value=config), \
+         patch("sys.argv", ["watchdog.py", "--quiet"]):
+        assert watchdog.main() == 1
+        assert watchdog._alert_state_file(config).exists()  # un canal a réussi
+        assert len(posts) == 2
+        assert "Alerte" in posts[0][1]
+        assert watchdog.main() == 1
+        assert len(posts) == 2  # cooldown commun conservé
+        config.heartbeat_file.write_text(dt.datetime.now(dt.UTC).isoformat())
+        assert watchdog.main() == 0
+        assert len(posts) == 4
+        assert "rétabli" in posts[2][1]
+        assert not watchdog._alert_state_file(config).exists()
+        assert telegram_send.call_count == 2  # alerte + rétablissement, pas le passage sous cooldown
+
+
+def test_watchdog_retries_if_every_channel_fails(config, monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    _stale(config)
+    config.slack_webhook_url = "https://hooks.slack.com/services/A/B/C"
+    config.resend_api_key = "re_test"
+    config.email_from = "bot@example.org"
+    config.email_to = ["ops@example.org"]
+    posts = []
+    monkeypatch.setattr(requests, "post", lambda url, **kwargs:
+                        (posts.append(url) or Mock(status_code=503, text="failed")))
+    with patch.object(watchdog.TelegramClient, "send_message", return_value=False), \
+         patch("watchdog.Config", return_value=config), \
+         patch("sys.argv", ["watchdog.py", "--quiet"]):
+        assert watchdog.main() == 1
+        assert watchdog.main() == 1
+    assert len(posts) == 4
+    assert not watchdog._alert_state_file(config).exists()
+
+
+def test_watchdog_slack_only_without_telegram(config, monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    _stale(config)
+    config.telegram_bot_token = ""
+    config.telegram_chat_id = ""
+    config.slack_webhook_url = "https://hooks.slack.com/services/A/B/C"
+    config.resend_api_key = ""
+    config.email_from = ""
+    config.email_to = []
+    posts = []
+    monkeypatch.setattr(requests, "post", lambda url, **kwargs:
+                        (posts.append(url) or Mock(status_code=200, text="ok")))
+    with patch.object(watchdog.TelegramClient, "send_message", return_value=False), \
+         patch("watchdog.Config", return_value=config), \
+         patch("sys.argv", ["watchdog.py", "--quiet"]):
+        watchdog.main()
+    assert len(posts) == 1
+    assert watchdog._alert_state_file(config).exists()

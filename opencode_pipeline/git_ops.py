@@ -53,7 +53,7 @@ _SECRET_ASSIGN_RE = re.compile(
 )
 # Valeurs exactes masquées si elles sont présentes dans l'environnement du pipeline.
 _SECRET_VALUE_ENV_VARS = (
-    "GITLAB_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
+    "GITLAB_TOKEN", "GITHUB_TOKEN", "BITBUCKET_TOKEN", "JIRA_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
 )
 _MIN_SECRET_LEN = 8   # en dessous, remplacer la valeur abîmerait du texte ordinaire
 
@@ -211,6 +211,7 @@ _TOKEN_ENV_VAR = "PIPELINE_GIT_TOKEN"
 # Helper évalué par git (via sh) au moment où il a besoin d'un mot de passe : le token n'est ni
 # dans argv, ni dans .git/config, ni dans l'URL (donc ni dans les messages d'erreur de git).
 _CREDENTIAL_HELPER = f'!f() {{ echo username=oauth2; echo "password=${_TOKEN_ENV_VAR}"; }}; f'
+_BITBUCKET_CREDENTIAL_HELPER = f'!f() {{ echo username=x-token-auth; echo "password=${_TOKEN_ENV_VAR}"; }}; f'
 
 
 def _git_auth_env(token: str, base_url: str = DEFAULT_GITLAB_URL) -> dict[str, str]:
@@ -231,7 +232,7 @@ def _git_auth_env(token: str, base_url: str = DEFAULT_GITLAB_URL) -> dict[str, s
         "GIT_CONFIG_KEY_0": "credential.helper",
         "GIT_CONFIG_VALUE_0": "",
         "GIT_CONFIG_KEY_1": f"credential.{base_url}.helper",
-        "GIT_CONFIG_VALUE_1": _CREDENTIAL_HELPER,
+        "GIT_CONFIG_VALUE_1": _BITBUCKET_CREDENTIAL_HELPER if base_url == "https://bitbucket.org" else _CREDENTIAL_HELPER,
         "GIT_CONFIG_KEY_2": "credential.useHttpPath",
         "GIT_CONFIG_VALUE_2": "true",
         "GIT_CONFIG_KEY_3": "http.followRedirects",
