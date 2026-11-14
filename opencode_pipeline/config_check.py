@@ -175,6 +175,70 @@ def check_bitbucket(config: Config) -> list[CheckResult]:
     return results
 
 
+def check_gitea(config: Config) -> list[CheckResult]:
+    """Gitea/Forgejo : vérification du serveur, compte et lecture des dépôts."""
+    if not config.gitea_repos:
+        return []
+    from .bitbucket_client import valid_project
+    results: list[CheckResult] = []
+    unknown = sorted(set(config.gitea_repos) - set(config.repo_names()))
+    if unknown:
+        results.append(CheckResult("Gitea : GITEA_REPOS", False, "absents de REPOS : " + ", ".join(unknown)))
+    if not config.gitea_url or not all(valid_project(config.gitea_project(name)) for name in config.gitea_repos):
+        results.append(CheckResult("Gitea : URL/OWNER", False, "GITEA_URL/GITEA_OWNER invalides"))
+        return results
+    if not config.gitea_token or not config.gitea_username:
+        results.append(CheckResult("Gitea : identifiants", False, "GITEA_TOKEN et GITEA_USERNAME requis"))
+        return results
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", config.gitea_username):
+        results.append(CheckResult("Gitea : identifiant Git", False, "GITEA_USERNAME invalide"))
+        return results
+    headers = {"Authorization": f"token {config.gitea_token}", "Accept": "application/json"}
+    for name in config.gitea_repos:
+        project = config.gitea_project(name)
+        try:
+            resp = requests.get(f"{config.gitea_url}/api/v1/repos/{project}", headers=headers,
+                                timeout=10, allow_redirects=False)
+            results.append(CheckResult(f"Gitea {project}", resp.status_code == 200,
+                                       "dépôt accessible (push/PR à confirmer)" if resp.status_code == 200
+                                       else f"HTTP {resp.status_code}"))
+        except requests.RequestException as exc:
+            results.append(CheckResult(f"Gitea {project}", False, f"réseau : {type(exc).__name__}"))
+    return results
+
+
+def check_azure(config: Config) -> list[CheckResult]:
+    """Azure DevOps Services : validation des noms et lecture des dépôts."""
+    if not config.azure_repos:
+        return []
+    from .azure_repos_client import valid_project_name, valid_segment
+    results: list[CheckResult] = []
+    unknown = sorted(set(config.azure_repos) - set(config.repo_names()))
+    if unknown:
+        results.append(CheckResult("Azure : AZURE_REPOS", False, "absents de REPOS : " + ", ".join(unknown)))
+    if (not valid_segment(config.azure_organization) or not valid_project_name(config.azure_project)
+            or not all(valid_segment(r) for r in config.azure_repos)):
+        results.append(CheckResult("Azure : organisation/projet", False, "AZURE_ORGANIZATION/AZURE_PROJECT invalides"))
+        return results
+    if not config.azure_token:
+        results.append(CheckResult("Azure : jeton", False, "AZURE_TOKEN absent"))
+        return results
+    from requests.auth import HTTPBasicAuth
+    from urllib.parse import quote
+    for name in config.azure_repos:
+        url = (f"https://dev.azure.com/{quote(config.azure_organization)}/{quote(config.azure_project)}"
+               f"/_apis/git/repositories/{quote(name)}?api-version=7.1")
+        try:
+            resp = requests.get(url, auth=HTTPBasicAuth("", config.azure_token),
+                                timeout=10, allow_redirects=False)
+            results.append(CheckResult(f"Azure {name}", resp.status_code == 200,
+                                       "dépôt accessible (push/PR à confirmer)" if resp.status_code == 200
+                                       else f"HTTP {resp.status_code}"))
+        except requests.RequestException as exc:
+            results.append(CheckResult(f"Azure {name}", False, f"réseau : {type(exc).__name__}"))
+    return results
+
+
 def check_jira(config: Config) -> list[CheckResult]:
     """ISSUE_TRACKER=jira : configuration complète, libellés de statut valides pour Jira, compte et projet accessibles."""
     if config.issue_tracker in ("gitlab", "github"):
@@ -767,7 +831,9 @@ def check_repos_are_git(config: Config) -> list[CheckResult]:
     results = []
     for repo in config.repos:
         remote_ns, remote_token, remote_url = config.code_remote(repo.name)
-        forge = "Bitbucket" if config.is_bitbucket(repo.name) else "GitHub" if config.is_github(repo.name) else "GitLab"
+        forge = ("Gitea" if config.is_gitea(repo.name) else "Azure" if config.is_azure(repo.name)
+                 else "Bitbucket" if config.is_bitbucket(repo.name) else "GitHub" if config.is_github(repo.name)
+                 else "GitLab")
         env = _git_auth_env(remote_token, remote_url) if remote_token else None
         repo_dir = config.data_dir / repo.name
         if not repo_dir.is_dir():
@@ -1560,6 +1626,8 @@ def run_all_checks(config: Config) -> list[CheckResult]:
     results.append(check_gitlab_project(config, token_ok=token_check.ok))
     results.extend(check_github(config))
     results.extend(check_bitbucket(config))
+    results.extend(check_gitea(config))
+    results.extend(check_azure(config))
     results.extend(check_jira(config))
     results.extend(check_github_issues(config))
 

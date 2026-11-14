@@ -11,7 +11,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
 - Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
-- Code publié sur **GitLab, GitHub ou Bitbucket Cloud** (voir [guide Bitbucket](BITBUCKET.md)).
+- Code publié sur **GitLab (y compris auto-hébergé), GitHub, Bitbucket Cloud, Gitea/Forgejo ou Azure DevOps Repos** (voir [guide des forges](FORGES.md)).
 
 ## Démarrage rapide
 
@@ -56,6 +56,7 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 | Installation détaillée, options CLI, configuration, ECC, sécurité et historique des décisions | [Guide complet](GUIDE_COMPLET.md) |
 | Exploitation, incidents, durcissement et déploiement | [Guide d’exploitation](GUIDE_EXPLOITATION.md) |
 | OmniRoute, relais Nginx, réseau Docker | [Guide OmniRoute](OMNIROUTE.md) |
+| Hébergeurs de dépôts (GitLab, GitHub, Bitbucket, Gitea/Forgejo, Azure) | [Guide des forges](FORGES.md) |
 | Suivi des lots et changements techniques | [LOTS.md](LOTS.md) et [CHANGELOG.md](CHANGELOG.md) |
 | Modèle de menace et tests adversariaux | [SECURITE_ADVERSARIALE.md](SECURITE_ADVERSARIALE.md) |
 | Instructions pour les agents | [AGENTS.md](AGENTS.md) |

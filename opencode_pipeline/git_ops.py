@@ -25,6 +25,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from .gitlab_url import DEFAULT_GITLAB_URL, normalize_gitlab_url, repo_url
 from .hardening import commandes_affichees, untrusted_env
@@ -53,7 +54,7 @@ _SECRET_ASSIGN_RE = re.compile(
 )
 # Valeurs exactes masquées si elles sont présentes dans l'environnement du pipeline.
 _SECRET_VALUE_ENV_VARS = (
-    "GITLAB_TOKEN", "GITHUB_TOKEN", "BITBUCKET_TOKEN", "JIRA_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
+    "GITLAB_TOKEN", "GITHUB_TOKEN", "BITBUCKET_TOKEN", "GITEA_TOKEN", "AZURE_TOKEN", "JIRA_TOKEN", "PIPELINE_GIT_TOKEN", "TELEGRAM_BOT_TOKEN", "AGENT_RUNNER_TOKEN", "LOG_VIEWER_PASSWORD",
 )
 _MIN_SECRET_LEN = 8   # en dessous, remplacer la valeur abîmerait du texte ordinaire
 
@@ -203,6 +204,14 @@ def _remote_url(namespace: str, repo_name: str, base_url: str = DEFAULT_GITLAB_U
     """URL du remote SANS identifiants : le token passe par _git_auth_env(), jamais par argv.
     Un argument de commande est lisible par TOUS les utilisateurs de la machine
     (/proc/<pid>/cmdline, `ps aux`) ; l'environnement, seulement par le même utilisateur."""
+    if base_url == "https://dev.azure.com":
+        # Azure clone : /organization/project/_git/repository, SANS suffixe .git.
+        from .azure_repos_client import valid_project_name, valid_segment
+        parts = namespace.split("/")
+        if (len(parts) != 3 or parts[2] != "_git" or not valid_segment(parts[0])
+                or not valid_project_name(parts[1]) or not valid_segment(repo_name)):
+            raise ValueError("Chemin de dépôt Azure invalide")
+        return "https://dev.azure.com/" + "/".join(quote(v, safe="") for v in (*parts, repo_name))
     return repo_url(base_url, namespace, repo_name)
 
 
@@ -210,7 +219,7 @@ def _remote_url(namespace: str, repo_name: str, base_url: str = DEFAULT_GITLAB_U
 _TOKEN_ENV_VAR = "PIPELINE_GIT_TOKEN"
 # Helper évalué par git (via sh) au moment où il a besoin d'un mot de passe : le token n'est ni
 # dans argv, ni dans .git/config, ni dans l'URL (donc ni dans les messages d'erreur de git).
-_CREDENTIAL_HELPER = f'!f() {{ echo username=oauth2; echo "password=${_TOKEN_ENV_VAR}"; }}; f'
+_CREDENTIAL_HELPER = f'!f() {{ echo "username=${{PIPELINE_GIT_USERNAME:-oauth2}}"; echo "password=${_TOKEN_ENV_VAR}"; }}; f'
 _BITBUCKET_CREDENTIAL_HELPER = f'!f() {{ echo username=x-token-auth; echo "password=${_TOKEN_ENV_VAR}"; }}; f'
 
 
@@ -223,8 +232,16 @@ def _git_auth_env(token: str, base_url: str = DEFAULT_GITLAB_URL) -> dict[str, s
     interactive qui bloquerait un run cron si le token est refusé."""
     base_url = normalize_gitlab_url(base_url)
     env = dict(os.environ)
+    # Gitea/Forgejo exige le nom d'utilisateur de son jeton pour Git HTTPS.
+    # L'identifiant et le jeton passent par l'environnement, jamais l'URL Git.
+    gitea_url = os.environ.get("GITEA_URL", "")
+    is_gitea = bool(gitea_url) and base_url == normalize_gitlab_url(gitea_url)
+    username = os.environ.get("GITEA_USERNAME", "") if is_gitea else "oauth2"
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", username):
+        raise ValueError("GITEA_USERNAME invalide pour Git HTTPS")
     env.update({
         _TOKEN_ENV_VAR: token,
+        "PIPELINE_GIT_USERNAME": username,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_HTTP_LOW_SPEED_LIMIT": "1000",
         "GIT_HTTP_LOW_SPEED_TIME": "30",

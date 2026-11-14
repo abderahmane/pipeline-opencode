@@ -50,6 +50,7 @@ from .autocorrect_guard import (
     modified_tests_mr_section,
     snapshot_tree,
 )
+from .azure_repos_client import AzureReposClient
 from .bitbucket_client import BitbucketClient
 from .config import Config
 from .ecc import (
@@ -59,6 +60,7 @@ from .ecc import (
     run_task_kwargs,
 )
 from .forge import ForgeRouter
+from .gitea_client import GiteaClient
 from .git_ops import (
     CmdResult,
     GitCommandError,
@@ -339,18 +341,25 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
         # (notes, statuts, captures) restent enregistrés dans report.md — aucun tracker contacté.
         assert local_task is not None and local_sink is not None
         task_repos = [r.strip() for r in local_task["Repo"].split(",") if r.strip()]
-        needs_gitlab = any(not (config.is_github(r) or config.is_bitbucket(r)) for r in task_repos)
+        needs_gitlab = any(not (config.is_github(r) or config.is_bitbucket(r) or config.is_gitea(r)
+                                or config.is_azure(r)) for r in task_repos)
         gitlab = ForgeRouter(
             GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
             if needs_gitlab else None,
             GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
             config.github_project_map(), issues=local_sink,
             bitbucket=BitbucketClient(config.bitbucket_token, dry_run=config.dry_run) if config.bitbucket_repos else None,
-            bitbucket_projects=config.bitbucket_project_map())
+            bitbucket_projects=config.bitbucket_project_map(),
+            gitea=GiteaClient(config.gitea_token, config.gitea_url, dry_run=config.dry_run) if config.gitea_repos else None,
+            gitea_projects=config.gitea_project_map(),
+            azure=AzureReposClient(config.azure_token, config.azure_organization, config.azure_project,
+                                   dry_run=config.dry_run) if config.azure_repos else None,
+            azure_projects=config.azure_project_map())
     else:
         code_gitlab = (GitLabClient(config.gitlab_token, dry_run=config.dry_run, base_url=config.gitlab_base_url)
                        if config.needs_gitlab else None)
-        if config.github_repos or config.bitbucket_repos or config.issue_tracker != "gitlab":
+        if (config.github_repos or config.bitbucket_repos or config.gitea_repos
+                or config.azure_repos or config.issue_tracker != "gitlab"):
             tracker: Any = None
             if config.issue_tracker == "jira":
                 tracker = JiraClient(config.jira_url, config.jira_project, config.jira_token, config.jira_email,
@@ -361,7 +370,12 @@ def _run_pipeline(config: Config, target_issue: int | None = None, resume: bool 
                 code_gitlab, GitHubClient(config.github_token, dry_run=config.dry_run) if config.github_repos else None,
                 config.github_project_map(), issues=tracker,
                 bitbucket=BitbucketClient(config.bitbucket_token, dry_run=config.dry_run) if config.bitbucket_repos else None,
-                bitbucket_projects=config.bitbucket_project_map())
+                bitbucket_projects=config.bitbucket_project_map(),
+                gitea=GiteaClient(config.gitea_token, config.gitea_url, dry_run=config.dry_run) if config.gitea_repos else None,
+                gitea_projects=config.gitea_project_map(),
+                azure=AzureReposClient(config.azure_token, config.azure_organization, config.azure_project,
+                                       dry_run=config.dry_run) if config.azure_repos else None,
+                azure_projects=config.azure_project_map())
         else:
             assert code_gitlab is not None   # needs_gitlab est vrai quand les issues sont sur GitLab
             gitlab = code_gitlab

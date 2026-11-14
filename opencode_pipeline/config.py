@@ -370,6 +370,17 @@ class Config:
     bitbucket_repos: list[str] = field(default_factory=lambda: [r.strip() for r in os.environ.get("BITBUCKET_REPOS", "").split(",") if r.strip()])
     bitbucket_workspace: str = field(default_factory=lambda: os.environ.get("BITBUCKET_WORKSPACE", "").strip())
     bitbucket_token: str = field(default_factory=lambda: os.environ.get("BITBUCKET_TOKEN", ""))
+    # Gitea/Forgejo : serveur HTTPS configurable, username Git + jeton API distinct.
+    gitea_repos: list[str] = field(default_factory=lambda: _parse_csv(os.environ.get("GITEA_REPOS")))
+    gitea_url: str = field(default_factory=lambda: os.environ.get("GITEA_URL", "").strip())
+    gitea_owner: str = field(default_factory=lambda: os.environ.get("GITEA_OWNER", "").strip())
+    gitea_username: str = field(default_factory=lambda: os.environ.get("GITEA_USERNAME", "").strip())
+    gitea_token: str = field(default_factory=lambda: os.environ.get("GITEA_TOKEN", ""))
+    # Azure DevOps Services : un projet par configuration, plusieurs dépôts.
+    azure_repos: list[str] = field(default_factory=lambda: _parse_csv(os.environ.get("AZURE_REPOS")))
+    azure_organization: str = field(default_factory=lambda: os.environ.get("AZURE_ORGANIZATION", "").strip())
+    azure_project: str = field(default_factory=lambda: os.environ.get("AZURE_PROJECT", "").strip())
+    azure_token: str = field(default_factory=lambda: os.environ.get("AZURE_TOKEN", ""))
     # Branche de base (checkout/pull/merge) et cible des MR, sauf si GITLAB_REPOS en précise une.
     default_branch: str = field(
         default_factory=lambda: os.environ.get("GIT_DEFAULT_BRANCH", "").strip() or "main"
@@ -779,9 +790,20 @@ class Config:
     )
 
     def __post_init__(self) -> None:
-        if set(self.github_repos) & set(self.bitbucket_repos):
-            raise ValueError("Un dépôt ne peut pas appartenir à GITHUB_REPOS et BITBUCKET_REPOS simultanément")
+        selections = {"GITHUB_REPOS": self.github_repos, "BITBUCKET_REPOS": self.bitbucket_repos,
+                      "GITEA_REPOS": self.gitea_repos, "AZURE_REPOS": self.azure_repos}
+        seen: dict[str, str] = {}
+        for var, names in selections.items():
+            for name in names:
+                if name in seen:
+                    raise ValueError(f"Dépôt déclaré simultanément dans {seen[name]} et {var}")
+                seen[name] = var
         self.gitlab_url = normalize_gitlab_url(self.gitlab_url)
+        if self.gitea_url:
+            try:
+                self.gitea_url = normalize_gitlab_url(self.gitea_url)
+            except ValueError:
+                raise ValueError("GITEA_URL : adresse HTTPS sans identifiants attendue") from None
         self.log_base_url = normalize_log_base_url(self.log_base_url)
         if not 1024 <= self.history_max_bytes <= 64 * 1024 * 1024:
             raise ValueError("HISTORY_MAX_BYTES doit être entre 1024 et 67108864")
@@ -959,7 +981,8 @@ class Config:
         """GitLab n'est utilisé que si les issues y sont ou si au moins un repo de code n'est pas sur GitHub : sinon
         (issues sur GitHub ou Jira, tous les repos dans GITHUB_REPOS) GITLAB_TOKEN n'est pas exigé."""
         return self.issue_tracker == "gitlab" or any(
-            not (self.is_github(r) or self.is_bitbucket(r)) for r in self.repo_names()
+            not (self.is_github(r) or self.is_bitbucket(r) or self.is_gitea(r) or self.is_azure(r))
+            for r in self.repo_names()
         )
 
     def is_github(self, name: str) -> bool:
@@ -983,8 +1006,28 @@ class Config:
     def bitbucket_project_map(self) -> dict[str, str]:
         return {f"{self.namespace}/{name}": self.bitbucket_project(name) for name in self.bitbucket_repos}
 
+    def is_gitea(self, name: str) -> bool:
+        return name in self.gitea_repos
+
+    def gitea_project(self, name: str) -> str:
+        return f"{self.gitea_owner}/{name}"
+
+    def gitea_project_map(self) -> dict[str, str]:
+        return {f"{self.namespace}/{name}": self.gitea_project(name) for name in self.gitea_repos}
+
+    def is_azure(self, name: str) -> bool:
+        return name in self.azure_repos
+
+    def azure_project_map(self) -> dict[str, str]:
+        return {f"{self.namespace}/{name}": name for name in self.azure_repos}
+
     def code_remote(self, name: str) -> tuple[str, str, str]:
         """(namespace, token, URL HTTPS sans identifiants) pour la forge du dépôt."""
+        if self.is_gitea(name):
+            return (self.gitea_owner, self.gitea_token, self.gitea_url)
+        if self.is_azure(name):
+            return (f"{self.azure_organization}/{self.azure_project}/_git", self.azure_token,
+                    "https://dev.azure.com")
         if self.is_bitbucket(name):
             return (self.bitbucket_workspace, self.bitbucket_token, "https://bitbucket.org")
         if self.is_github(name):

@@ -12,6 +12,12 @@
 .github.com
 # Bitbucket Cloud : accès REST + clone/push seulement depuis le pipeline (jamais l’agent).
 .bitbucket.org
+# Azure DevOps Services (AZURE_REPOS) : API REST + Git HTTPS (pipeline uniquement).
+# À retirer si AZURE_REPOS est vide.
+dev.azure.com
+# Gitea/Forgejo auto-hébergé (GITEA_REPOS) : ajouter EXPLICITEMENT ton hôte HTTPS ici.
+# Exemple : git.mon-entreprise.example — aucun wildcard large, aucune IP privée par défaut.
+# GitLab auto-hébergé (GITLAB_URL) : remplacer .gitlab.com par l'hôte exact de ton instance.
 # Jira Cloud (ISSUE_TRACKER=jira) : le domaine de ton instance, par exemple
 .atlassian.net
 # Notifications (pipeline seulement : pas dans allowlist-agent.txt)
