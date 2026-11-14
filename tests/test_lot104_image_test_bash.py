@@ -46,7 +46,7 @@ _DOCKERFILE_PROD = REPO / "Dockerfile"
 
 _LIGNE_APK_TEST = "RUN apk add --no-cache make bash"
 _LIGNE_APK_PROD = (
-    "RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven chromium ripgrep"
+    "RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven gradle chromium ripgrep"
 )
 
 # --- Contrat d'image : ce que la suite peut appeler --------------------------
@@ -63,6 +63,7 @@ _TABLE_APK = {
     "py3-pip": {"pip3"},
     "openjdk21": {"java"},
     "maven": {"mvn"},
+    "gradle": {"gradle"},
     "chromium": {"chromium"},
     "ripgrep": {"rg"},
     "make": {"make"},

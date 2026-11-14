@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from . import agent_runner, devmode
-from .egress import maven_proxy_args
+from .egress import gradle_proxy_args, maven_proxy_args
 from .git_ops import CmdResult, redact_text
 from .git_ops import run as _local_run
 from .hardening import untrusted_env
@@ -21,7 +21,7 @@ from .output_redaction import redact_known
 logger = logging.getLogger(__name__)
 
 # Types pour lesquels une commande de test est définie (« docs » : aucun test, succès voulu).
-KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "flutter", "python", "docs")
+KNOWN_REPO_TYPES: tuple[str, ...] = ("node", "angular", "spring", "gradle", "flutter", "python", "docs")
 
 
 def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool = False,
@@ -458,6 +458,11 @@ def run_tests(repo_dir: Path, repo_type: str | None, timeout: int) -> CmdResult:
         # Mode local (même conteneur) : /tmp du pipeline, comportement inchangé.
         settings_dir = repo_dir.parent if agent_runner.agent_url() else None
         result = run(["mvn", "-B", "-q", *maven_proxy_args(directory=settings_dir), "test"],
+                     cwd=repo_dir, timeout=timeout, env=untrusted_env())
+    elif repo_type == "gradle":
+        # `gradle` du système (pas ./gradlew : le wrapper télécharge sa distribution, hors allowlist). --no-daemon :
+        # une exécution = un processus, rien ne survit à la commande ; le proxy passe par des propriétés -D.
+        result = run(["gradle", "--no-daemon", "--console=plain", "-q", *gradle_proxy_args(), "test"],
                      cwd=repo_dir, timeout=timeout, env=untrusted_env())
     elif repo_type == "flutter":
         result = _run_flutter_tests(repo_dir, timeout)

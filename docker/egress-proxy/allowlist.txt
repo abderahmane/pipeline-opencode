@@ -25,6 +25,8 @@ repo1.maven.org
 # Python : paquets pip (pip install, type de repo python). Retire ces deux lignes si tu n'as aucun repo python.
 pypi.org
 files.pythonhosted.org
+# Gradle : portail de plugins et dépendances (type de repo gradle). Retire cette ligne si tu n'as aucun repo gradle.
+.gradle.org
 # Flutter : paquets pub (flutter pub get). Retire ces deux lignes si tu n'as aucun repo flutter.
 .pub.dev
 storage.googleapis.com

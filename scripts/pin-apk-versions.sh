@@ -12,7 +12,7 @@
 set -eu
 
 BASE_IMAGE="node:24.16.0-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a"
-PACKAGES="git tini python3 py3-pip openjdk21 maven chromium ripgrep"
+PACKAGES="git tini python3 py3-pip openjdk21 maven gradle chromium ripgrep"
 
 echo "Interrogation du dépôt apk réel via $BASE_IMAGE..." >&2
 

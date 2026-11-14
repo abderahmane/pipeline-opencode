@@ -27,7 +27,7 @@ def test_all_aliases_are_covered():
     """Toute évolution de la table des alias demande un test explicite."""
     assert set(config.REPO_TYPE_ALIASES) == {
         "react", "vue", "svelte", "next", "nextjs", "nuxt", "vite", "nest", "nestjs", "express",
-        "django", "flask", "fastapi",
+        "django", "flask", "fastapi", "kotlin", "ktor",
     }
 
 

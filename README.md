@@ -7,7 +7,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 ## Fonctionnalités essentielles
 
 - Traitement d’issues GitLab/GitHub/Jira ou de fichiers de tâches ; prise en charge de plusieurs dépôts.
-- Développement IA, tests adaptés au projet (Node, Angular, Spring, Flutter, **Python/pytest**) et auto-correction avec budgets et limites.
+- Développement IA, tests adaptés au projet (Node, Angular, Spring/Maven, **Gradle**, Flutter, Python/pytest) et auto-correction avec budgets et limites.
 - Contrôles de sécurité : validation de configuration, filtrage réseau, scan de secrets, revue et barrière avant publication.
 - Exécution isolée avec Docker Compose, historique, notifications Telegram / Slack / e-mail et visualiseur des logs.
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.

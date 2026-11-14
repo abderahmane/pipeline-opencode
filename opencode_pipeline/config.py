@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class RepoConfig:
     name: str
-    type: str  # 'node' | 'angular' | 'spring' | 'flutter' | 'python' | 'docs' (react, vue… → 'node' ; django… → 'python')
+    type: str  # 'node' | 'angular' | 'spring' | 'gradle' | 'flutter' | 'python' | 'docs' (react… → 'node' ; django… → 'python' ; kotlin… → 'gradle')
     branch: str | None = None  # branche cible ; None -> Config.default_branch
 
 
@@ -34,6 +34,8 @@ REPO_TYPE_ALIASES: dict[str, str] = {
     "vite": "node", "nest": "node", "nestjs": "node", "express": "node",
     # Projets Python testés avec pytest.
     "django": "python", "flask": "python", "fastapi": "python",
+    # Projets Java/Kotlin construits avec Gradle (`gradle test`) ; Maven reste « spring ».
+    "kotlin": "gradle", "ktor": "gradle",
 }
 
 

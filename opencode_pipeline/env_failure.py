@@ -82,7 +82,10 @@ _BROWSER_RE = re.compile(
 
 _MAVEN_DEPS_RE = re.compile(
     r"Could not resolve dependencies|Non-resolvable (?:parent )?POM"
-    r"|Could not transfer artifact|Could not find artifact",
+    r"|Could not transfer artifact|Could not find artifact"
+    # Gradle : résolution des dépendances/plugins ou téléchargement impossible.
+    r"|Could not resolve all (?:files|dependencies|artifacts) for configuration"
+    r"|Could not (?:GET|HEAD) 'https?://",
     re.IGNORECASE,
 )
 

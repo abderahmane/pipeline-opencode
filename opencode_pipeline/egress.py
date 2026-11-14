@@ -58,6 +58,21 @@ def maven_proxy_args(environ: Mapping[str, str] | None = None, directory: Path |
     return ["-gs", str(path)]
 
 
+def gradle_proxy_args(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Propriétés système `-D…` portant le proxy pour `gradle` ; [] sans proxy. Gradle ignore HTTP(S)_PROXY :
+    sans elles, la résolution des dépendances et des plugins échoue derrière Squid."""
+    env = os.environ if environ is None else environ
+    url = proxy_url(env)
+    if not url:
+        return []
+    host, port = proxy_host_port(url)
+    args = [f"-D{proto}.{key}={value}" for proto in ("https", "http") for key, value in (("proxyHost", host), ("proxyPort", port))]
+    non_proxy = "|".join(h.strip() for h in (env.get("NO_PROXY") or env.get("no_proxy") or "").split(",") if h.strip())
+    if non_proxy:
+        args += [f"-D{proto}.nonProxyHosts={non_proxy}" for proto in ("https", "http")]
+    return args
+
+
 def direct_connection_possible(host: str, port: int = 443, timeout: float = 3.0) -> bool:
     """True si `host:port` est joignable SANS proxy (le réseau interne devrait l'empêcher)."""
     try:

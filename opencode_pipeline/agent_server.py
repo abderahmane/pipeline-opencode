@@ -36,7 +36,7 @@ from .procgroup import enable_subreaper, run_in_process_group
 
 logger = logging.getLogger(__name__)
 
-_AGENT_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "node", "flutter", "dart", "python3"})
+_AGENT_COMMANDS = frozenset({"opencode", "npm", "npx", "mvn", "gradle", "node", "flutter", "dart", "python3"})
 SCANNER_COMMANDS = frozenset({"semgrep", "trivy"})
 # Le code de depot (npm, node, mvn, etc.) ne recoit pas les secrets des IA.
 # IMPORTANT : le montage OAuth partage dans le conteneur reste un risque distinct.
@@ -625,7 +625,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "jeton invalide"})
         if not self._read_complete():
             return self._reply(408, {"error": "délai de lecture dépassé"})
-        tool_names = {"opencode", "npm", "npx", "node", "mvn", "java", "chromium", "flutter", "dart", "python3", "semgrep", "trivy"}
+        tool_names = {"opencode", "npm", "npx", "node", "mvn", "gradle", "java", "chromium", "flutter", "dart", "python3", "semgrep", "trivy"}
         tools = {name: shutil.which(name) is not None for name in tool_names}
         browser = os.environ.get("CHROME_BIN", "").strip()
         tools["chromium"] = bool(

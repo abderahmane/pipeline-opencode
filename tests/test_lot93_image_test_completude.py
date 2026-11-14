@@ -74,7 +74,7 @@ _LIGNE_SCRIPTS_LOT93 = "COPY scripts/ ./scripts/"
 # l'image de PROD reste intouchée (contrat lot 52 inchangé).
 _LIGNE_APK_MAKE = "RUN apk add --no-cache make bash"
 _LIGNE_APK_PROD = (
-    "RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven chromium ripgrep"
+    "RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven gradle chromium ripgrep"
 )
 
 # Cinq docs balayés par la garde PKG-02 (test_lot85) — les mêmes ici.

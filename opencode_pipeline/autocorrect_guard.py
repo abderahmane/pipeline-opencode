@@ -173,7 +173,25 @@ def _show(repo_dir: Path, tree: str, path: str) -> str | None:
 
 # --- désactivation des tests par la config du build ----------------------------------------
 _MAVEN_FILES = frozenset({"pom.xml", "maven.config", "jvm.config"})
-_BUILD_CONFIG_NAMES = _MAVEN_FILES | {"angular.json"}
+_GRADLE_FILES = frozenset({"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradle.properties"})
+_BUILD_CONFIG_NAMES = _MAVEN_FILES | _GRADLE_FILES | {"angular.json"}
+# Gradle : désactivation ou filtrage des tests dans le script de build (comptage de nouveau - ancien, comme Maven).
+_GRADLE_MARKERS = (
+    ("ignoreFailures = true", re.compile(r"\bignoreFailures(?:\s*=\s*|\.set\(\s*|\s+)true\b")),
+    ("enabled = false", re.compile(r"\benabled(?:\s*=\s*|\.set\(\s*)false\b")),
+    ("onlyIf { false }", re.compile(r"\bonlyIf\s*\(?\s*\{\s*false\s*\}")),
+    ("failOnNoMatchingTests = false", re.compile(r"\bfailOnNoMatchingTests(?:\s*=\s*|\.set\(\s*)false\b")),
+    ("filtre de tests (excludeTestsMatching, excludeTags…)",
+     re.compile(r"\b(?:excludeTestsMatching|excludeCategories|excludeTags|excludeEngines)\b")),
+)
+
+
+def _gradle_flags(text: str) -> Counter[str]:
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("//", "#")))
+    found: Counter[str] = Counter()
+    for label, regex in _GRADLE_MARKERS:
+        found[label] += len(regex.findall(code))
+    return +found
 _POM_SKIP_RE = re.compile(
     r"<(skipTests|skipITs|maven\.test\.skip(?:\.exec)?|testFailureIgnore|maven\.test\.failure\.ignore|skip)>"
     r"\s*true\s*</\1>", re.I,
@@ -244,6 +262,11 @@ def config_change_detail(path: str, old: str, new: str) -> str | None:
             parts.append("filtre de tests Surefire/Failsafe ajouté : " + ", ".join(f"`{f}`" for f in listed[:10])
                          + (f" (+{len(listed) - 10})" if len(listed) > 10 else ""))
         return " ; ".join(parts) or None
+    if name in _GRADLE_FILES:
+        added = _gradle_flags(new) - _gradle_flags(old)
+        if added:
+            return "désactivation ou filtre de tests Gradle ajouté : " + ", ".join(f"`{f}`" for f in sorted(added))
+        return None
     if name == "angular.json":
         old_t, new_t = _angular_test_targets(old) or {}, _angular_test_targets(new)
         if new_t is None:

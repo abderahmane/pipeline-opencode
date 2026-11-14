@@ -6,7 +6,7 @@ ARG OPENCODE_AI_VERSION=1.18.34
 
 # git, tini : déjà présents dans l'image de base
 # python3, py3-pip : pour le pipeline lui-même
-# openjdk21, maven : pour tester les projets Spring Boot
+# openjdk21, maven, gradle : pour tester les projets Spring Boot (Maven) et Gradle
 # chromium : pour "npm test -- --browsers=ChromeHeadless" (Angular/Karma)
 # ripgrep : utilisé par opencode (outils grep/glob, chargement des skills ECC). S'il n'est pas dans le PATH,
 # opencode tente de télécharger le sien dans son dossier de données : impossible derrière le proxy filtré, ou
@@ -23,7 +23,7 @@ ARG OPENCODE_AI_VERSION=1.18.34
 #
 # Pour un pinning strict de CES paquets précis : ./scripts/pin-apk-versions.sh
 # (interroge le vrai dépôt apk via l'image de base et génère la ligne exacte)
-RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven chromium ripgrep
+RUN apk add --no-cache git tini python3 py3-pip openjdk21 maven gradle chromium ripgrep
 
 ENV CHROME_BIN=/usr/bin/chromium-browser
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true

@@ -43,6 +43,8 @@ Ton travail : **modifier les fichiers pour réaliser la tâche, rien de plus.**
   - `assumeTrue(false)`/`assumeFalse(true)` (JUnit — échec d'hypothèse inconditionnel),
     `.skipIf(...)` (Bun/Vitest/Deno) et `.skip.each(...)` (Jest) ;
   - `skipTests` et `maven.test.skip` ;
+  - Gradle : `ignoreFailures = true`, `enabled = false` sur une tâche de test, `onlyIf { false }` et les filtres
+    `excludeTestsMatching`/`excludeTags` ;
   - les filtres de tests et le script `test`.
 
   Le pipeline détecte ces changements et les signale dans la MR. Le comptage
@@ -77,6 +79,8 @@ Elles doivent passer sans intervention et sans navigateur visible.
   Si le navigateur ne démarre pas (« No usable sandbox », « Cannot start ChromeHeadless »), c'est l'environnement,
   pas le code : ne modifie ni `karma.conf.js`, ni `angular.json`, ni les options de sandbox, et signale-le dans ton résumé.
 - spring : `mvn -B -q test`
+- gradle : `gradle --no-daemon -q test` (le `gradle` du système, pas `./gradlew`). Pas d'Android ni de téléchargement de
+  toolchain JDK : ne modifie pas `gradle.properties` ni `settings.gradle` pour contourner le réseau.
 - flutter : `flutter pub get` puis `flutter test` (le pipeline lance `flutter test --no-pub`). Pas d'émulateur ni de
   `integration_test` : ne modifie pas `pubspec.yaml` ni `analysis_options.yaml` pour faire passer les tests.
 - python : `pip install -r requirements.txt` puis `python3 -m pytest -q`. Écris les tests avec pytest ; ne modifie
