@@ -1,0 +1,213 @@
+"""Experimental OpenAI-compatible admission gateway, one run/phase per instance.
+
+Not exposed or started by the pipeline. Run in a separate trusted service;
+only this service may reach OmniRoute. The agent must never access its DB or
+upstream key. The callable is WSGI-compatible; production serving, network
+isolation, upstream retry settings and real streaming remain to be validated.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import time
+import uuid
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any
+
+import requests
+
+from .v2_budget import Budget, BudgetDenied, Routes, authorize
+
+UPSTREAM = "http://omniroute:20128/v1/chat/completions"
+MAX_BODY = 2_000_000
+MAX_RESPONSE = 8_000_000
+FALLBACK = frozenset((402, 404, 429, 503))
+
+
+def _post(body: dict, key: str, timeout: float) -> Any:
+    # No redirects, ambient proxies or automatic HTTP retries.
+    session = requests.Session()
+    session.trust_env = False
+    try:
+        response = session.post(UPSTREAM, json=body, headers={"Authorization": f"Bearer {key}",
+                                "Accept-Encoding": "identity"}, stream=True,
+                                allow_redirects=False, timeout=(min(5, timeout), min(10, timeout)))
+    except BaseException:
+        session.close()
+        raise
+    return response, session.close
+
+
+class IncompleteResponse(RuntimeError):
+    """Upstream did not prove a complete, bounded OpenAI response."""
+
+
+class ResponseCheck:
+    """Bound bytes and recognize a complete OpenAI-compatible response.
+
+    The SSE path passes bytes through without rewriting them. A terminal
+    [DONE] data event is required; mere HTTP EOF is not a successful stream.
+    This is transport validation, not validation of model output or usage.
+    """
+
+    def __init__(self, streaming: bool):
+        self.streaming = streaming
+        self.total = 0
+        self.buffer = bytearray()
+        self.data: list[bytes] = []
+        self.done = False
+        self.saw_choice = False
+
+    def _payload(self, payload: bytes) -> None:
+        if self.done:
+            raise IncompleteResponse("événement après terminaison SSE")
+        if self.streaming and payload == b"[DONE]":
+            if not self.saw_choice:
+                raise IncompleteResponse("flux sans choix")
+            self.done = True
+            return
+        try:
+            value = json.loads(payload)
+        except (ValueError, RecursionError) as exc:
+            raise IncompleteResponse("réponse JSON invalide") from exc
+        if not isinstance(value, dict) or "error" in value or not isinstance(value.get("choices"), list):
+            raise IncompleteResponse("réponse amont invalide")
+        self.saw_choice |= bool(value["choices"])
+
+    def feed(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        if self.total > MAX_RESPONSE:
+            raise IncompleteResponse("réponse trop volumineuse")
+        self.buffer.extend(chunk)
+        if not self.streaming:
+            return
+        lines = self.buffer.split(b"\n")
+        self.buffer = lines.pop()
+        for raw in lines:
+            line = raw.rstrip(b"\r")
+            if not line:
+                if self.data:
+                    self._payload(b"\n".join(self.data))
+                    self.data.clear()
+            elif line.startswith(b"data:"):
+                self.data.append(bytes(line[5:].removeprefix(b" ")))
+            elif line.startswith(b"event:") and line[6:].strip() == b"error":
+                raise IncompleteResponse("événement SSE d'erreur")
+
+    def finish(self) -> None:
+        if self.streaming:
+            if self.buffer.strip() or self.data or not self.done:
+                raise IncompleteResponse("flux SSE interrompu avant [DONE]")
+        else:
+            self._payload(bytes(self.buffer))
+            if not self.saw_choice:
+                raise IncompleteResponse("réponse sans choix")
+
+
+class Gateway:
+    def __init__(self, budget: Budget, routes: Routes, *, token: str, upstream_key: str,
+                 child_role: str, post: Callable = _post):
+        if child_role not in ("developer", "auditor") or not isinstance(token, str) or len(token) < 32 or not upstream_key:
+            raise ValueError("configuration gateway invalide")
+        self.budget, self.routes, self.token, self.key = budget, routes, token, upstream_key
+        self.allowed = frozenset(("orchestrator", child_role))
+        self.post = post
+
+    @staticmethod
+    def _error(start: Callable, status: str, message: str) -> Iterable[bytes]:
+        payload = json.dumps({"error": {"message": message, "type": "pipeline_gateway"}}).encode()
+        start(status, [("Content-Type", "application/json"), ("Content-Length", str(len(payload)))])
+        return [payload]
+
+    def __call__(self, env: dict, start: Callable) -> Iterable[bytes]:
+        header = env.get("HTTP_AUTHORIZATION", "")
+        if not hmac.compare_digest(str(header).encode(), ("Bearer " + self.token).encode()):
+            return self._error(start, "401 Unauthorized", "unauthorized")
+        if env.get("PATH_INFO") != "/v1/chat/completions" or env.get("REQUEST_METHOD") != "POST" or env.get("QUERY_STRING"):
+            return self._error(start, "404 Not Found", "endpoint interdit")
+        if env.get("HTTP_CONTENT_ENCODING", "identity") != "identity":
+            return self._error(start, "400 Bad Request", "compression non supportée")
+        try:
+            length = int(env.get("CONTENT_LENGTH", ""))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError
+            raw = env["wsgi.input"].read(length)
+            if len(raw) != length:
+                raise ValueError
+            body = json.loads(raw)
+            if not isinstance(body, dict) or not isinstance(body.get("model"), str) or not isinstance(body.get("messages"), list):
+                raise ValueError
+            alias = body["model"]
+            if alias not in self.allowed or ("stream" in body and type(body["stream"]) is not bool):
+                raise ValueError
+            # Reject provider-specific routing overrides; only explicitly reviewed
+            # OpenAI chat fields are accepted. No arbitrary upstream endpoints.
+            allowed_keys = {"model", "messages", "stream", "stream_options", "tools", "tool_choice",
+                            "parallel_tool_calls", "temperature", "top_p", "max_tokens",
+                            "max_completion_tokens", "stop", "seed", "response_format",
+                            "frequency_penalty", "presence_penalty", "reasoning_effort", "user"}
+            if body.keys() - allowed_keys:
+                raise ValueError
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return self._error(start, "400 Bad Request", "requête ou modèle interdit")
+        return self._forward(body, alias, start)
+
+    def _forward(self, body: dict, alias: str, start: Callable) -> Iterator[bytes]:
+        previous = None
+        status = None
+        while True:
+            rid = uuid.uuid4().hex
+            try:
+                admission = authorize(self.budget, self.routes, rid, alias,
+                                      previous=previous, http_status=status)
+            except BudgetDenied:
+                yield from self._error(start, "429 Too Many Requests", "budget ou route épuisés")
+                return
+            deadline = time.monotonic() + admission.timeout_seconds
+            try:
+                response, close_session = self.post({**body, "model": admission.model}, self.key,
+                                                    admission.timeout_seconds)
+            except Exception:
+                self.budget.finish(rid, "uncertain")
+                yield from self._error(start, "502 Bad Gateway", "transport incertain; aucun replay")
+                return
+            completed = False
+            try:
+                status = response.status_code
+                if status in FALLBACK:
+                    # Explicit error response, no bytes passed to the client.
+                    completed = True
+                    previous = admission.model
+                elif status != 200:
+                    completed = True
+                    yield from self._error(start, "502 Bad Gateway", "refus amont; aucun replay")
+                    return
+                else:
+                    # No upstream headers, cookies or redirects are passed through.
+                    streaming = body.get("stream", False)
+                    check = ResponseCheck(streaming)
+                    if streaming:
+                        start("200 OK", [("Content-Type", "text/event-stream"), ("Cache-Control", "no-store")])
+                    for chunk in response.iter_content(chunk_size=1024):
+                        if time.monotonic() >= deadline or self.budget.is_cancelled():
+                            raise TimeoutError("deadline ou annulation")
+                        if chunk:
+                            check.feed(chunk)
+                            if streaming:
+                                yield chunk
+                    if time.monotonic() >= deadline or self.budget.is_cancelled():
+                        raise TimeoutError("deadline ou annulation")
+                    check.finish()
+                    if not streaming:
+                        start("200 OK", [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
+                        yield bytes(check.buffer)
+                    completed = True
+                    return
+            finally:
+                try:
+                    response.close()
+                finally:
+                    try:
+                        close_session()
+                    finally:
+                        self.budget.finish(rid, ("ok" if status == 200 else "failed") if completed else "uncertain")

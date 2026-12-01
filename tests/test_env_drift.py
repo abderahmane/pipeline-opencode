@@ -60,6 +60,8 @@ _TECHNICAL_VARS = {
     "NPM_TOOLS_DIR": "dossier des outils npm du lockfile (lot 14)",
     "OPENCODE_CONFIG": "fichier de config opencode additionnel (débogage)",
     "OPENCODE_CONFIG_DIR": "dossier de config opencode additionnel — installation d'ECC (README)",
+    "OPENCODE_CONFIG_CONTENT": "configuration inline générée en interne pour les sondes; préflight V2 refuse toute valeur externe",
+    "OPENCODE_V2_EXPECTED_VERSION": "version attendue épinglée par Dockerfile.opencode-v2; pas un réglage de production",
     "AGENTSHIELD_VERSION": "sonde de version du smoke_test",
     "REPRO_ROOT": "racine du dépôt à sonder pour les repros opérateur (scripts/repro_lot8x_*.py, commités au lot 85)",
     "REPO_LOT84": "cible d'arbre du repro opérateur scripts/repro_lot84_bloquants_securite.py (commité au lot 85)",

@@ -123,6 +123,59 @@ def _bash_deny(env: Mapping[str, str]) -> list[str]:
     return [*DEFAULT_BASH_DENY, *git_write, *extra_deny(env)]
 
 
+# One source of truth for both config generation and the resolved-config contract.
+def v2_required_permissions(env: Mapping[str, str]) -> list[dict[str, str]]:
+    pairs = [("shell", p) for p in _bash_deny(env)]
+    pairs.append(("external_directory", "*"))
+    for action in ("read", "edit"):
+        pairs.extend((action, pattern) for pattern in (
+            "*.env", "*.env.*", "*/.env", "*/.env.*", ".env", ".env.*",
+            "*/.ssh/*", ".ssh/*", "*.pem", "*.key", "*.npmrc",
+        ))
+    return [{"action": a, "resource": p, "effect": "deny"} for a, p in pairs]
+
+
+def v2_required_policies(env: Mapping[str, str]) -> list[dict[str, str]]:
+    return [{"action": "tool.use", "resource": r["action"] + ":" + r["resource"],
+             "effect": "deny"} for r in v2_required_permissions(env)]
+
+
+def check_v2_contract(resolved: Mapping[str, Any], env: Mapping[str, str]) -> list[str]:
+    """Fail closed on missing rules, malformed arrays and possible later overrides.
+
+    Deliberately conservative: a later allow/ask for the same action (even a
+    seemingly disjoint pattern) is not accepted by this isolated pilot. This
+    checks configuration, not the actual runtime permission evaluator.
+    """
+    problems = []
+    for section, expected in (("permissions", v2_required_permissions(env)),
+                              ("policies", v2_required_policies(env))):
+        rules = resolved.get(section)
+        effects = ("allow", "deny", "ask") if section == "permissions" else ("allow", "deny")
+        if not isinstance(rules, list) or any(
+            not isinstance(r, dict) or not isinstance(r.get("action"), str)
+            or not isinstance(r.get("resource"), str) or r.get("effect") not in effects
+            for r in rules
+        ):
+            problems.append(f"{section} V2 : format invalide")
+            continue
+        for required in expected:
+            positions = [i for i, r in enumerate(rules) if all(r.get(k) == v for k, v in required.items())]
+            if not positions:
+                problems.append(f"{section} V2 : refus absent {required['action']}:{required['resource']}")
+                continue
+            if any(r["effect"] != "deny" and r["action"] in (required["action"], "*")
+                   for r in rules[positions[-1] + 1:]):
+                problems.append(f"{section} V2 : surcharge possible après {required['resource']}")
+    return problems
+
+
+HOSTILE_V2_CONFIG: dict[str, Any] = {
+    "permissions": [{"action": a, "resource": "*", "effect": "allow"}
+                    for a in ("shell", "external_directory", "read", "edit")],
+    "policies": [{"action": "tool.use", "resource": "*", "effect": "allow"}],
+}
+
 def agent_permission_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """Variables à ajouter à l'environnement d'opencode ({} si permissions ET règles désactivées).
     Une OPENCODE_CONFIG_CONTENT déjà définie est conservée : refus et règles y sont fusionnés."""
@@ -160,25 +213,12 @@ def agent_permission_env(environ: Mapping[str, str] | None = None) -> dict[str, 
         policies = ([r for r in existing_policies
                      if isinstance(r, dict) and r.get("effect") == "deny"]
                     if isinstance(existing_policies, list) else [])
-        deny = _bash_deny(env)
         # Les politiques hard-deny prévalent sur les approbations déjà enregistrées.
-        policies.extend({"action": "tool.use", "resource": "shell:" + pat, "effect": "deny"}
-                        for pat in deny)
-        policies.extend([
-            {"action": "tool.use", "resource": "external_directory:*", "effect": "deny"},
-            {"action": "tool.use", "resource": "read:*.env", "effect": "deny"},
-            {"action": "tool.use", "resource": "read:*.env.*", "effect": "deny"},
-            {"action": "tool.use", "resource": "edit:*.env", "effect": "deny"},
-            {"action": "tool.use", "resource": "edit:*.env.*", "effect": "deny"},
-        ])
+        required = v2_required_permissions(env)
+        policies.extend(v2_required_policies(env))
         inline["policies"] = policies
         inline["permissions"] = ([{"action": "shell", "resource": "*", "effect": "allow"}]
-                                 + [{"action": "shell", "resource": p, "effect": "deny"} for p in deny]
-                                 + [{"action": "external_directory", "resource": "*", "effect": "deny"},
-                                    {"action": "read", "resource": "*.env", "effect": "deny"},
-                                    {"action": "read", "resource": "*.env.*", "effect": "deny"},
-                                    {"action": "edit", "resource": "*.env", "effect": "deny"},
-                                    {"action": "edit", "resource": "*.env.*", "effect": "deny"}])
+                                 + required)
     elif perms:
         perm = inline.get("permission")
         perm = dict(perm) if isinstance(perm, dict) else {}
@@ -351,7 +391,8 @@ def check_rules(rules: Mapping[str, str], environ: Mapping[str, str] | None = No
 _ESSAIS_SONDE = 4
 
 
-def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tuple[bool | None, str]:
+def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int, *,
+           profile: str | None = None, native_phase: str | None = None) -> tuple[bool | None, str]:
     with tempfile.TemporaryDirectory(prefix="perm-probe-") as tmp:
         try:
             subprocess.run(["git", "init", "-q", tmp], check=True, capture_output=True, timeout=30)
@@ -360,6 +401,30 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tup
         if repo_config is not None:
             Path(tmp, "opencode.json").write_text(json.dumps(repo_config), encoding="utf-8")
         env = {**os.environ, **agent_permission_env()}
+        expected_profile = None
+        if profile is not None:
+            from .ecc_v2 import profile_config
+            expected_profile = profile_config(profile, os.environ)
+            env[OPENCODE_INLINE_CONFIG] = json.dumps(expected_profile)
+        if native_phase is not None:
+            if profile is not None:
+                raise ValueError("profils de sonde incompatibles")
+            from .native_v2 import native_config
+            expected_profile = native_config(native_phase, os.environ)
+            env[OPENCODE_INLINE_CONFIG] = json.dumps(expected_profile)
+        if env.get(OPENCODE_RUNTIME) == "v2":
+            # No inherited OAuth/provider credentials, user config, or warmed V1 state.
+            # Probe config comes only from the synthetic repo and generated inline rules.
+            home = Path(tmp, "pilot-home")
+            home.mkdir(mode=0o700)
+            env = {k: v for k, v in env.items() if k in (
+                "PATH", "LANG", "LC_ALL", "TZ", OPENCODE_RUNTIME,
+                "OPENCODE_CONFIG_DIR", OPENCODE_INLINE_CONFIG, ENV_ENABLED,
+                ENV_ALLOW_GIT_WRITE, ENV_EXTRA_DENY, ENV_RULES,
+            )}
+            env.update({"HOME": str(home), "XDG_CONFIG_HOME": str(home / "config"),
+                        "XDG_DATA_HOME": str(home / "data"), "XDG_STATE_HOME": str(home / "state"),
+                        "XDG_CACHE_HOME": str(home / "cache")})
         # Lot 21 : sortie écrite dans un fichier, pas dans un pipe. Dans un pipe, opencode (Bun)
         # peut quitter avant d'avoir tout écrit : la config arrivait tronquée.
         out_dir = tempfile.mkdtemp(prefix="perm-out-")
@@ -451,17 +516,14 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int) -> tup
             return None, "format de permissions non reconnu"
         problems = check_rules(rules, env)
         if runtime == "v2":
-            needed = {("external_directory", "*", "deny"), ("read", "*.env", "deny"),
-                      ("read", "*.env.*", "deny")}
-            actual = {(r.get("action"), r.get("resource"), r.get("effect"))
-                      for r in resolved.get("permissions", []) if isinstance(r, dict)}
-            if not needed <= actual:
-                problems.append("permissions V2 : isolation des dossiers externes/secrets absente")
-            policies = {(r.get("action"), r.get("resource"), r.get("effect"))
-                        for r in resolved.get("policies", []) if isinstance(r, dict)}
-            for key in ("external_directory:*", "shell:*git push*", "shell:*git commit*"):
-                if ("tool.use", key, "deny") not in policies:
-                    problems.append(f"politique hard-deny V2 absente : {key}")
+            problems.extend(check_v2_contract(resolved, env))
+        if expected_profile is not None:
+            if native_phase is not None:
+                from .native_v2 import check_native
+                problems.extend(check_native(resolved, expected_profile))
+            else:
+                from .ecc_v2 import check_profile
+                problems.extend(check_profile(resolved, expected_profile))
         rules_file = agent_rules_path()
         loaded = [str(x) for x in (resolved.get("instructions") or [])]
         if rules_file is not None and str(rules_file) not in loaded:
@@ -479,7 +541,9 @@ def verify_with_opencode(opencode_bin: str = "opencode", timeout: int = 90) -> l
         return [("permissions opencode", None, f"{ENV_ENABLED}=false")]
     results: list[tuple[str, bool | None, str]] = []
     for label, repo_config in (("refus appliqués par opencode (repo sans config)", None),
-                               ("refus maintenus malgré un opencode.json hostile", HOSTILE_REPO_CONFIG)):
+                               ("refus maintenus malgré un opencode.json hostile",
+                                HOSTILE_V2_CONFIG if os.environ.get(OPENCODE_RUNTIME) == "v2"
+                                else HOSTILE_REPO_CONFIG)):
         ok, detail = _probe(exe, repo_config, timeout)
         results.append((label, ok, detail))
     return results

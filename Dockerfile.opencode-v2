@@ -1,25 +1,31 @@
-# Pilote OpenCode V2 ISOLE. Base locale V1 deja construite, jamais remplacee.
-# La couche npm V2 necessite des archives en cache ou un acces au registre AU MOMENT du build.
-# Ce fichier n'est utilise ni par `make build` ni par la CI de production.
+# Pilote V2 isolé. L'image V1 et ses cibles historiques restent inchangées.
 ARG BASE_IMAGE=opencode-pipeline:latest
 FROM ${BASE_IMAGE}
 USER root
 ARG OPENCODE_V2_VERSION=2.3.0
-RUN mkdir -p /opt/opencode-v2 \
- && npm install --prefix /opt/opencode-v2 --omit=dev --ignore-scripts --no-audit --no-fund --save-exact "@opencode/cli@${OPENCODE_V2_VERSION}" \
- && npm rebuild --prefix /opt/opencode-v2 @opencode/cli --foreground-scripts \
+WORKDIR /opt/opencode-v2
+# COPY échoue volontairement tant qu'un lock réel n'a pas été généré et revu.
+COPY docker/npm-tools-v2/package.json docker/npm-tools-v2/package-lock.json docker/npm-tools-v2/check-lock.py ./
+RUN python3 check-lock.py . \
+ && test "$(node -p 'require("./package.json").dependencies["@opencode/cli"]')" = "${OPENCODE_V2_VERSION}" \
+ && npm ci --omit=dev --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+# Les éventuels scripts de lancement ne peuvent pas télécharger du code supplémentaire.
+RUN --network=none npm rebuild @opencode/cli --foreground-scripts \
  && test -x /opt/opencode-v2/node_modules/.bin/opencode \
  && ln -sfn /opt/opencode-v2/node_modules/.bin/opencode /usr/local/bin/opencode \
- && opencode --version | grep -F "${OPENCODE_V2_VERSION}"
-# Ne PAS charger /opt/ecc/opencode (ECC 2.2.3 est un plugin V1 incompatible).
-# Les authentifications V1 et V2 ne sont pas partagees par ce pilote.
+ && test "$(opencode --version)" = "${OPENCODE_V2_VERSION}" \
+ && touch /opt/opencode-v2/PILOT_ONLY
 ENV OPENCODE_RUNTIME=v2 \
     OPENCODE_CONFIG_DIR=/opt/opencode-v2-config \
     AGENT_PERMISSIONS_ENABLED=true \
-    AGENT_ALLOW_GIT_WRITE=false
+    AGENT_ALLOW_GIT_WRITE=false \
+    OPENCODE_V2_EXPECTED_VERSION=${OPENCODE_V2_VERSION}
 RUN mkdir -p /opt/opencode-v2-config \
- && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n' > /opt/opencode-v2-config/.gitignore
-COPY opencode_pipeline/agent_permissions.py /app/opencode_pipeline/agent_permissions.py
-COPY opencode_pipeline/opencode_v2_preflight.py /app/opencode_pipeline/opencode_v2_preflight.py
+ && printf '{}\n' > /opt/opencode-v2-config/opencode.json
+WORKDIR /app
+COPY main.py /app/main.py
+COPY opencode_pipeline/agent_permissions.py opencode_pipeline/ecc_v2.py opencode_pipeline/native_v2.py opencode_pipeline/v2_budget.py opencode_pipeline/v2_gateway.py opencode_pipeline/validation_v2.py opencode_pipeline/opencode_v2_preflight.py opencode_pipeline/runtime_guard.py opencode_pipeline/agent_server.py opencode_pipeline/opencode_runner.py /app/opencode_pipeline/
 USER node
-# Le smoke est volontairement au RUNTIME, pas au build : pas de modele ni d'ECC a appeler.
+# Ne jamais hériter de CMD main.py de la V1.
+ENTRYPOINT ["tini", "--", "python3", "-m", "opencode_pipeline.opencode_v2_preflight"]
+CMD []

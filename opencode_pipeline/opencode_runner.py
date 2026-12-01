@@ -33,6 +33,7 @@ from .hardening import (
     untrusted_env,
 )
 from .procgroup import run_in_process_group
+from .runtime_guard import require_v1
 
 if TYPE_CHECKING:  # lot 69 : annotation seule — model_fallback importe ce module
     from .model_fallback import FallbackPolicy
@@ -662,6 +663,11 @@ def run_task(
     (pipeline) le transmet à ses journaux sans changer le contrat de retour
     (exit_code, output) — output reste la fin PURE du log de l'IA (jamais
     augmentée d'aucune annotation, la classification pipeline en dépend)."""
+    try:
+        require_v1()
+        require_v1({**os.environ, **dict(extra_env or {})})
+    except RuntimeError as exc:
+        return 126, str(exc)
     maximum, return_maximum = output_limits()
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # permissions opencode (refus des commandes dangereuses) avant extra_env : voir agent_permissions

@@ -277,14 +277,27 @@ version-check:
 # Surtout : aucune tache de pipeline n'est lancée tant que les plugins ECC V1 ne sont pas portés.
 OPENCODE_V2_IMAGE ?= opencode-pipeline-v2-experimental
 OPENCODE_V2_VERSION ?= 2.3.0
-.PHONY: opencode-v2-build opencode-v2-smoke opencode-v2-test
-opencode-v2-build:
+.PHONY: opencode-v2-lock opencode-v2-lock-check opencode-v2-build opencode-v2-smoke opencode-v2-test opencode-v2-recipe
+opencode-v2-lock:
+	cd docker/npm-tools-v2 && npm install --package-lock-only --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+	$(MAKE) opencode-v2-lock-check
+
+opencode-v2-lock-check:
+	python3 docker/npm-tools-v2/check-lock.py
+
+opencode-v2-build: opencode-v2-lock-check
+	@test "$(OPENCODE_V2_IMAGE)" != "$(IMAGE)" && test "$(OPENCODE_V2_IMAGE)" != "$(IMAGE):latest" || { echo 'Refus : tag V2 identique a V1' >&2; exit 1; }
 	@docker image inspect $(IMAGE) >/dev/null || { echo 'Image V1 absente : construire V1 separement' >&2; exit 1; }
-	DOCKER_BUILDKIT=1 docker build --pull=false -f Dockerfile.opencode-v2 --build-arg BASE_IMAGE=$(IMAGE) --build-arg OPENCODE_V2_VERSION=$(OPENCODE_V2_VERSION) -t $(OPENCODE_V2_IMAGE) .
+	DOCKER_BUILDKIT=1 docker build --pull=false -f Dockerfile.opencode-v2 --build-arg BASE_IMAGE=$(IMAGE) --build-arg OPENCODE_V2_VERSION=$(OPENCODE_V2_VERSION) --label "pipeline.v2.revision=$$(if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then git rev-parse HEAD; else echo uncommitted; fi)" --label "pipeline.v2.lock-sha256=$$(python3 -c 'import hashlib; print(hashlib.sha256(open("docker/npm-tools-v2/package-lock.json","rb").read()).hexdigest())')" -t $(OPENCODE_V2_IMAGE) .
 
 opencode-v2-smoke:
 	@docker image inspect $(OPENCODE_V2_IMAGE) >/dev/null || { echo 'Image V2 absente : make opencode-v2-build' >&2; exit 1; }
-	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE) python3 -m opencode_pipeline.opencode_v2_preflight
+	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE)
 
 opencode-v2-test:
-	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py
+	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py
+
+# Report path must be new, preferably outside the source checkout.
+opencode-v2-recipe:
+	@test -n "$(V2_REPORT)" || { echo 'V2_REPORT required' >&2; exit 1; }
+	python3 scripts/v2_recipe.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --report "$(V2_REPORT)"

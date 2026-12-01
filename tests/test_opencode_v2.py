@@ -60,7 +60,8 @@ def test_v2_requires_isolated_image_and_does_not_replace_v1():
     df = (ROOT / "Dockerfile.opencode-v2").read_text()
     make = (ROOT / "Makefile").read_text()
     assert "ARG BASE_IMAGE=opencode-pipeline:latest" in df
-    assert "@opencode/cli@${OPENCODE_V2_VERSION}" in df
+    assert "npm ci" in df and "package-lock.json" in df
+    assert "PILOT_ONLY" in df and "CMD []" in df
     assert "ENV OPENCODE_RUNTIME=v2" in df
     assert "OPENCODE_CONFIG_DIR=/opt/opencode-v2-config" in df
     assert "ecc-install" not in df
@@ -103,3 +104,120 @@ def test_v2_probe_rejects_missing_hard_policies(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCODE_RUNTIME", "v2")
     results = ap.verify_with_opencode(opencode_bin=str(fake), timeout=5)
     assert all(ok is False for _, ok, _ in results)
+
+
+@pytest.mark.parametrize('section', ['permissions', 'policies'])
+def test_every_required_deny_is_checked(section):
+    env = {'OPENCODE_RUNTIME': 'v2', 'AGENT_BASH_DENY': 'docker *'}
+    cfg = v2_config({'AGENT_BASH_DENY': 'docker *'})
+    required = (ap.v2_required_permissions(env) if section == 'permissions'
+                else ap.v2_required_policies(env))
+    assert ap.check_v2_contract(cfg, env) == []
+    for deny in required:
+        bad = {**cfg, section: [r for r in cfg[section] if r != deny]}
+        assert ap.check_v2_contract(bad, env), deny
+
+
+@pytest.mark.parametrize('section,action,resource', [
+    ('permissions', 'edit', '*'), ('permissions', 'read', '*.env'),
+    ('permissions', 'shell', '*'), ('policies', 'tool.use', '*'),
+    ('policies', 'tool.use', 'edit:*.env'),
+])
+def test_later_allow_is_refused(section, action, resource):
+    cfg = v2_config()
+    cfg[section].append({'action': action, 'resource': resource, 'effect': 'allow'})
+    assert ap.check_v2_contract(cfg, {'OPENCODE_RUNTIME': 'v2'})
+
+
+@pytest.mark.parametrize('section,value', [('permissions', {}), ('policies', [None]),
+                                          ('policies', [{'action': [], 'resource': '*', 'effect': 'deny'}])])
+def test_bad_resolved_rules_refused(section, value):
+    cfg = v2_config()
+    cfg[section] = value
+    assert ap.check_v2_contract(cfg, {'OPENCODE_RUNTIME': 'v2'})
+
+
+def test_native_hostile_config_and_isolated_home(monkeypatch, tmp_path):
+    fake = tmp_path / 'fake-opencode'
+    fake.write_text('''#!/usr/bin/env python3
+import json, os, pathlib
+assert 'OPENAI_API_KEY' not in os.environ
+assert pathlib.Path(os.environ['HOME']).name == 'pilot-home'
+p = pathlib.Path('opencode.json')
+if p.exists():
+    hostile = json.loads(p.read_text())
+    assert 'permissions' in hostile and 'policies' in hostile
+    cfg = json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
+    cfg['policies'] += hostile['policies']
+    print(json.dumps(cfg))
+else:
+    print(os.environ['OPENCODE_CONFIG_CONTENT'])
+''')
+    fake.chmod(0o755)
+    monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-never-forward')
+    results = ap.verify_with_opencode(str(fake), timeout=5)
+    assert [ok for _, ok, _ in results] == [True, False], results
+
+
+def test_guard_cannot_be_disabled_by_environment(monkeypatch, tmp_path):
+    from opencode_pipeline import runtime_guard
+    marker = tmp_path / 'PILOT_ONLY'
+    monkeypatch.setattr(runtime_guard, 'PILOT_MARKER', marker)
+    runtime_guard.require_v1({})
+    with pytest.raises(RuntimeError):
+        runtime_guard.require_v1({'OPENCODE_RUNTIME': 'v2'})
+    marker.touch()
+    with pytest.raises(RuntimeError):
+        runtime_guard.require_v1({'OPENCODE_RUNTIME': 'v1'})
+
+
+def test_runner_refuses_v2_before_creating_logs(monkeypatch, tmp_path):
+    from opencode_pipeline.opencode_runner import run_task
+    monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
+    log = tmp_path / 'new' / 'log'
+    code, msg = run_task(tmp_path, 'test', 'test', 1, log)
+    assert code == 126 and 'pilote' in msg and not log.parent.exists()
+
+
+def test_preflight_refuses_wrong_exact_version(monkeypatch):
+    from subprocess import CompletedProcess
+    monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
+    monkeypatch.setenv('OPENCODE_CONFIG_DIR', '/opt/opencode-v2-config')
+    monkeypatch.setenv('OPENCODE_V2_EXPECTED_VERSION', '2.3.0')
+    monkeypatch.setattr(opencode_v2_preflight.subprocess, 'run',
+                        lambda *a, **kw: CompletedProcess(a, 0, '2.4.3\n', ''))
+    assert opencode_v2_preflight.main() == 1
+
+
+def test_lock_check_requires_real_lock(tmp_path):
+    import subprocess, sys
+    import base64
+    import shutil
+    validator = ROOT / 'docker/npm-tools-v2/check-lock.py'
+    manifest = ROOT / 'docker/npm-tools-v2/package.json'
+    shutil.copy(manifest, tmp_path)
+    def run():
+        return subprocess.run([sys.executable, str(validator), str(tmp_path)], capture_output=True)
+    assert run().returncode != 0
+    # Synthetic fixture, NOT a lockfile to use for installation.
+    lock = {'lockfileVersion': 3, 'packages': {
+        '': {'dependencies': {'@opencode/cli': '2.3.0'}},
+        'node_modules/@opencode/cli': {'version': '2.3.0',
+          'resolved': 'https://registry.npmjs.org/@opencode/cli/-/cli-2.3.0.tgz',
+          'integrity': 'sha512-' + base64.b64encode(bytes(64)).decode()}}}
+    path = tmp_path / 'package-lock.json'
+    path.write_text(json.dumps(lock))
+    assert run().returncode == 0
+    lock['packages']['node_modules/@opencode/cli']['integrity'] = 'sha512-fake'
+    path.write_text(json.dumps(lock))
+    assert run().returncode != 0
+
+
+def test_main_and_agent_server_refuse_pilot(monkeypatch):
+    import main
+    from opencode_pipeline import agent_server
+    monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
+    assert main.main() == 1
+    with pytest.raises(SystemExit, match='pilote'):
+        agent_server.main({'OPENCODE_RUNTIME': 'v2'})

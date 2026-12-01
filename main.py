@@ -57,6 +57,7 @@ from opencode_pipeline.local_delivery import LocalDelivery
 from opencode_pipeline.logging_setup import configure_logging
 from opencode_pipeline.output_redaction import redact_known
 from opencode_pipeline.pipeline import run_pipeline
+from opencode_pipeline.runtime_guard import require_v1
 from opencode_pipeline.resources import format_bytes
 from opencode_pipeline.startup_check import run_startup_checks
 from opencode_pipeline.task_file import TaskFileError, load_task_file
@@ -262,6 +263,11 @@ def _install_sigterm_handler() -> None:
 
 
 def main() -> int:
+    try:
+        require_v1()
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     args = parse_args()
 
     # LOG_LEVEL=DEBUG dans .env pour voir le détail complet (prompts envoyés à
