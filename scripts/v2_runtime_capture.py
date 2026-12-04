@@ -13,7 +13,10 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from v2_recipe import command, image_info, LOCK, smoke_args
+if __package__:
+    from .v2_recipe import command, image_info, LOCK, smoke_args
+else:  # CLI historique : python3 scripts/v2_runtime_capture.py
+    from v2_recipe import command, image_info, LOCK, smoke_args
 
 PROBES = ('--version', '--help', 'run --help', 'debug config --help')
 

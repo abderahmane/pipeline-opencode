@@ -1,10 +1,6 @@
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from v2_runtime_capture import check_identity, probe_args  # noqa: E402
+from scripts.v2_runtime_capture import check_identity, probe_args
 
 
 def sample():
