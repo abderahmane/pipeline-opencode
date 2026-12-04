@@ -17,7 +17,8 @@ class Response:
         self.closed = False
     def iter_content(self,chunk_size):
         yield from self.chunks
-    def close(self): self.closed = True
+    def close(self):
+        self.closed = True
 
 
 def make(tmp_path,statuses,limit=4):
@@ -27,7 +28,8 @@ def make(tmp_path,statuses,limit=4):
         calls.append(body['model'])
         assert key == 'upstream-key'
         status = statuses.pop(0)
-        if isinstance(status,Exception): raise status
+        if isinstance(status,Exception):
+            raise status
         r = Response(status)
         responses.append(r)
         return r,lambda:None

@@ -6,9 +6,9 @@ future isolated V2 runner; the pilot never executes `opencode run`.
 from __future__ import annotations
 
 import json
-from fnmatch import fnmatchcase
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any
 
 from . import agent_permissions as ap
@@ -52,6 +52,8 @@ def profile_config(role: str, env: Mapping[str, str]) -> dict[str, Any]:
     if env.get(ap.OPENCODE_INLINE_CONFIG):
         raise ValueError("configuration inline externe interdite")
     base = json.loads(ap.agent_permission_env(env)[ap.OPENCODE_INLINE_CONFIG])
+    if not isinstance(base, dict):
+        raise ValueError("configuration ECC V2 non structurée")
     allowed = ["read", "glob", "grep"] + (["shell", "edit"] if role == WRITER else [])
     denied = list(_BLOCKED) + (["shell", "edit"] if role == READONLY else [])
     # Last matching agent rule wins. Explicit allowlist, then secret/Git restrictions.

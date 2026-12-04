@@ -1,10 +1,11 @@
-# Lots 14–16 — recette préparatoire hors ligne
+# V2-L14/V2-L16 — recette préparatoire hors ligne
 
 Aucun chemin de production ne dépend de ces outils. Les données de prix et
-consommation réelles, les contrats OmniRoute, PA et n8n v14, la recette du vrai
-runtime et les benchmarks des lots précédents manquent toujours.
+consommation réelles, les contrats OmniRoute vérifiés, la recette du vrai
+runtime et les benchmarks des étapes précédentes manquent toujours. Le pack
+contient PA 0.6.4 et n8n V14, mais aucun contrat d'intégration validé.
 
-## 14 — Rapprochement de compteurs et estimation
+## V2-L14 — Rapprochement de compteurs et estimation
 
 `python -m benchmarks.cost_readiness --input EXPORT.json --out REPORT.json`
 
@@ -41,14 +42,14 @@ racine, puis intégrer un stockage transactionnel durable hors agents. Vérifier
 l'idempotence et la réservation des corrections externes avant création de
 l'issue, le crash avant/après émission, la migration sans perte de ledger et
 le rapprochement réel. Les quotas run/gateway restent indépendants. Le
-prototype SQLite du lot 11 n'est pas le ledger autoritatif de production.
+prototype SQLite du V2-L11 n'est pas le ledger autoritatif de production.
 
-## 15 — Étude uniquement
+## V2-L15 — Étude uniquement
 
-Voir `ADR_LOT15.md`. Les options B/C ne sont pas implémentées. Pas de test de
-faisabilité sur agents ou dépôt réel avant les benchmarks des lots 11 et 13.
+Voir `ADR_V2_L15.md`. Les options B/C ne sont pas implémentées. Pas de test de
+faisabilité sur agents ou dépôt réel avant les benchmarks des V2-L11 et V2-L13.
 
-## 16 — Inventaire de qualification, jamais une promotion
+## V2-L16 — Inventaire de qualification, jamais une promotion
 
 `python -m benchmarks.qualification_readiness --repo . --runtime v2 --out INVENTORY.json`
 
@@ -61,7 +62,7 @@ provenance distante. Ne pas utiliser sur un dépôt hostile en cours de mutation
 Le périmètre commun est conservateur : cible complète avec audits parallèles
 et parallélisme inter-dépôts. Si une fonctionnalité est abandonnée, la matrice
 manuelle de qualification doit enregistrer la décision et justifier les
-critères non applicables. V2 exige les pièces spécifiques du lot 9/10 ; V1 ne
+critères non applicables. V2 exige les pièces spécifiques du V2-L09/V2-L10 ; V1 ne
 les exige pas. Même si tout est fourni, le résultat reste `no-go`.
 
 Recette finale (à exécuter en environnement dédié, sans identifiants de
@@ -70,7 +71,7 @@ production) :
 1. Figer les commits, images par digest, lockfiles, exports n8n, contrats PA,
    politique et corpus ; vérifier signatures/provenance et scans disponibles.
 2. Rejouer toute la suite, documenter les échecs connus et corriger les
-   régressions. Capturer les vrais résultats du lot 9 si V2 est candidate.
+   régressions. Capturer les vrais résultats du V2-L09 si V2 est candidate.
 3. Exécuter PA -> n8n -> Python -> OpenCode -> MR de test -> relecture ; vérifier
    toutes les transitions, quotas racine, dépendances, doubles admissions,
    429, timeouts, pannes, reprise, injection, canaris, mutations tardives,

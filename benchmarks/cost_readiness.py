@@ -1,4 +1,4 @@
-"""Lot 14: offline reconciliation of operator-supplied normalized exports.
+"""V2-L14: offline reconciliation of operator-supplied normalized exports.
 
 Not an admission ledger or a gateway. No network, model calls, prices fetched,
 credentials, optimization decisions or production authority. Input records are
@@ -7,14 +7,14 @@ unverified declarations; a complete estimate is not a bill or a budget proof.
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from decimal import Decimal
 import hashlib
 import json
-from pathlib import Path
 import re
+from collections import defaultdict
+from decimal import Decimal
+from pathlib import Path
 
-from benchmarks.integration_readiness import checked_file, MAX_WORKFLOW
+from benchmarks.integration_readiness import MAX_WORKFLOW, checked_file
 
 ID = re.compile(r'[A-Za-z0-9_.:/@-]{1,200}\Z')
 PRICE = re.compile(r'(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?\Z')
@@ -22,48 +22,51 @@ STATUSES = {'reserved', 'sent', 'ok', 'failed', 'uncertain', 'cancelled'}
 TOKEN_FIELDS = ('input', 'output', 'cached_input')  # input excludes cached_input
 
 
-def require(condition, message):
+def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def ident(value):
-    require(type(value) is str and bool(ID.fullmatch(value)), 'invalid identifier')
+def ident(value: object) -> str:
+    if type(value) is not str or not ID.fullmatch(value):
+        raise ValueError('invalid identifier')
     return value
 
 
-def count(value):
-    require(type(value) is int and 0 <= value <= 10**12, 'invalid integer counter')
+def count(value: object) -> int:
+    if type(value) is not int or not 0 <= value <= 10**12:
+        raise ValueError('invalid integer counter')
     return value
 
 
-def fields(value, names):
+def fields(value: object, names: str) -> None:
     require(type(value) is dict and set(value) == set(names.split()), 'unexpected record schema')
 
 
-def root_key(value):
+def root_key(value: dict) -> tuple[str, str, str, int]:
     fields(value, 'forge instance project iid')
     iid = count(value['iid'])
     require(iid > 0, 'invalid issue number')
     return (ident(value['forge']), ident(value['instance']), ident(value['project']), iid)
 
 
-def amount(value):
-    require(type(value) is str and bool(PRICE.fullmatch(value)), 'invalid decimal price')
+def amount(value: object) -> int:
+    if type(value) is not str or not PRICE.fullmatch(value):
+        raise ValueError('invalid decimal price')
     return int(Decimal(value) * 1000000)  # microcurrency per million tokens
 
 
-def currency_text(pico):
+def currency_text(pico: int) -> str:
     whole, fractional = divmod(pico, 10**12)
     return f'{whole}.{fractional:012d}'
 
 
-def canonical_digest(value):
+def canonical_digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                     allow_nan=False).encode()).hexdigest()
 
 
-def reconcile(data):
+def reconcile(data: dict) -> dict:
     fields(data, 'schema currency price_source prices runs corrections attempts')
     require(type(data['schema']) is int and data['schema'] == 1, 'unknown schema')
     require(type(data['currency']) is str and bool(re.fullmatch('[A-Z]{3}', data['currency'])),
@@ -71,14 +74,15 @@ def reconcile(data):
     ident(data['price_source'])  # an operator reference, not proof of approval
     for name in ('prices', 'runs', 'corrections', 'attempts'):
         require(type(data[name]) is list and len(data[name]) <= 10000, 'invalid export list')
-    prices = {}
+    prices: dict[str, dict[str, int]] = {}
     for row in data['prices']:
         fields(row, 'model input output cached_input')
         model = ident(row['model'])
         require(model not in prices, 'duplicate model tariff')
         prices[model] = {k: amount(row[k]) for k in TOKEN_FIELDS}  # currency / million tokens
-    runs, corrections = {}, set()
-    totals = defaultdict(lambda: {'runs': 0, 'internal_corrections': 0, 'external_corrections': 0,
+    runs: dict[str, tuple[str, str, str, int]] = {}
+    corrections: set[tuple[tuple[str, str, str, int], str]] = set()
+    totals: defaultdict[tuple[str, str, str, int], dict[str, int]] = defaultdict(lambda: {'runs': 0, 'internal_corrections': 0, 'external_corrections': 0,
                                   'run_ms_sum': 0, 'attempts': 0, 'uncertain_or_active': 0,
                                   'unpriced_or_unknown_attempts': 0, 'known_usage_cost': 0})
     for row in data['runs']:
@@ -126,7 +130,7 @@ def reconcile(data):
     for root, total in sorted(totals.items()):
         known = total.pop('known_usage_cost')
         complete = (total['attempts'] > 0 and not total['unpriced_or_unknown_attempts'])
-        output.append({'root': dict(zip(('forge', 'instance', 'project', 'iid'), root)),
+        output.append({'root': dict(zip(('forge', 'instance', 'project', 'iid'), root, strict=True)),
                        **total, 'known_usage_subtotal': currency_text(known),
                        'declared_rows_estimate': currency_text(known) if complete else None,
                        'coverage_verified': False, 'billed_cost': None})
@@ -137,7 +141,7 @@ def reconcile(data):
             'warning': 'Declared rows only; hidden retries, missing runs, approval and invoice not verified.'}
 
 
-def no_duplicate_keys(pairs):
+def no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = {}
     for key, value in pairs:
         require(key not in result, 'duplicate JSON key')
@@ -145,20 +149,24 @@ def no_duplicate_keys(pairs):
     return result
 
 
-def load(path):
+def load(path: Path) -> object:
     checked_file(path, MAX_WORKFLOW)
     with path.open('rb') as stream:
         raw = stream.read(MAX_WORKFLOW + 1)
     require(len(raw) <= MAX_WORKFLOW, 'export too large')
-    return json.loads(raw, object_pairs_hook=no_duplicate_keys)
+    value: object = json.loads(raw, object_pairs_hook=no_duplicate_keys)
+    return value
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
-    report = reconcile(load(args.input))
+    data = load(args.input)
+    if not isinstance(data, dict):
+        raise ValueError('unexpected record schema')
+    report = reconcile(data)
     with args.out.open('x', encoding='utf-8') as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write('\n')

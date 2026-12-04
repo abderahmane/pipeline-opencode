@@ -16,12 +16,16 @@ en sont le filet — aucune de leurs assertions n'a été modifiée.
 """
 from __future__ import annotations
 
+import hashlib
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from benchmarks.parity.collect import check_criteria
+from benchmarks.parity.replay import replay
+from benchmarks.parity.v1_evidence import extract_history, verify_start
 from opencode_pipeline.autocorrect import AutocorrectOutcome
 from opencode_pipeline.config import Config, RepoConfig
 from opencode_pipeline.git_ops import CmdResult
@@ -304,6 +308,28 @@ def test_task_file_livraison_locale_bout_en_bout(config, tmp_path):
     subprocess.run(["git", "clone", "-q", "-b", "main", str(repo_dir), str(clone)],
                    check=True, capture_output=True)
     subprocess.run(["git", "apply", "--check", str(patch_file)], cwd=clone, check=True, capture_output=True)
+
+    # V2-L10A: observe the real engine's local history, then independently
+    # replay its actual patch in this disposable test clone. Agent and test
+    # execution remain doubles; this is not a runtime/security qualification.
+    evidence = extract_history(config.state_root, task_id, "todo-backend", outcome["run_id"])
+    assert evidence["pipeline_run_id"] == outcome["run_id"]
+    assert evidence["T1_seconds"] >= 0
+    assert evidence["T2_seconds"] is None and evidence["T3_seconds"] is None
+    assert evidence["patch_name"] == patch_file.name
+    assert evidence["independent_acceptance"] is None
+    base = subprocess.run(["git", "rev-parse", "main"], cwd=repo_dir,
+                          check=True, capture_output=True, text=True).stdout.strip()
+    assert verify_start(clone, base) == base
+    criterion = {"acceptance": [{"path": "src/app.py", "sha256": hashlib.sha256(b"v2\n").hexdigest()}]}
+    assert not check_criteria(criterion, clone)
+    independent = replay(clone, {**criterion, "commit": base}, patch_file.parent,
+                         patch_name=patch_file.name)
+    assert independent["criteria_passed"] is True
+    assert independent["functional_tests_executed"] is False
+    assert verify_start(clone, base) == base
+    subprocess.run(["git", "apply", str(patch_file)], cwd=clone, check=True, capture_output=True)
+    assert check_criteria(criterion, clone)
 
 
 def test_rapport_ecrit_meme_si_run_echoue(tmp_path, monkeypatch):

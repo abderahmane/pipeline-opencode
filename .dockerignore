@@ -53,6 +53,7 @@ tests/README.md
 
 # --- Scripts utilisés en local uniquement, pas dans l'image ---------------
 scripts/
+benchmarks/
 
 # --- Données locales éventuelles (ne devraient jamais être ici, mais) ----
 data/

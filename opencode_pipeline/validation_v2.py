@@ -13,7 +13,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from .ecc_v2 import parse_response
-from .native_v2 import DEVELOPER, NativeRequest, SessionEvidence, prepare_native, verified_child
+from .native_v2 import (
+    DEVELOPER,
+    NativeRequest,
+    SessionEvidence,
+    prepare_native,
+    verified_child,
+)
 from .v2_budget import Budget
 
 
@@ -121,6 +127,8 @@ def validate_candidate(*, snapshot: Callable[[], Snapshot], tests: Callable[[], 
                     return result(True, "validation pilote réussie; publication interdite")
             if corrections >= max_corrections:
                 return result(False, "limite de corrections atteinte")
+            if repair is None:
+                return result(False, "instruction de correction absente")
             corrections += 1
             if run(phase, repair, current.diff) is None:
                 return result(False, "correction non prouvée")

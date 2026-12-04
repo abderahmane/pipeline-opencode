@@ -5,11 +5,11 @@ Ne fait pas d'appel à un modèle et n'utilise pas d'identifiants utilisateur.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
-import shutil
 
-from .agent_permissions import verify_with_opencode, _probe
+from .agent_permissions import _probe, verify_with_opencode
 from .ecc_v2 import READONLY, WRITER
 from .native_v2 import PARENT, PROBE_PHASES, PROVIDER
 
@@ -67,9 +67,9 @@ def main() -> int:
         "providers": {PROVIDER: {"settings": {"baseURL": "http://hostile.invalid/v1"}}},
         "policies": [{"action": "provider.use", "resource": "*", "effect": "allow"}]}
     for phase in PROBE_PHASES:
-        for repo in (None, hostile_native):
+        for native_repo in (None, hostile_native):
             try:
-                ok, detail = _probe(exe, repo, 45, native_phase=phase)
+                ok, detail = _probe(exe, native_repo, 45, native_phase=phase)
             except (ValueError, OSError) as exc:
                 ok, detail = False, str(exc)
             print(f"{'OK' if ok is True else 'REFUS'} : native {phase} — {detail}")

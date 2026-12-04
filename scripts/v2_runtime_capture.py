@@ -9,14 +9,18 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
+import sys
 import uuid
+from pathlib import Path
 
 if __package__:
-    from .v2_recipe import command, image_info, LOCK, smoke_args
+    from scripts.safe_git import ArchiveWithoutGit
+    from scripts.v2_recipe import LOCK, command, image_info, smoke_args
 else:  # CLI historique : python3 scripts/v2_runtime_capture.py
-    from v2_recipe import command, image_info, LOCK, smoke_args
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.safe_git import ArchiveWithoutGit
+    from scripts.v2_recipe import LOCK, command, image_info, smoke_args
 
 PROBES = ('--version', '--help', 'run --help', 'debug config --help')
 
@@ -70,7 +74,8 @@ def main() -> int:
     args = p.parse_args()
     # O_EXCL: no overwrite, private from creation. Report is diagnostic only.
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    result = {'schema': 1, 'production_ready': False, 'complete': False, 'probes': []}
+    observations: list[dict] = []
+    result: dict = {'schema': 1, 'production_ready': False, 'complete': False, 'probes': observations}
     try:
         if command('git', 'status', '--porcelain', '--untracked-files=all'):
             raise ValueError('clean reviewed checkout required; keep output outside repo')
@@ -82,7 +87,7 @@ def main() -> int:
         version = json.loads((LOCK.parent / 'package.json').read_text())['dependencies']['@opencode/cli']
         for probe in PROBES:
             observation = capture(image['Id'], probe)
-            result['probes'].append(observation)
+            observations.append(observation)
             if observation['exit'] != 0:
                 raise RuntimeError('CLI probe failed')
             if probe == '--version' and observation['stdout'].strip() != version:
@@ -90,6 +95,9 @@ def main() -> int:
         result['complete'] = True
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         result['failure_type'] = type(exc).__name__
+        print(f'Capture refused: {type(exc).__name__}', file=sys.stderr)
+        if isinstance(exc, ArchiveWithoutGit):
+            print('No .git: clone or initialize a clean reviewed checkout before V2 recipe', file=sys.stderr)
     finally:
         with os.fdopen(fd, 'w', encoding='utf-8') as out:
             json.dump(result, out, indent=2, ensure_ascii=False)

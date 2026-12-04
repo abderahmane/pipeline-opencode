@@ -1,4 +1,4 @@
-"""Lots 12/13: read-only source provenance and concurrency inventory.
+"""V2-L12/V2-L13: read-only source provenance and concurrency inventory.
 
 This does not parse an issue contract, deploy n8n, admit a job or remove a lock.
 Presence of source artifacts is not proof of compatibility or authorization.
@@ -25,7 +25,7 @@ ANCHORS = {
 }
 
 
-def checked_file(path: Path, maximum: int):
+def checked_file(path: Path, maximum: int) -> int:
     # These are operator-selected local files, never paths supplied by an issue.
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= maximum:
@@ -33,7 +33,7 @@ def checked_file(path: Path, maximum: int):
     return info.st_size
 
 
-def artifact(path: Path, maximum: int, kind: str):
+def artifact(path: Path, maximum: int, kind: str) -> dict:
     size = checked_file(path, maximum)
     h = hashlib.sha256()
     total = 0
@@ -48,7 +48,7 @@ def artifact(path: Path, maximum: int, kind: str):
     return {'kind': kind, 'size': total, 'sha256': h.hexdigest()}
 
 
-def source_inputs(pa: Path | None, workflows: list[Path]):
+def source_inputs(pa: Path | None, workflows: list[Path]) -> dict:
     """Fingerprint supplied archives only; never extract archives or emit raw JSON."""
     files = []
     if pa is not None:
@@ -78,8 +78,8 @@ def source_inputs(pa: Path | None, workflows: list[Path]):
             'state': 'blocked_missing_sources' if missing else 'manual_source_review_required'}
 
 
-def inventory(repo: Path):
-    findings = []
+def inventory(repo: Path) -> list[dict]:
+    findings: list[dict] = []
     for relative, anchors in ANCHORS.items():
         path = repo / relative
         try:
@@ -98,15 +98,15 @@ def inventory(repo: Path):
     return findings
 
 
-def report(repo: Path, pa: Path | None = None, workflows: list[Path] | None = None):
-    return {'schema': 1, 'mode': 'read-only-preparation', 'production_ready': False,
-            'lot12': source_inputs(pa, workflows or []),
-            'lot13': {'state': 'blocked_until_lot12_validated', 'concurrency_enabled': False,
+def report(repo: Path, pa: Path | None = None, workflows: list[Path] | None = None) -> dict:
+    return {'schema': 2, 'mode': 'read-only-preparation', 'production_ready': False,
+            'v2_l12': source_inputs(pa, workflows or []),
+            'v2_l13': {'state': 'blocked_until_lot12_validated', 'concurrency_enabled': False,
                       'inventory': inventory(repo),
                       'warning': 'Static anchors only; absence is not proof of independence.'}}
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--pa', type=Path)

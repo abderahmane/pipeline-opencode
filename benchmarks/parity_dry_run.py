@@ -7,6 +7,7 @@ import json
 import random
 import re
 import statistics
+from collections.abc import Iterable
 from pathlib import Path
 
 ARMS = ('v1', 'v2')
@@ -14,12 +15,12 @@ HEX = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?\Z')
 ID = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
 
 
-def digest(value):
+def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                      allow_nan=False).encode()).hexdigest()
 
 
-def plan(corpus, seed, repetitions):
+def plan(corpus: list[dict[str, str]], seed: int, repetitions: int) -> dict:
     if type(seed) is not int or type(repetitions) is not int or not 5 <= repetitions <= 100:
         raise ValueError('integer seed and 5–100 repetitions required')
     if not isinstance(corpus, list) or not 1 <= len(corpus) <= 100:
@@ -48,20 +49,21 @@ def plan(corpus, seed, repetitions):
     return {**manifest, 'sha256': digest(manifest)}
 
 
-def verify(manifest, corpus):
+def verify(manifest: dict, corpus: list[dict[str, str]]) -> None:
     expected = plan(corpus, manifest['seed'], manifest['repetitions'])
     if manifest != expected:
         raise ValueError('manifest or corpus changed')
 
 
-def rehearsal(manifest, corpus, previous=(), fail_ids=()):
+def rehearsal(manifest: dict, corpus: list[dict[str, str]], previous: Iterable[dict] = (),
+              fail_ids: Iterable[str] = ()) -> list[dict]:
     """Resume a deterministic fixture rehearsal, never a real benchmark."""
     verify(manifest, corpus)
     ids = {r['id'] for r in manifest['runs']}
     failed = set(fail_ids)
     if not failed <= ids:
         raise ValueError('unknown failure ID')
-    def fixture(run):
+    def fixture(run: dict) -> dict:
         return {**run, 'manifest_sha256': manifest['sha256'], 'synthetic': True,
                 'status': 'failed' if run['id'] in failed else 'ok',
                 'T1_seconds': 10 + int(digest(run)[:4], 16) % 21,
@@ -76,7 +78,8 @@ def rehearsal(manifest, corpus, previous=(), fail_ids=()):
     return list(expected.values())
 
 
-def report(manifest, corpus, rows, fail_ids=()):
+def report(manifest: dict, corpus: list[dict[str, str]], rows: list[dict],
+           fail_ids: Iterable[str] = ()) -> dict:
     expected = rehearsal(manifest, corpus, rows, fail_ids)
     if len(rows) != len(expected):
         raise ValueError('incomplete campaign')
@@ -88,7 +91,7 @@ def report(manifest, corpus, rows, fail_ids=()):
         arms[arm] = {'runs': len(selected), 'successes': sum(r['status'] == 'ok' for r in selected),
                      'failures': sum(r['status'] != 'ok' for r in selected),
                      'T1_median_seconds': statistics.median(times), 'T1_IQR_seconds': q[2]-q[0]}
-    pairs = {}
+    pairs: dict[tuple[str, int], dict[str, int]] = {}
     for row in rows:
         pairs.setdefault((row['task'], row['repetition']), {})[row['arm']] = row['T1_seconds']
     return {'manifest_sha256': manifest['sha256'], 'synthetic': True, 'arms': arms,
@@ -97,7 +100,7 @@ def report(manifest, corpus, rows, fail_ids=()):
             'production_ready': False}
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--corpus', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)

@@ -1,6 +1,6 @@
-from pathlib import Path
 import importlib.util
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -24,26 +24,32 @@ def test_recipe_never_approves_production(monkeypatch,tmp_path,mode):
     import hashlib
     revision = 'c'*40
     labels = {'pipeline.v2.revision':revision, 'pipeline.v2.lock-sha256':hashlib.sha256(lock.read_bytes()).hexdigest()}
-    if mode=='label': labels['pipeline.v2.revision']='different'
+    if mode=='label':
+        labels['pipeline.v2.revision']='different'
     def info(tag):
         return {'Id':'sha256:'+('a' if tag=='v2' or mode=='same' else 'b')*64,
                 'Config':{'Labels':labels,'Entrypoint':[] if mode=='entrypoint' else ['tini','--','python3','-m','opencode_pipeline.opencode_v2_preflight'],'Cmd':[]}}
     monkeypatch.setattr(r,'image_info',info)
     def command(*args):
-        if args[:2]==('git','rev-parse'): return revision
-        if args[:2]==('git','status'): return ' M file' if mode=='dirty' else ''
-        if args[:2]==('docker','ps'): return container_name[0] if mode=='leftover' else ''
+        if args[:2]==('git','rev-parse'):
+            return revision
+        if args[:2]==('git','status'):
+            return ' M file' if mode=='dirty' else ''
+        if args[:2]==('docker','ps'):
+            return container_name[0] if mode=='leftover' else ''
         return ''
     monkeypatch.setattr(r,'command',command)
     container_name=[]
     def run(args,**kw):
         if args[:2]==('docker','run'):
             container_name.append(args[args.index('--name')+1])
-            if mode=='timeout': raise subprocess.TimeoutExpired(args,600)
+            if mode=='timeout':
+                raise subprocess.TimeoutExpired(args,600)
         return subprocess.CompletedProcess(args, 1 if mode=='fail' else 0)
     monkeypatch.setattr(r.subprocess,'run',run)
     if mode in ('dirty','same','label','entrypoint','leftover'):
-        with pytest.raises((ValueError,RuntimeError)): r.recipe('v2','v1')
+        with pytest.raises((ValueError,RuntimeError)):
+            r.recipe('v2','v1')
     else:
         report = r.recipe('v2','v1')
         assert report['production_ready'] is False and report['remaining']

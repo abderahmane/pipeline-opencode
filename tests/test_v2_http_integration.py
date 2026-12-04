@@ -1,8 +1,8 @@
 """Real loopback HTTP, no Docker, provider, external network or credentials."""
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from wsgiref.simple_server import make_server
 
 import pytest
@@ -35,9 +35,14 @@ def test_http_roundtrip(monkeypatch,tmp_path,mode,expected):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             calls.append((body['model'], self.headers['Authorization']))
             if mode == 'ok' and len(calls) == 1:
-                self.send_response(429); self.end_headers(); return
+                self.send_response(429)
+                self.end_headers()
+                return
             if mode == 'redirect':
-                self.send_response(302); self.send_header('Location','/forbidden'); self.end_headers(); return
+                self.send_response(302)
+                self.send_header('Location','/forbidden')
+                self.end_headers()
+                return
             out = (b'{"choices":[{"message":{"content":"fixture"}}]}' if mode == 'json'
                    else SSE.split(b'data: [DONE]')[0] if mode == 'truncated' else SSE)
             self.send_response(200)
@@ -52,10 +57,14 @@ def test_http_roundtrip(monkeypatch,tmp_path,mode,expected):
         with serving(make_server('127.0.0.1',0,app)) as url:
             res = requests.post(url+'/v1/chat/completions', headers={'Authorization':'Bearer '+TOKEN},
                                 json={'model':'developer','messages':[],'stream':mode!='json'},timeout=10)
-            if mode == 'ok': assert res.status_code == 200 and res.content == SSE
-            if mode == 'json': assert res.json()['choices']
-            if mode == 'redirect': assert res.status_code == 502
-            if mode == 'truncated': assert b'[DONE]' not in res.content
+            if mode == 'ok':
+                assert res.status_code == 200 and res.content == SSE
+            if mode == 'json':
+                assert res.json()['choices']
+            if mode == 'redirect':
+                assert res.status_code == 502
+            if mode == 'truncated':
+                assert b'[DONE]' not in res.content
         # The client can receive the HTTP body before the WSGI iterator's
         # finally block finishes the ledger transaction. Wait for the server.
         assert budget.summary()['calls'] == expected
@@ -77,4 +86,5 @@ def test_fragmented_sse_and_size(monkeypatch):
         checker.feed(bytes([char]))
     checker.finish()
     monkeypatch.setattr(gw,'MAX_RESPONSE',4)
-    with pytest.raises(gw.IncompleteResponse): gw.ResponseCheck(False).feed(b'12345')
+    with pytest.raises(gw.IncompleteResponse):
+        gw.ResponseCheck(False).feed(b'12345')

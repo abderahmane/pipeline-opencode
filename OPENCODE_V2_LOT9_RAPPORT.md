@@ -39,3 +39,29 @@ Lecture/écriture secrets synthétiques, hors worktree, git write, shell et bash
 Les tests vérifient les arguments et les contrôles d'identité, pas Docker réel. Les sorties CLI sont des diagnostics non authentifiés cryptographiquement. La limite de taille est vérifiée après capture en mémoire; ne pas utiliser sur une image non revue. Les images doivent être exemptes de secrets incorporés. La recette n'autorise jamais la production.
 
 Révision locale de référence (lots 1–8 reconstruits) : `13b34626951610bfa48d41bf48e8692965590ae5`.
+
+
+## CORR-A — checkout et archive
+Les outils de recette et de capture refusent une archive sans `.git`, ainsi qu'un dépôt corrompu ou une configuration Git non autorisée. Cloner ou initialiser un dépôt local propre, relu et sans identifiants de production ; commiter les sources et le lockfile vérifiés avant la recette. Une empreinte de contenu d'archive produite par l'inventaire de qualification n'est jamais une révision Git ni une preuve de provenance. Les lectures Git utilisent un environnement isolé et borné, sur un checkout local à l'arrêt (pas de modification concurrente). CORR-A ne fournit ni lockfile, ni image, ni événement natif OpenCode 2 ; le verrou de production reste inchangé.
+
+
+## État V2-L09 après CORR-A / CORR-B
+
+| Étape | État | Motif / préparation disponible |
+|---|---|---|
+| 9.1 — identité et recette | Préparation seulement ; recette non exécutée avec succès | Réseau npm indisponible lors de la tentative initiale ; nom du paquet non confirmé, aucun lockfile ni binaire V2 vérifié. Scripts de recette/capture préparés. |
+| 9.2 — observation des flux | Non exécuté | Aucun binaire V2 ni fixture d'événement réelle. |
+| 9.3 — collecteur | Non exécuté | Dépend des flux de 9.2 ; aucun contrat d'événement confirmé. |
+| 9.4 — pilote isolé | Non exécuté | Dépend de la recette et du collecteur ; aucun pilote réel. |
+| 9.5 — parité ECC | Non exécuté | Adaptateur préparatoire seulement ; aucune parité démontrée. |
+| 9.6 — canaris | Non exécuté | Aucun runtime V2 qualifié pour exécuter les canaris. |
+
+CORR-A consolide l'image de test, le typage et les lectures Git ; CORR-B
+clarifie le nommage et la documentation, sans raccorder V2. Voir
+[benchmarks/README.md](benchmarks/README.md) : les répétitions hors ligne et
+inventaires ne remplacent aucune preuve 9.x. Aucun verdict de promotion.
+
+Non vérifié : identité/version du paquet npm, intégrité du lockfile, image
+Docker V2 réelle, comportement CLI, états parent/enfant, annulation, retries
+amont, confinement, canaris effectifs, preuve de budget et parité ECC.
+La disponibilité des sources PA 0.6.4 et n8n V14 ne lève aucun de ces blocages.

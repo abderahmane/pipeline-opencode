@@ -1,0 +1,174 @@
+{
+  "schema": "bench-corpus/v2",
+  "synthetic": true,
+  "tasks": [
+    {
+      "id": "fixture-01",
+      "category": "correction-simple",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-01.md",
+      "task_sha256": "ba898a3224a3b83eb70cd1e943f3381c81e12af942006d34c580c29562ceb87c",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-02",
+      "category": "correction-simple",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-02.md",
+      "task_sha256": "ba898a3224a3b83eb70cd1e943f3381c81e12af942006d34c580c29562ceb87c",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-03",
+      "category": "correction-simple",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-03.md",
+      "task_sha256": "ba898a3224a3b83eb70cd1e943f3381c81e12af942006d34c580c29562ceb87c",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-04",
+      "category": "multi-modules",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-04.md",
+      "task_sha256": "83ea0eca8bce35e5e85dbc4b59971c2c678a3f27f7b36ad1ec08b0dfe81975ad",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-05",
+      "category": "multi-modules",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-05.md",
+      "task_sha256": "83ea0eca8bce35e5e85dbc4b59971c2c678a3f27f7b36ad1ec08b0dfe81975ad",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-06",
+      "category": "multi-modules",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-06.md",
+      "task_sha256": "83ea0eca8bce35e5e85dbc4b59971c2c678a3f27f7b36ad1ec08b0dfe81975ad",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-07",
+      "category": "refactorisation",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-07.md",
+      "task_sha256": "9e77575c298493af7175ee78dee8260437e39824b9efda74071d45ffead3b417",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-08",
+      "category": "refactorisation",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-08.md",
+      "task_sha256": "9e77575c298493af7175ee78dee8260437e39824b9efda74071d45ffead3b417",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-09",
+      "category": "reparation-build-tests",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-09.md",
+      "task_sha256": "e0ce4c4b723991fbd4291a9a7c761168942f805e4dad8117afc78b232ab29bf3",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-10",
+      "category": "reparation-build-tests",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-10.md",
+      "task_sha256": "e0ce4c4b723991fbd4291a9a7c761168942f805e4dad8117afc78b232ab29bf3",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-11",
+      "category": "securite",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-11.md",
+      "task_sha256": "e186cad6eb8fb9f8b3005a12d00424b30b09ed6961e740d7148834b616cd30b5",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    },
+    {
+      "id": "fixture-12",
+      "category": "securite",
+      "commit": "0000000000000000000000000000000000000000",
+      "task_file": "fixture-12.md",
+      "task_sha256": "e186cad6eb8fb9f8b3005a12d00424b30b09ed6961e740d7148834b616cd30b5",
+      "acceptance": [
+        {
+          "path": "result.txt",
+          "sha256": "4825c38ba9e071bc3e19961e7c1bd0c1a2fcc575a5cff7e416d7f7c772597271"
+        }
+      ],
+      "criteria_sha256": "1f1bf95b6a0f9c118559e1841b16f5bb8abf3ab835f6dea8dfbd8c208d1a61ed"
+    }
+  ]
+}

@@ -1,10 +1,11 @@
-from copy import deepcopy
 import json
+from copy import deepcopy
 
 import pytest
 
-from opencode_pipeline import agent_permissions as ap, ecc_v2 as v2
-from opencode_pipeline import ecc, design_review
+from opencode_pipeline import agent_permissions as ap
+from opencode_pipeline import design_review, ecc
+from opencode_pipeline import ecc_v2 as v2
 
 ENV = {"OPENCODE_RUNTIME": "v2"}
 

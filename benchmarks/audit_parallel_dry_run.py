@@ -1,4 +1,4 @@
-"""Lot 11 rehearsal only: trusted Python fixtures, never agents or repository code.
+"""V2-L11 rehearsal only: trusted Python fixtures, never agents or repository code.
 
 No production runner imports this module. Threads are NOT a security boundary;
 only bounded trusted fixture functions may run here. The ledger counts synthetic
@@ -11,6 +11,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ class Limits:
     corrections: int
     slots: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (any(type(n) is not int or n < 1 for n in (self.runs, self.operations, self.slots))
                 or type(self.corrections) is not int or not 0 <= self.corrections <= 4
                 or self.slots > 3 or self.runs > 100 or self.operations > 10000):
@@ -45,7 +46,7 @@ class RootLedger:
     Root IDs are supplied by the test supervisor, not by issue metadata. A failed
     or uncertain batch is charged. No stale reclaim, refund, or reset on restart.
     """
-    def __init__(self, path: Path, root: str, limits: Limits):
+    def __init__(self, path: Path, root: str, limits: Limits) -> None:
         if not valid_id(root):
             raise ValueError('invalid root')
         self.path, self.root, self.limits = path, root, limits
@@ -63,12 +64,12 @@ class RootLedger:
             if db.execute('SELECT runs,operations,corrections,slots FROM roots WHERE id=?', (root,)).fetchone() != values:
                 raise Denied('root limits cannot be replaced')
 
-    def connect(self):
+    def connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
         db.execute('PRAGMA foreign_keys=ON')
         return db
 
-    def reserve(self, batch: str, slots: int, *, correction: bool = False):
+    def reserve(self, batch: str, slots: int, *, correction: bool = False) -> None:
         if not valid_id(batch) or type(slots) is not int or not 1 <= slots <= 3 or type(correction) is not bool:
             raise Denied('invalid reservation')
         with closing(self.connect()) as db, db:
@@ -87,7 +88,7 @@ class RootLedger:
             except sqlite3.IntegrityError as exc:
                 raise Denied('replayed batch') from exc
 
-    def finish(self, batch: str, status: str):
+    def finish(self, batch: str, status: str) -> None:
         if status not in ('ok', 'failed', 'uncertain'):
             raise ValueError('invalid terminal status')
         with closing(self.connect()) as db, db:
@@ -96,7 +97,7 @@ class RootLedger:
             if cur.rowcount != 1:
                 raise Denied('batch missing or already sealed')
 
-    def summary(self):
+    def summary(self) -> dict[str, int]:
         with closing(self.connect()) as db:
             rows = db.execute('SELECT slots,operations,correction,status FROM batches WHERE root=?',
                               (self.root,)).fetchall()
@@ -119,7 +120,7 @@ def snapshot_id(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_evidence(batch, data, evidence):
+def verify_evidence(batch: str, data: bytes, evidence: Sequence[Evidence]) -> bool:
     """Only an internal structural check, NOT authentication of agent output."""
     digest = snapshot_id(data)
     return (len(evidence) == len(PHASES)
@@ -135,7 +136,7 @@ def fixture_check(phase: str, data: bytes) -> bool:
             'tests': b'TEST_FAIL'}[phase] not in data
 
 
-def rehearse(ledger: RootLedger, batch: str, data: bytes, slots: int, *, correction=False):
+def rehearse(ledger: RootLedger, batch: str, data: bytes, slots: int, *, correction: bool = False) -> dict:
     """Run three trusted in-memory checks; wait for ALL workers before sealing.
 
     There is deliberately no generic command/agent callback or timeout API.
@@ -147,7 +148,7 @@ def rehearse(ledger: RootLedger, batch: str, data: bytes, slots: int, *, correct
     evidence = []
     status = 'uncertain'
     try:
-        def worker(phase):
+        def worker(phase: str) -> Evidence:
             return Evidence(batch, phase, digest, fixture_check(phase, data))
         with ThreadPoolExecutor(max_workers=slots) as pool:
             futures = [pool.submit(worker, p) for p in PHASES]
@@ -166,7 +167,7 @@ def rehearse(ledger: RootLedger, batch: str, data: bytes, slots: int, *, correct
             'cost': None, 'benchmark_conclusion': 'not_evaluated'}
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)

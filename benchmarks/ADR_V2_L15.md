@@ -1,9 +1,9 @@
-# Lot 15 — ADR : écriture parallèle dans un dépôt
+# V2-L15 — ADR : écriture parallèle dans un dépôt
 
 **Statut : reporté / étude uniquement.** Aucun agent supplémentaire en écriture,
-aucun intégrateur de patches dans le pipeline. Les lots 11 et 13 n'ont pas été
+aucun intégrateur de patches dans le pipeline. Les V2-L11 et V2-L13 n'ont pas été
 mesurés sur le vrai runtime ; il n'existe donc aucune preuve de bénéfice net.
-Project Architect (PA) et n8n v14 ne sont pas disponibles pour cet audit.
+Le pack fournit PA 0.6.4 et n8n V14 ; leurs contrats restent à valider.
 
 ## Options
 
@@ -56,7 +56,7 @@ Mesurer T1 pipeline, T2 relecture, T3 clôture, intégration, rework, coûts
 attribuables, médiane et IQR ; aucune disparition de modification, aucune
 régression critique, aucun conflit connu non détecté sur le corpus. Fixer les
 seuils avant mesure, avec proposition initiale de gain T1 >= 25 % et surcoût
-<= 15 %, à faire approuver (ne pas extrapoler depuis les audits du lot 11).
+<= 15 %, à faire approuver (ne pas extrapoler depuis les audits du V2-L11).
 Le coût opaque est non concluant pour la décision économique. L'écriture
 parallèle n'est pas activée si le gain net n'est pas démontré.
 
@@ -64,4 +64,4 @@ Rollback : arrêter et drainer les exécutions, isoler les réservations
 incertaines, détruire uniquement les copies jetables, conserver les preuves
 et le ledger, revenir à A. Ne jamais restaurer un dépôt partagé ni écraser
 les modifications d'autrui. Aucun patch d'écriture concurrente sans accord
-séparé et qualification du lot 13.
+séparé et qualification du V2-L13.

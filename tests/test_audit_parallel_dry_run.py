@@ -45,9 +45,9 @@ def test_crash_of_fixture_is_charged(tmp_path, monkeypatch):
 
 
 def test_root_persists_and_no_reset(tmp_path):
-    l = ledger(tmp_path)
-    l.reserve('batch1', 3)
-    l.finish('batch1', 'failed')
+    root_ledger = ledger(tmp_path)
+    root_ledger.reserve('batch1', 3)
+    root_ledger.finish('batch1', 'failed')
     l2 = ledger(tmp_path)
     assert l2.summary()['batches'] == 1
     with pytest.raises(a.Denied):
@@ -56,42 +56,42 @@ def test_root_persists_and_no_reset(tmp_path):
         ledger(tmp_path, a.Limits(4, 12, 2, 3))
     l2.reserve('batch2', 3, correction=True)
     l2.finish('batch2', 'ok')
-    assert l.summary()['corrections'] == 1
+    assert root_ledger.summary()['corrections'] == 1
 
 
 def test_uncertain_blocks_slots(tmp_path):
-    l = ledger(tmp_path)
-    l.reserve('batch1', 3)
-    l.finish('batch1', 'uncertain')
+    root_ledger = ledger(tmp_path)
+    root_ledger.reserve('batch1', 3)
+    root_ledger.finish('batch1', 'uncertain')
     with pytest.raises(a.Denied):
         ledger(tmp_path).reserve('batch2', 1)
-    assert l.summary()['active_slots'] == 3
+    assert root_ledger.summary()['active_slots'] == 3
 
 
 def test_concurrent_atomic_reservations(tmp_path):
-    l = ledger(tmp_path, a.Limits(100, 300, 4, 3))
+    root_ledger = ledger(tmp_path, a.Limits(100, 300, 4, 3))
     def attempt(i):
         try:
-            l.reserve(f'batch{i}', 1)
+            root_ledger.reserve(f'batch{i}', 1)
             return True
         except a.Denied:
             return False
     with ThreadPoolExecutor(max_workers=12) as pool:
         assert sum(pool.map(attempt, range(40))) == 3
-    assert l.summary()['active_slots'] == 3
+    assert root_ledger.summary()['active_slots'] == 3
 
 
 def test_correction_cap(tmp_path):
-    l = ledger(tmp_path, a.Limits(3, 9, 0, 3))
+    root_ledger = ledger(tmp_path, a.Limits(3, 9, 0, 3))
     with pytest.raises(a.Denied):
-        l.reserve('correction', 1, correction=True)
-    assert l.summary()['batches'] == 0
+        root_ledger.reserve('correction', 1, correction=True)
+    assert root_ledger.summary()['batches'] == 0
 
 
 def test_operation_cap(tmp_path):
-    l = ledger(tmp_path, a.Limits(3, 2, 2, 3))
+    root_ledger = ledger(tmp_path, a.Limits(3, 2, 2, 3))
     with pytest.raises(a.Denied):
-        l.reserve('batch', 1)
+        root_ledger.reserve('batch', 1)
 
 
 def test_evidence_rejects_missing_duplicate_stale_wrong_batch_and_non_bool():
@@ -106,18 +106,18 @@ def test_evidence_rejects_missing_duplicate_stale_wrong_batch_and_non_bool():
 
 @pytest.mark.parametrize('data', [b'', bytearray(b'fixture'), b'x'*(1024*1024+1)])
 def test_snapshot_must_be_bounded_immutable(tmp_path, data):
-    l = ledger(tmp_path)
+    root_ledger = ledger(tmp_path)
     with pytest.raises(ValueError):
-        a.rehearse(l, 'batch', data, 1)
-    assert l.summary()['batches'] == 0
+        a.rehearse(root_ledger, 'batch', data, 1)
+    assert root_ledger.summary()['batches'] == 0
 
 
 def test_cap_across_completed_batches(tmp_path):
-    l = ledger(tmp_path)
+    root_ledger = ledger(tmp_path)
     for i in range(3):
-        l.reserve(f'batch{i}', 1, correction=i > 0)
-        l.finish(f'batch{i}', 'failed')
-    assert l.summary() == {'batches': 3, 'synthetic_operations': 9, 'corrections': 2, 'active_slots': 0}
+        root_ledger.reserve(f'batch{i}', 1, correction=i > 0)
+        root_ledger.finish(f'batch{i}', 'failed')
+    assert root_ledger.summary() == {'batches': 3, 'synthetic_operations': 9, 'corrections': 2, 'active_slots': 0}
     with pytest.raises(a.Denied):
         ledger(tmp_path).reserve('new', 1)
 
@@ -125,8 +125,8 @@ def test_cap_across_completed_batches(tmp_path):
 def test_interrupt_is_uncertain_and_keeps_reservation(tmp_path, monkeypatch):
     def interrupt(*args):
         raise KeyboardInterrupt
-    l = ledger(tmp_path)
+    root_ledger = ledger(tmp_path)
     monkeypatch.setattr(a, 'fixture_check', interrupt)
     with pytest.raises(KeyboardInterrupt):
-        a.rehearse(l, 'batch', b'fixture', 3)
-    assert l.summary()['active_slots'] == 3
+        a.rehearse(root_ledger, 'batch', b'fixture', 3)
+    assert root_ledger.summary()['active_slots'] == 3

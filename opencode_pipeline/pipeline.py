@@ -19,10 +19,11 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from . import (
     acceptance,
+    admission,
     autocorrect,
     budgets,
     costs,
@@ -30,7 +31,10 @@ from . import (
     devmode,
     history,
     model_fallback,
+    origin_runtime,
     rate_limit,
+    repo_scope,
+    repository_contract,
     review_fix,
     run_logs,
     run_state,
@@ -96,6 +100,7 @@ from .opencode_runner import (
     resume_branch_name,
     run_task,
 )
+from .origin_budget import Reader as OriginReader
 from .output_redaction import redact_known
 from .publish_gate import (
     evaluate_publication,
@@ -286,6 +291,7 @@ def run_pipeline(config: Config, target_issue: int | None = None, resume: bool =
     if local_task is not None and (target_issue is not None or resume):
         raise ValueError("--task-file (livraison locale) est incompatible avec --issue/--resume")
     token = run_logs.begin_run()
+    origin_runtime.begin(config.origin_budget if local_task is None and not config.dry_run else "off")
     budgets.begin_ledger()   # lot 43 : registre de consommation IA du run
     costs.begin()            # lot 46 : registre des coûts des contrôles de sécurité
     try:
@@ -297,6 +303,7 @@ def run_pipeline(config: Config, target_issue: int | None = None, resume: bool =
         return result
     finally:
         run_logs.end_run(token)
+        origin_runtime.end()
         budgets.end_ledger()   # lot 48 : le registre IA ne survit JAMAIS au run
         costs.end()            # (idem coûts sécurité) — y compris sur KeyboardInterrupt
 
@@ -541,6 +548,9 @@ def _record_history(
     # gitleaks, opencode.json) — les tests et l'IA sont déjà couverts par les
     # phases horodatées (lot 45) et le registre `ai` (lot 43). Additif : les
     # anciens lecteurs ignorent ce champ ; None si rien n'a été mesuré.
+    origin = origin_runtime.summary()
+    if origin is not None:
+        record["origin"] = origin
     sec = costs.scans_summary()
     if sec is not None:
         record["sec"] = sec
@@ -584,6 +594,17 @@ def _write_heartbeat(config: Config) -> None:
         logger.error("Impossible d'écrire le heartbeat (%s) : %s", config.heartbeat_file, exc)
 
 
+def _admission_context(config: Config, gitlab: GitLabClient | ForgeRouter) -> admission.AdmissionContext:
+    try:
+        supported = repository_contract.supported_repositories()
+    except (OSError, ValueError):
+        logger.warning("[ADMISSION] Contrat de dépôts illisible : aucun dépôt PA admis")
+        supported = frozenset()
+    return admission.AdmissionContext(gitlab, config.tasks_project, tuple(config.allowed_authors),
+                                      tuple(config.admission_release_authors), config.admission_one_active_per_repo,
+                                      config.admission_legacy_policy, supported)
+
+
 def _run_pipeline_locked(
     config: Config, gitlab: GitlabSink, telegram: TelegramClient | NotificationFanout, target_issue: int | None = None,
     resume: bool = False, *, run_deadline: float | None = None, stop_out: dict | None = None,
@@ -622,6 +643,11 @@ def _run_pipeline_locked(
     else:
         logger.info("[ÉTAPE] Lecture des issues GitLab")
         issues = gitlab.list_todo_issues(config.tasks_project)
+        if config.scoped_issue_recovery:
+            # Before provenance/rejection notifications: no side effects for foreign,
+            # missing or ambiguous repo labels. Legacy behavior remains the default.
+            repo = config.repo_names()[0]
+            issues = [i for i in issues if repo_scope.owns(i, repo, statuses.TODO)]
         tasks = [t for t in (issue_to_task(i) for i in issues) if t]
         logger.info("[ÉTAPE] %d tâche(s) exploitable(s) après conversion", len(tasks))
         tasks, rejected = filter_allowed_tasks(tasks, config.allowed_authors)
@@ -640,6 +666,12 @@ def _run_pipeline_locked(
             logger.info("[PÉRIMÈTRE] %d tâche(s) hors des repos de ce run (GITLAB_REPOS=%s) laissée(s) status::todo : %s",
                         len(out_of_scope), ",".join(config.repo_names()), [t["row_number"] for t in out_of_scope])
 
+    # Do not notify on issues belonging to another worker's repository scope.
+    if local_task is None and config.admission_guard != "off" and not isinstance(gitlab, LocalDelivery):
+        tasks, admission_rejected = admission.filter_tasks(
+            tasks, _admission_context(config, gitlab), config.admission_guard)
+        rejected += admission_rejected
+
     if local_task is not None:
         batch = list(tasks)
         logger.info("[ÉTAPE] Lot sélectionné : 1 tâche fichier (repos %s)", local_task["Repo"])
@@ -649,6 +681,10 @@ def _run_pipeline_locked(
         # est volontairement court-circuité pour un debug précis et isolé.
         batch = [t for t in tasks if t["row_number"] == target_issue]
         if not batch:
+            if config.scoped_issue_recovery:
+                # Unowned or unverified targeted issues must not trigger cross-repo alerts.
+                logger.warning("[PÉRIMÈTRE] Issue ciblée indisponible #%s : aucune notification", target_issue)
+                return _blank_outcome("target_not_found")
             message = _diagnose_target_issue(config, gitlab, target_issue, tasks, rejected)
             if any(t["row_number"] == target_issue for t in out_of_scope):
                 message = (f"L'issue #{target_issue} concerne des repos hors de ce run "
@@ -703,6 +739,8 @@ def _run_pipeline_locked(
         outcome = _blank_outcome("invalid_start_branch")
         outcome.update(tasks_total=selected_total, tasks_ko=rejected_total)
         return outcome
+    if config.origin_budget == "log" and local_task is None and not config.dry_run:
+        origin_runtime.configure(config, cast(OriginReader, gitlab), batch, resume=resume)
     start_branch = (batch[0].get("StartBranch") or "").strip() if len(batch) == 1 else ""
 
     resume_text = " | ".join((t["Description"] or t["Prompt"])[:150] for t in batch) or "mise a jour"
@@ -781,6 +819,7 @@ def _run_pipeline_locked(
         config, gitlab, telegram, batch, touched_repos, branch_name,
         shield_out=shield_scans, resume=resume,
         budgets_out=task_budgets, run_deadline=run_deadline, stop_out=stop_out,
+        **({"admission_remote": True} if local_task is None and config.admission_guard == "enforce" else {}),
     )
     tasks_ok = sum(1 for r in task_results if r["success"])
     tasks_ko = len(task_results) - tasks_ok + rejected_total
@@ -1006,6 +1045,7 @@ def _run_tasks(
     budgets_out: dict[int, budgets.TaskBudget] | None = None,
     run_deadline: float | None = None,
     stop_out: dict | None = None,
+    admission_remote: bool = False,
 ) -> tuple[list[str], list[dict]]:
     """Avant toute IA d'une tâche : tous ses repos prêts, tous ses scans vérifiés,
     transition in_progress confirmée. Aucun sous-ensemble de tâche n'est livré.
@@ -1137,6 +1177,16 @@ def _run_tasks(
             _fail_task(config, gitlab, telegram, row, "\n".join(blocked), branch_name)
             task_results.append(result)
             continue
+
+        if admission_remote and config.admission_guard == "enforce" and not isinstance(gitlab, LocalDelivery):
+            context = _admission_context(config, gitlab)
+            decision = admission.decision_for_task(task, context)
+            if decision.outcome == "rejected":
+                logger.warning("[ADMISSION] #%s refusée avant IA : %s", row, decision.reason)
+                admission.notify_rejected(context, row, decision)
+                drop(repo_names, row)
+                task_results.append(result)
+                continue
 
         try:
             # Lot 73 : l'empreinte du texte approuvé est revérifiée sur l'issue RELUE —
@@ -1270,7 +1320,7 @@ def _run_tasks(
                     echeance_tentatives = (min(echeance_tentatives, run_deadline)
                                            if echeance_tentatives is not None
                                            else run_deadline)
-                exit_code, output = _run_task_guarded(
+                exit_code, output = origin_runtime.tagged("dev", _run_task_guarded,
                     repo_dir, augment_prompt_with_ecc(prompt, config), config.model_dev,
                     config.timeout_dev_sec, log_file,
                     max_tries=config.opencode_max_tries, retry_wait=config.opencode_retry_wait_sec,
@@ -1654,16 +1704,37 @@ def _recover_orphaned_tasks(config: Config, gitlab: GitlabSink, telegram: Telegr
     issues = gitlab.list_issues_by_label(
         config.tasks_project, statuses.IN_PROGRESS, updated_before=cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    rows = [i["iid"] for i in issues]
+    if config.scoped_issue_recovery:
+        repo = config.repo_names()[0]
+        candidates = [i["iid"] for i in issues if repo_scope.owns(i, repo, statuses.IN_PROGRESS)]
+        rows = []
+        for iid in dict.fromkeys(candidates):
+            # Refresh immediately before this mutation. GET/PUT is not atomic:
+            # exclusive ownership of the repo is still required.
+            try:
+                fresh = gitlab.get_issue(config.tasks_project, iid)
+                if (not isinstance(fresh, dict) or fresh.get("iid") != iid
+                        or not repo_scope.owns(fresh, repo, statuses.IN_PROGRESS)):
+                    continue
+                updated = datetime.fromisoformat(fresh["updated_at"])
+                if updated.tzinfo is None or updated >= cutoff:
+                    continue
+            except Exception:
+                logger.warning("[PÉRIMÈTRE] Orphelin non vérifiable #%s : aucune mutation", iid)
+                continue
+            _mark_task_error(config, gitlab, iid, "⚠️ **Run précédent interrompu** : issue du dépôt local restée en cours. Vérifie le log avant toute relance.")
+            rows.append(iid)
+    else:
+        rows = [i["iid"] for i in issues]
+        for row in rows:
+            _mark_task_error(
+                config, gitlab, row,
+                "⚠️ **Run précédent interrompu** : cette tâche est restée en `status::in_progress` "
+                "(processus tué ou planté). Vérifie le log, puis remets `status::todo` pour la relancer.",
+            )
     if not rows:
         return 0
     logger.warning("%d tâche(s) orpheline(s) en status::in_progress : %s", len(rows), rows)
-    for row in rows:
-        _mark_task_error(
-            config, gitlab, row,
-            "⚠️ **Run précédent interrompu** : cette tâche est restée en `status::in_progress` "
-            "(processus tué ou planté). Vérifie le log, puis remets `status::todo` pour la relancer.",
-        )
     _safe("Notification Telegram", telegram.send_message,
         config.telegram_chat_id,
         f"⚠️ *{len(rows)} tâche(s) orpheline(s)* trouvée(s) en `status::in_progress` "

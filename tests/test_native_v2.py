@@ -44,19 +44,28 @@ def test_native_roles_and_base_contract(phase):
 def test_hostile_overrides(change):
     wanted = n.native_config('tdd', ENV)
     got = deepcopy(wanted)
-    if change == 'model': got['agents'][n.DEVELOPER]['model'] = 'openai/other'
-    if change == 'url': got['providers'][n.PROVIDER]['settings']['baseURL'] = 'http://evil'
-    if change == 'policy': got['policies'].append({'action':'provider.use','resource':'*','effect':'allow'})
-    if change == 'agent': del got['agents'][n.AUDITOR]
-    if change == 'depth': got['experimental']['subagent_depth'] = 3
-    if change == 'request': got['agents'][n.PARENT]['request'] = {'headers':{'foo':'bar'}}
-    if change == 'extra_rule': got['agents'][n.AUDITOR]['permissions'].append({'action':'shell','resource':'*','effect':'allow'})
+    if change == 'model':
+        got['agents'][n.DEVELOPER]['model'] = 'openai/other'
+    if change == 'url':
+        got['providers'][n.PROVIDER]['settings']['baseURL'] = 'http://evil'
+    if change == 'policy':
+        got['policies'].append({'action':'provider.use','resource':'*','effect':'allow'})
+    if change == 'agent':
+        del got['agents'][n.AUDITOR]
+    if change == 'depth':
+        got['experimental']['subagent_depth'] = 3
+    if change == 'request':
+        got['agents'][n.PARENT]['request'] = {'headers':{'foo':'bar'}}
+    if change == 'extra_rule':
+        got['agents'][n.AUDITOR]['permissions'].append({'action':'shell','resource':'*','effect':'allow'})
     assert n.check_native(got, wanted)
 
 
 def test_missing_diff_and_bad_env():
-    with pytest.raises(ValueError): n.prepare_native('security','foo',ENV)
-    with pytest.raises(ValueError): n.native_config('tdd',{})
+    with pytest.raises(ValueError):
+        n.prepare_native('security','foo',ENV)
+    with pytest.raises(ValueError):
+        n.native_config('tdd',{})
 
 
 @pytest.mark.parametrize('case', ['good','running','wrong_role','missing','extra','exit','partial','same_id','failed','empty'])
@@ -65,13 +74,20 @@ def test_child_evidence(case):
     root = n.SessionEvidence('r',None,n.PARENT,'succeeded','parent PASS')
     child = n.SessionEvidence('c','r',n.AUDITOR,'succeeded','VERDICT: FAIL')
     sessions = (root, child)
-    if case == 'running': sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'running','PASS'))
-    if case == 'wrong_role': sessions = (root,n.SessionEvidence('c','r',n.DEVELOPER,'succeeded','PASS'))
-    if case == 'missing': sessions = (root,)
-    if case == 'extra': sessions += (child,)
-    if case == 'same_id': sessions = (root,n.SessionEvidence('r','r',n.AUDITOR,'succeeded','PASS'))
-    if case == 'failed': sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'failed','PASS'))
-    if case == 'empty': sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'succeeded',''))
+    if case == 'running':
+        sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'running','PASS'))
+    if case == 'wrong_role':
+        sessions = (root,n.SessionEvidence('c','r',n.DEVELOPER,'succeeded','PASS'))
+    if case == 'missing':
+        sessions = (root,)
+    if case == 'extra':
+        sessions += (child,)
+    if case == 'same_id':
+        sessions = (root,n.SessionEvidence('r','r',n.AUDITOR,'succeeded','PASS'))
+    if case == 'failed':
+        sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'failed','PASS'))
+    if case == 'empty':
+        sessions = (root,n.SessionEvidence('c','r',n.AUDITOR,'succeeded',''))
     result = n.verified_child(req,'r',sessions,exit_code=1 if case=='exit' else 0,stream_complete=case!='partial')
     assert result == ('VERDICT: FAIL' if case=='good' else None)
 

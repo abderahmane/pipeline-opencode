@@ -15,7 +15,7 @@ def test_paired_reproducible():
     assert m == plan(corpus(), 42, 5)
     assert m != plan(corpus(), 43, 5)
     assert len(m['runs']) == 20
-    for a, b in zip(m['runs'][::2], m['runs'][1::2]):
+    for a, b in zip(m['runs'][::2], m['runs'][1::2], strict=True):
         assert (a['task'], a['repetition']) == (b['task'], b['repetition'])
         assert {a['arm'], b['arm']} == {'v1', 'v2'}
 
@@ -83,6 +83,7 @@ def test_duplicate_tasks():
 
 def test_cli_no_overwrite(tmp_path, monkeypatch):
     import json
+
     from benchmarks.parity_dry_run import main
     source, out = tmp_path/'corpus.json', tmp_path/'output.json'
     source.write_text(json.dumps(corpus()))

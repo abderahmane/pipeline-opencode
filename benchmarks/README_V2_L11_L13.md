@@ -1,17 +1,17 @@
-# Lots 11–13 — préparation hors ligne, non opérationnelle
+# V2-L11/V2-L13 — préparation hors ligne, non opérationnelle
 
 Ce dossier ne contient aucun chemin d'exécution OpenCode ni de publication. Il
-n'est importé ni par le pipeline, ni par le service agent. Le lot 9 réel et le
+n'est importé ni par le pipeline, ni par le service agent. Le V2-L09 réel et le
 benchmark de parité restent des prérequis de toute décision de migration.
 
-## 11 — Répétition des audits parallèles
+## V2-L11 — Répétition des audits parallèles
 
 Depuis la racine du projet et dans un répertoire de test neuf, inaccessible aux
 agents (remplacer les chemins ci-dessous si nécessaire) :
 
 ```sh
-python -m benchmarks.audit_parallel_dry_run --db /tmp/lot11-example.db \
-  --batch sample-a --slots 3 --out /tmp/lot11-example.json
+python -m benchmarks.audit_parallel_dry_run --db /tmp/v2-l11-example.db \
+  --batch sample-a --slots 3 --out /tmp/v2-l11-example.json
 python -m pytest -q tests/test_audit_parallel_dry_run.py
 ```
 
@@ -37,17 +37,18 @@ montées en lecture seule, les cgroups, les deadlines, les journaux expurgés,
 les réservations d'appels en amont et les tests d'intégrité de vrais snapshots
 restent à intégrer. Le test d'échec vérifie seulement une décision synthétique.
 
-## 12 — Contrat PA/n8n : recette en attente des sources
+## V2-L12 — Contrat PA/n8n : recette et vérification encore à faire
 
-1. Obtenir l'archive exacte de PA G1–G4 (avec commit, tests et version) et les
-   exports JSON exacts et expurgés des workflows n8n v14, y compris relecture,
-   correction, création et libération d'issues, ainsi que leur configuration de
-   référence (sans secrets). Ne jamais déduire le contrat de leurs seuls noms.
+1. Le pack fournit l'archive PA 0.6.4 et l'export n8n V14 de relecture et
+   correction. Vérifier leurs empreintes contre `SOURCES.md` du pack ; intégrer
+   PA 0.6.5 séparément avant V2-L12. Le workflow externe de déclenchement
+   mentionné dans les workflows GitHub reste à obtenir ; V15 est un brouillon
+   non importé. Ne jamais déduire un contrat de la seule présence d'un fichier.
 2. Produire le manifeste de provenance, par exemple :
 
 ```sh
 python -m benchmarks.integration_readiness --repo . --pa /tmp/pa-source.zip \
-  --workflow /tmp/workflow-v14.json --out /tmp/lots12-13-readiness.json
+  --workflow /tmp/workflow-v14.json --out /tmp/v2-l12-l13-readiness.json
 ```
 
    Répéter `--workflow` pour chaque export. Sans les sources, la même commande
@@ -64,22 +65,24 @@ python -m benchmarks.integration_readiness --repo . --pa /tmp/pa-source.zip \
    dépôts, le critère de satisfaction d'une dépendance, la machine d'état, et
    les plafonds de budget racine. Le scope métier commence consultatif ; les
    restrictions de sécurité restent bloquantes. PA conserve le découpage.
-5. Seulement après ces étapes : implémenter parsing, admission atomique,
-   fencing, réconciliation et réservations des corrections externes avec
-   clés d'idempotence, puis tests PA → n8n → pipeline → MR fictive. Les modes
-   groupés/multi-repo et la branche de départ legacy doivent rester compatibles.
+5. Seulement après ces étapes : implémenter l'annotation et la garde
+   d'admission V2-L12, puis tester PA → n8n → pipeline → MR fictive.
+   Les réservations et la réconciliation des budgets relèvent de V2-L14A.
+   Le contrôle de statut n'est pas une exclusion distribuée atomique ; le
+   verrou existant demeure obligatoire. Les modes historiques et la branche
+   de départ legacy doivent rester compatibles.
 
-## 13 — Isolation inter-dépôts : inventaire, pas de déverrouillage
+## V2-L13 — Isolation inter-dépôts : inventaire, pas de déverrouillage
 
 Le manifeste répertorie les empreintes et les lignes d'ancrage du verrou local,
 du service agent, des groupes CI et des fichiers d'état du pipeline. Il s'agit
 uniquement d'une aide à l'inspection statique ; il ne prouve pas l'indépendance.
 
-Avant tout changement : valider le lot 12 et les budgets cumulés ; inventorier
+Avant tout changement : valider le V2-L12 et les budgets cumulés ; inventorier
 les ports, volumes, caches, comptes, branches, cgroups, rate limits, watchdog,
 logs, état de run et ressources partagées ; définir la partition des états
-par dépôt/run et le coordinateur central. Le `flock` existant n'est pas une
-coordination multi-hôtes. Ne pas modifier le groupe CI sans file durable et
+par dépôt/run (dépôts disjoints, `DATA_DIR` et `STATE_DIR` distincts).
+Le `flock` existant n'est pas une coordination multi-hôtes. Ne pas modifier le groupe CI sans file durable et
 réconciliation. En cas de fuite ou de processus résiduel, conserver le refus.
 
 Sur une infrastructure isolée et après accord, tester avec faux fournisseur :
@@ -93,4 +96,5 @@ Sur une infrastructure isolée et après accord, tester avec faux fournisseur :
    les workers, préserver le ledger, puis revenir au verrou historique.
 
 Aucun nouveau flag de production, aucun changement de contrat, de verrou,
-service, CI ou Publish Gate dans ce patch. Les lots 12 et 13 ne sont pas réalisés.
+service, CI ou Publish Gate dans ce patch. La présence des sources ne signifie
+pas que V2-L12 ou V2-L13 est implémenté ou validé.

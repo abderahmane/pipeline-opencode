@@ -104,6 +104,8 @@ COPY config/relay/Dockerfile ./config/relay/Dockerfile
 # périmètre minimal : .dockerignore exclut toujours scripts/ en entier
 # (contrat lot 52).
 COPY scripts/ ./scripts/
+# V2-L10 à V2-L16 : les tests importent les outils de recette locaux.
+COPY benchmarks/ ./benchmarks/
 RUN chown -R node:node /app
 USER node
 # Identité git pour les tests qui créent de vrais dépôts (image de test seulement).

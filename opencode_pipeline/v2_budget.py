@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 _ID = re.compile(r"[A-Za-z0-9_.:/-]{1,160}\Z")
 ROLES = ("orchestrator", "developer", "auditor")
@@ -83,8 +83,10 @@ class Budget:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             start, cancelled = db.execute("SELECT start,cancelled FROM runs WHERE id=?", (self.run_id,)).fetchone()
+            if not isinstance(start, (int, float)) or isinstance(start, bool):
+                raise BudgetDenied("horloge du registre invalide")
             now = self.clock()
-            remaining = start + self.limits.seconds - now
+            remaining = float(start) + self.limits.seconds - now
             if cancelled or now < start or remaining <= 0:
                 raise BudgetDenied("run annulé, expiré ou horloge incohérente")
             total, active = db.execute("SELECT COUNT(*),COUNT(CASE WHEN ended IS NULL THEN 1 END) FROM attempts WHERE run=?", (self.run_id,)).fetchone()
@@ -146,7 +148,7 @@ class Routes:
     def select(self, role: str, previous: str | None = None, *, http_status: int | None = None) -> str:
         if role not in ROLES:
             raise BudgetDenied("rôle de routage interdit")
-        chain = getattr(self, role)
+        chain = {"orchestrator": self.orchestrator, "developer": self.developer, "auditor": self.auditor}[role]
         if previous is None and http_status is None:
             return chain[0]
         # Only explicit, trusted HTTP failure statuses. Never retry ambiguous

@@ -1,6 +1,5 @@
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -42,7 +41,8 @@ def scenario(tmp_path, mode):
         f.write_text('def add(a,b): return a+b\n')
     def tests():
         code = real_tests()
-        if mode == 'test-mutation': f.write_text('def add(a,b): return 5\n')
+        if mode == 'test-mutation':
+            f.write_text('def add(a,b): return 5\n')
         return 2 if mode == 'infra' else code
     def execute(req):
         phases.append(req.phase)
@@ -61,10 +61,13 @@ def scenario(tmp_path, mode):
         elif mode == 'loop':
             text = 'VERDICT: FAIL'
             # every correction still changes tree
-        elif mode == 'unknown': text = 'no verdict'
+        elif mode == 'unknown':
+            text = 'no verdict'
         if mode == 'loop' and req.phase.endswith('fix'):
-            with f.open('a') as out: out.write('# '+rid+'\n')
-        if mode == 'review-mutation': f.write_text('def add(a,b): return 5\n')
+            with f.open('a') as out:
+                out.write('# '+rid+'\n')
+        if mode == 'review-mutation':
+            f.write_text('def add(a,b): return 5\n')
         root = SessionEvidence('r'+rid, None, PARENT, 'succeeded', 'VERDICT: PASS')
         child = SessionEvidence('c'+rid, root.session_id, req.child,
                                 'running' if mode == 'running' else 'succeeded', text)
@@ -91,4 +94,5 @@ def test_candidate_retested_after_fix(tmp_path,mode,phases):
 def test_fail_closed(tmp_path,mode):
     result,_ = scenario(tmp_path,mode)
     assert not result.accepted and result.tree is None
-    if mode == 'loop': assert result.corrections == 2 and result.tests == 3
+    if mode == 'loop':
+        assert result.corrections == 2 and result.tests == 3

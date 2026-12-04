@@ -191,9 +191,10 @@ def test_preflight_refuses_wrong_exact_version(monkeypatch):
 
 
 def test_lock_check_requires_real_lock(tmp_path):
-    import subprocess, sys
     import base64
     import shutil
+    import subprocess
+    import sys
     validator = ROOT / 'docker/npm-tools-v2/check-lock.py'
     manifest = ROOT / 'docker/npm-tools-v2/package.json'
     shutil.copy(manifest, tmp_path)

@@ -152,3 +152,14 @@ Documentation d'interface à confirmer contre le binaire exact : https://opencod
 - V1 continue seule en production. V2 ne doit jamais monter les répertoires d'état, credentials, socket Docker ou clones actifs de V1. Garder son tag/digest, fichiers compose, état et sauvegardes séparés. Tester la restauration V1 dans un environnement isolé, avant toute future promotion.
 - En cas d'incident de recette : arrêter les conteneurs V2 de recette, vérifier absence d'enfants/flux amont, conserver les ledgers et traces expurgées, révoquer uniquement les tokens de recette; ne pas supprimer l'état V1 ni faire de `docker system prune`.
 - Pour annuler le patch local, sans modifications concurrentes : `git apply -R --check /chemin/vers/opencode-v2-lots-7-8.patch` puis `git apply -R ...`, ou revenir sur un commit de référence par une nouvelle branche. Ne pas réécrire une branche partagée. Après une future promotion, prévoir un test de restauration réel et une procédure de reprise des tâches incomplètes; pas de rejeu automatique d'une requête incertaine.
+
+
+## Outils de recette hors ligne
+
+L'index [benchmarks/README.md](benchmarks/README.md) distingue les répétitions
+synthétiques, les inventaires statiques et les étapes V2-L qui restent à
+implémenter. Ces outils n'exécutent pas de modèle et ne constituent aucune
+preuve de parité, de sécurité du runtime ou de qualification. Le chemin V2
+reste non raccordé à `pipeline.py`. Les sources PA 0.6.4 et n8n V14 du pack
+sont des entrées de revue, pas un contrat vérifié. La V1 reste seule en
+production ; aucun rapport de recette n'autorise sa promotion vers V2.

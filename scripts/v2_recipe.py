@@ -24,6 +24,13 @@ REMAINING = ('native-runtime-events-and-child-quiescence', 'tool-canaries-and-ne
 
 
 def command(*args: str) -> str:
+    if args and args[0] == "git":
+        # Lazy import also supports the historical direct-script CLI.
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from scripts.safe_git import read_git
+
+        return read_git(ROOT, *args[1:]).strip()
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=30).strip()
 
 
@@ -31,6 +38,8 @@ def image_info(tag: str) -> dict:
     if not tag or tag.startswith('-') or any(c.isspace() for c in tag):
         raise ValueError('invalid image reference')
     info, = json.loads(command('docker', 'image', 'inspect', tag))
+    if not isinstance(info, dict):
+        raise ValueError('invalid image metadata')
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', info['Id']):
         raise ValueError('invalid image identity')
     return info
