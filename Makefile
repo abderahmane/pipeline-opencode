@@ -295,9 +295,15 @@ opencode-v2-smoke:
 	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE)
 
 opencode-v2-test:
-	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py
+	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py tests/test_v2_runtime_capture.py
 
 # Report path must be new, preferably outside the source checkout.
 opencode-v2-recipe:
 	@test -n "$(V2_REPORT)" || { echo 'V2_REPORT required' >&2; exit 1; }
 	python3 scripts/v2_recipe.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --report "$(V2_REPORT)"
+
+# Diagnostic only; keep V2_REPORT and V2_CAPTURE outside the checkout.
+.PHONY: opencode-v2-capture
+opencode-v2-capture:
+	@test -n "$(V2_REPORT)" && test -n "$(V2_CAPTURE)" || { echo 'V2_REPORT and V2_CAPTURE required' >&2; exit 1; }
+	python3 scripts/v2_runtime_capture.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --recipe "$(V2_REPORT)" --out "$(V2_CAPTURE)"
