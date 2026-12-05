@@ -90,7 +90,7 @@ def main() -> int:
             observations.append(observation)
             if observation['exit'] != 0:
                 raise RuntimeError('CLI probe failed')
-            if probe == '--version' and observation['stdout'].strip() != version:
+            if probe == '--version' and observation['stdout'].strip() not in (version, f'opencode v{version}'):
                 raise ValueError('CLI version differs from manifest')
         result['complete'] = True
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:

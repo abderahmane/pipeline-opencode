@@ -34,7 +34,7 @@ def main() -> int:
         print(f"REFUS : version CLI non vérifiable : {exc}", file=sys.stderr)
         return 1
     expected = os.environ.get("OPENCODE_V2_EXPECTED_VERSION", "2.3.0")
-    if version.stdout.strip() != expected or not expected.startswith("2."):
+    if version.stdout.strip() not in (expected, f"opencode v{expected}") or not expected.startswith("2."):
         print(f"REFUS : OpenCode {expected} attendu, trouvé {version.stdout.strip()!r}", file=sys.stderr)
         return 1
     try:

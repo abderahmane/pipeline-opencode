@@ -180,14 +180,28 @@ def test_runner_refuses_v2_before_creating_logs(monkeypatch, tmp_path):
     assert code == 126 and 'pilote' in msg and not log.parent.exists()
 
 
-def test_preflight_refuses_wrong_exact_version(monkeypatch):
+@pytest.mark.parametrize('output,accepted', [
+    ('2.3.0\n', True), ('opencode v2.3.0\n', True),
+    ('2.4.3\n', False), ('opencode v2.4.3\n', False),
+    ('opencode v2.3.0-beta\n', False), ('opencode v2.3.0\nextra\n', False),
+])
+def test_preflight_exact_version(monkeypatch, output, accepted):
     from subprocess import CompletedProcess
     monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
     monkeypatch.setenv('OPENCODE_CONFIG_DIR', '/opt/opencode-v2-config')
     monkeypatch.setenv('OPENCODE_V2_EXPECTED_VERSION', '2.3.0')
+    monkeypatch.delenv('OPENCODE_CONFIG_CONTENT', raising=False)
     monkeypatch.setattr(opencode_v2_preflight.subprocess, 'run',
-                        lambda *a, **kw: CompletedProcess(a, 0, '2.4.3\n', ''))
+                        lambda *a, **kw: CompletedProcess(a, 0, output, ''))
+    seen = []
+
+    def verify(**kwargs):
+        seen.append(kwargs)
+        return []  # Continue to fail closed without permission proof.
+
+    monkeypatch.setattr(opencode_v2_preflight, 'verify_with_opencode', verify)
     assert opencode_v2_preflight.main() == 1
+    assert bool(seen) is accepted
 
 
 def test_lock_check_requires_real_lock(tmp_path):

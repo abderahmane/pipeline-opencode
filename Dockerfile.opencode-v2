@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.3
 # Pilote V2 isolé. L'image V1 et ses cibles historiques restent inchangées.
 ARG BASE_IMAGE=opencode-pipeline:latest
 FROM ${BASE_IMAGE}
@@ -11,9 +12,11 @@ RUN python3 check-lock.py . \
  && npm ci --omit=dev --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
 # Les éventuels scripts de lancement ne peuvent pas télécharger du code supplémentaire.
 RUN --network=none npm rebuild @opencode/cli --foreground-scripts \
- && test -x /opt/opencode-v2/node_modules/.bin/opencode \
+ && { test -x /opt/opencode-v2/node_modules/.bin/opencode || { echo "REFUS : binaire npm V2 absent ou non executable" >&2; exit 1; }; } \
  && ln -sfn /opt/opencode-v2/node_modules/.bin/opencode /usr/local/bin/opencode \
- && test "$(opencode --version)" = "${OPENCODE_V2_VERSION}" \
+ && version="$(opencode --version)" \
+ && printf "OpenCode CLI version: %s\n" "$version" \
+ && { test "$version" = "${OPENCODE_V2_VERSION}" || test "$version" = "opencode v${OPENCODE_V2_VERSION}"; } \
  && touch /opt/opencode-v2/PILOT_ONLY
 ENV OPENCODE_RUNTIME=v2 \
     OPENCODE_CONFIG_DIR=/opt/opencode-v2-config \
