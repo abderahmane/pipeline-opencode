@@ -82,6 +82,9 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     texts: Counter[tuple[str, str]] = Counter()
     child_text = None
     notifications = []
+    attributed_title = 0
+    unattributed = 0
+    title_checks: dict[str, Any] = {}
     try:
         for session, alias in ((root, 'orchestrator'), (child, child_alias)):
             sid = session['id']
@@ -125,10 +128,15 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
             bucket = attempts.setdefault(event['id'], {})
             if event['event'] not in ('request', 'result') or event['event'] in bucket:
                 raise ValueError('ledger-duplicate')
+            # Different requests may interleave (the title is asynchronous),
+            # but a result must follow its own request in the trusted ledger.
+            if event['event'] == 'result' and 'request' not in bucket:
+                raise ValueError('ledger-result-before-request')
             bucket[event['event']] = event
         witnessed_calls: Counter[tuple[str, str, str, str]] = Counter()
         witnessed_texts: Counter[tuple[str, str]] = Counter()
         auxiliary = 0
+        title_candidates = []
         for attempt in attempts.values():
             req, result = attempt['request'], attempt['result']
             alias = req['alias']
@@ -140,12 +148,42 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
                 witnessed_calls[(alias, tool['id'], tool['name'], tool['arguments_sha256'])] += 1
             if req['has_tools'] is False and alias == 'orchestrator' and not result['tools']:
                 auxiliary += 1
+                if req.get('title_prompt_sha256') is not None:
+                    title_candidates.append((req, result))
         if calls != witnessed_calls or any(n != 1 for n in calls.values()):
             errors.append('tool-ledger-mismatch')
         if texts - witnessed_texts:
             errors.append('text-ledger-mismatch')
-        # Extra response(s) cannot be authenticated as title/summary from counts alone.
-        if witnessed_texts - texts:
+        # Match the title protocol, its original prompt and its result
+        # to the independently read root session. Never subtract by count alone.
+        extra = witnessed_texts - texts
+        if title_candidates:
+            users = [m for m in messages[root['id']] if m.get('type') == 'user']
+            req, result = title_candidates[0]
+            title = root.get('title')
+            key = ('orchestrator', result['text_sha256'])
+            # Diagnostic only: expose predicates, never the title or user text.
+            # The title and main turns may race. No cross-attempt ordering
+            # is guaranteed; the per-attempt order was validated above.
+            title_checks = {
+                'unique_candidate': len(title_candidates) == 1,
+                'request_before_result': True,
+                'single_user': len(users) == 1,
+                'user_text_present': len(users) == 1 and isinstance(users[0].get('text'), str),
+                'prompt_matches': len(users) == 1 and isinstance(users[0].get('text'), str)
+                    and req['title_prompt_sha256'] == digest(users[0]['text']),
+                'title_present': isinstance(title, str) and bool(title),
+                'title_matches': isinstance(title, str) and bool(title) and digest(title) == key[1],
+                'one_extra_response': extra[key] == 1,
+                'no_assistant_collision': texts[key] == 0,
+            }
+            if all(title_checks.values()):
+                del extra[key]
+                attributed_title = 1
+            else:
+                errors.append('title-witness-mismatch')
+        unattributed = sum(extra.values())
+        if unattributed:
             errors.append('unattributed-request')
         if not attempts or not calls:
             errors.append('missing-witness')
@@ -153,4 +191,6 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
         errors.append('malformed-evidence')
         auxiliary = 0
     return {'consistent': not errors, 'reasons': sorted(set(errors)), 'auxiliary_candidates': auxiliary,
+            'attributed_title_requests': attributed_title, 'unattributed_responses': unattributed,
+            'title_checks': title_checks,
             'audit_qualified': False, 'scope': 'supplied-pages-and-ledger-only'}

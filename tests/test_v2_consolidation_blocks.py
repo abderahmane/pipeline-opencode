@@ -209,3 +209,124 @@ def test_stopped_container_proof(monkeypatch):
     for running, pid, expected in [(True, 123, False), (False, 123, False), (False, 0, True)]:
         monkeypatch.setattr(recipe, 'docker', lambda *args: SimpleNamespace(stdout=json.dumps({'Running': running, 'Pid': pid})))
         assert recipe.stopped('fixture') is expected
+
+
+@pytest.mark.parametrize('index', [0, 1])
+def test_title_protocol_from_wp1(captured, index):
+    from opencode_pipeline.v2_ledger import title_prompt_digest
+
+    body = captured['runs'][index]['requests'][0]['body']
+    assert title_prompt_digest(body) == digest('Synthetic contract capture only.')
+    for mutation in ('system', 'tool', 'model', 'wrapper', 'extra'):
+        changed = copy.deepcopy(body)
+        if mutation == 'system':
+            changed['messages'][0]['content'] += ' changed'
+        elif mutation == 'tool':
+            changed['tools'] = []
+        elif mutation == 'model':
+            changed['model'] = 'developer'
+        elif mutation == 'wrapper':
+            changed['messages'][1]['content'] += ' changed'
+        else:
+            changed['messages'].append({'role': 'assistant', 'content': 'extra'})
+        assert title_prompt_digest(changed) is None
+
+
+@pytest.mark.parametrize('mutation', [None, 'title', 'prompt', 'not-first', 'middle', 'interleaved',
+     'result-before-request', 'duplicate', 'ordinary-text', 'additional-response'])
+def test_title_reconciliation_strict(captured, mutation):
+    sessions, messages, ledger = observed_store_and_synthetic_ledger(captured)
+    root = next(s for s in sessions if 'parentID' not in s)
+    prompt = next(m['text'] for m in messages[root['id']] if m['type'] == 'user')
+    title = 'Unique synthetic title'
+    root['title'] = title
+    pair = [{'id': 'title-request', 'event': 'request', 'alias': 'orchestrator', 'has_tools': False,
+             'title_prompt_sha256': digest(prompt)},
+            {'id': 'title-request', 'event': 'result', 'status': 'ok', 'text_sha256': digest(title), 'tools': []}]
+    if mutation == 'title':
+        root['title'] += ' changed'
+    if mutation == 'prompt':
+        pair[0]['title_prompt_sha256'] = digest('other prompt')
+    if mutation == 'ordinary-text':
+        ordinary = next(r for r in ledger if r['event'] == 'result' and not r['tools'])
+        pair[1]['text_sha256'] = ordinary['text_sha256']
+    if mutation == 'not-first':
+        ledger.extend(pair)
+    elif mutation == 'middle':
+        ledger[2:2] = pair
+    elif mutation == 'interleaved':
+        ledger = [ledger[0], pair[0], *ledger[1:], pair[1]]
+    elif mutation == 'result-before-request':
+        ledger.extend(reversed(pair))
+    else:
+        ledger = pair + ledger
+    if mutation in ('duplicate', 'additional-response'):
+        extra = copy.deepcopy(pair)
+        for row in extra:
+            row['id'] = 'extra-title'
+        if mutation == 'additional-response':
+            extra[0].pop('title_prompt_sha256')
+        ledger.extend(extra)
+    result = reconcile(sessions, messages, ledger, {'data': {}}, phase='tdd')
+    valid = mutation in (None, 'not-first', 'middle', 'interleaved')
+    assert result['consistent'] is valid
+    assert result['audit_qualified'] is False
+    if valid:
+        assert result['attributed_title_requests'] == 1
+        assert result['unattributed_responses'] == 0
+        assert result['title_checks']['request_before_result'] is True
+    else:
+        assert result['reasons']
+        if mutation == 'result-before-request':
+            assert 'malformed-evidence' in result['reasons']
+
+
+def test_tripwire_event_redacts_and_classifies(monkeypatch):
+    from scripts import v2_isolated_recipe as recipe
+    from scripts import v2_isolated_worker as worker
+
+    monkeypatch.setattr(worker.time, 'monotonic_ns', lambda: 40)
+    event = worker.tripwire_event('POST', '/v1/chat/completions?secret=value', '42', True)
+    assert event['route'] == '/v1/chat/completions'
+    assert event['body_length'] == 42 and event['authorization_present'] is True
+    assert 'secret' not in json.dumps(event) and 'value' not in json.dumps(event)
+    assert recipe.classify_hits([json.dumps(event)], {'debug-config': [10, 20], 'run': [30, 50]})[0]['stage'] == 'run'
+    assert recipe.classify_hits([json.dumps(event)], {'run': [0, 20]})[0]['stage'] == 'unknown'
+    assert worker.tripwire_event('GET', '/private-secret', None, False)['route'] == 'other'
+
+
+def test_title_diagnostics_do_not_accept_wrong_title(captured):
+    sessions, messages, ledger = observed_store_and_synthetic_ledger(captured)
+    root = next(s for s in sessions if 'parentID' not in s)
+    prompt = next(m['text'] for m in messages[root['id']] if m['type'] == 'user')
+    root['title'] = 'wrong-private-title'
+    pair = [{'id': 'title', 'event': 'request', 'alias': 'orchestrator', 'has_tools': False,
+             'title_prompt_sha256': digest(prompt)},
+            {'id': 'title', 'event': 'result', 'status': 'ok', 'text_sha256': digest('expected-title'), 'tools': []}]
+    result = reconcile(sessions, messages, pair + ledger, {'data': {}}, phase='tdd')
+    assert not result['consistent']
+    assert [k for k, value in result['title_checks'].items() if not value] == ['title_matches']
+    assert 'wrong-private-title' not in json.dumps(result)
+    assert result['unattributed_responses'] == 1
+    assert not result['audit_qualified']
+
+
+def test_reaudit_snapshot_integrity(tmp_path):
+    import hashlib
+    from scripts.v2_reaudit import verify_snapshot
+
+    case = '1-tdd-clean'
+    manifest = {}
+    for label in ('agent', 'gateway'):
+        path = tmp_path / case / label / 'file'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'test')
+        manifest[path.relative_to(tmp_path).as_posix()] = hashlib.sha256(b'test').hexdigest()
+    verify_snapshot(tmp_path, case, manifest)
+    path.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='snapshot-manifest-mismatch'):
+        verify_snapshot(tmp_path, case, manifest)
+    path.write_bytes(b'test')
+    (path.parent / 'link').symlink_to(path)
+    with pytest.raises(ValueError, match='snapshot-special-file'):
+        verify_snapshot(tmp_path, case, manifest)

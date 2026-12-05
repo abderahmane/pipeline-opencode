@@ -18,7 +18,7 @@ import requests
 
 from .v2_budget import Budget, BudgetDenied, Routes, authorize
 from .v2_contract import parse_json
-from .v2_ledger import Ledger, OutputWitness, digest
+from .v2_ledger import Ledger, OutputWitness, digest, title_prompt_digest
 
 UPSTREAM = "http://omniroute:20128/v1/chat/completions"
 MAX_BODY = 2_000_000
@@ -179,7 +179,8 @@ class Gateway:
                 return
             if self.ledger is not None:
                 self.ledger.append(rid, "request", {"alias": alias, "upstream_model": admission.model,
-                    "body_sha256": digest(body), "has_tools": bool(body.get("tools"))})
+                    "body_sha256": digest(body), "has_tools": bool(body.get("tools")),
+                    "title_prompt_sha256": title_prompt_digest(body)})
             deadline = time.monotonic() + admission.timeout_seconds
             try:
                 response, close_session = self.post({**body, "model": admission.model}, self.key,

@@ -20,6 +20,38 @@ def digest(value: Any) -> str:
                                      ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+# Exact system prompt fingerprint from both WP1 captures (OpenCode 2.3.0).
+# This recognizes the observed initial-title protocol only; no fuzzy keywords.
+TITLE_SYSTEM_SHA256 = 'a8382db91f60f816e5a7c3057edc771476ae817e2bd53273577e4bf4ab3add02'
+TITLE_PREFIX = 'Here is the first message of the conversation:\n\n<message>\n'
+TITLE_SUFFIX = '\n</message>\n\nReply with only the title.'
+
+
+def title_prompt_digest(body: dict[str, Any]) -> str | None:
+    """Fingerprint the original user prompt only for the exact observed title call."""
+    if (set(body) != {'model', 'messages', 'stream', 'stream_options'}
+            or body.get('model') != 'orchestrator' or body.get('stream') is not True
+            or body.get('stream_options') != {'include_usage': True}):
+        return None
+    messages = body.get('messages')
+    if not isinstance(messages, list) or len(messages) != 2:
+        return None
+    system, user = messages
+    if (not isinstance(system, dict) or not isinstance(user, dict)
+            or set(system) != {'role', 'content'} or set(user) != {'role', 'content'}
+            or system['role'] != 'system' or user['role'] != 'user'
+            or not isinstance(system['content'], str) or not isinstance(user['content'], str)
+            or hashlib.sha256(system['content'].encode()).hexdigest() != TITLE_SYSTEM_SHA256):
+        return None
+    text = user['content']
+    if not text.startswith(TITLE_PREFIX) or not text.endswith(TITLE_SUFFIX):
+        return None
+    original = text[len(TITLE_PREFIX):-len(TITLE_SUFFIX)]
+    if not original or '<message>' in original or '</message>' in original:
+        return None
+    return digest(original)
+
+
 class Ledger:
     def __init__(self, path: Path, run: str, phase: str):
         if phase not in ('tdd', 'code-review') or not run:
