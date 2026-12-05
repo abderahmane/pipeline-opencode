@@ -8,7 +8,11 @@ import pytest
 
 from opencode_pipeline import budgets, ecc, origin_runtime
 from opencode_pipeline.ecc_parallel import AuditEvidence
-from opencode_pipeline.ecc_parallel_supervisor import AuditReceipt, AuditUnavailable, run_candidate_pair
+from opencode_pipeline.ecc_parallel_supervisor import (
+    AuditReceipt,
+    AuditUnavailable,
+    run_candidate_pair,
+)
 from tests.test_ecc import _repo
 from tests.test_origin_budget import ROOT, Reader
 from tests.test_origin_runtime import observation as observation

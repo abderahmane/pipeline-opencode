@@ -68,6 +68,7 @@ _TABLE_APK = {
     "ripgrep": {"rg"},
     "make": {"make"},
     "bash": {"bash"},
+    "openssl": {"openssl"},
 }
 # 3. Outils npm installés dans l'image (docker/npm-tools/package.json).
 _TABLE_NPM = {
@@ -260,3 +261,14 @@ def test_bash_est_bien_au_contrat_de_l_image() -> None:
         "(apk add bash dans Dockerfile.test — leçon lot 104)"
     )
     assert "make" in paquets, "make reste requis (garde lot 93)"
+
+
+def test_openssl_est_au_contrat_de_l_image_de_test_uniquement() -> None:
+    """Les recettes V2-L10A/L13 génèrent de vrais certificats TLS locaux."""
+    texte_test = _DOCKERFILE_TEST.read_text(encoding="utf-8")
+    assert "openssl" in _paquets_apk(texte_test), (
+        "Dockerfile.test : openssl requis pour les certificats des forges de recette"
+    )
+    assert "openssl" in _binaires_image(REPO)
+    assert texte_test.index("RUN apk add --no-cache openssl") < texte_test.index("USER node")
+    assert "openssl" not in _paquets_apk(_DOCKERFILE_PROD.read_text(encoding="utf-8"))

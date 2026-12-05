@@ -22,7 +22,7 @@ from tests.test_ecc_parallel_supervisor import setup_pair as setup_pair
 from tests.test_origin_budget import ROOT, Reader
 from tests.test_origin_runtime import observation as observation
 from tests.test_v2_l12_admission import pa_issue
-from tests.test_v2_l13_option_a import A, B, POLICY, layout, make_context
+from tests.test_v2_l13_option_a import POLICY, A, B, layout, make_context
 
 
 @pytest.fixture

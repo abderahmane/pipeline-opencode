@@ -15,7 +15,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
-from .origin_budget import Limits, Origin, OriginError, Reader, Store, _identifier, resolve_origin
+from .origin_budget import (
+    Limits,
+    Origin,
+    OriginError,
+    Reader,
+    Store,
+    _identifier,
+    resolve_origin,
+)
 
 if TYPE_CHECKING:
     from .config import Config

@@ -66,7 +66,7 @@ def validate_candidate(*, snapshot: Callable[[], Snapshot], tests: Callable[[], 
     if type(max_corrections) is not int or not 0 <= max_corrections <= 2:
         raise ValueError("maximum deux corrections pilotes")
     corrections = test_count = review_count = 0
-    current = None
+    current: Snapshot | None = None
     seen_sessions: set[str] = set()
 
     def result(ok: bool, reason: str) -> Validation:

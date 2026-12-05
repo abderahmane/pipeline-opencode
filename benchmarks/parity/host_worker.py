@@ -25,7 +25,13 @@ from opencode_pipeline import admission, statuses
 from opencode_pipeline.host_controller import HostController
 from opencode_pipeline.host_slots import AttemptBoundary, T, current
 from opencode_pipeline.multi_repo import Coordinator, Worker
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 
 _REPOS = ('fixture-backend', 'fixture-frontend')
 _TRACKER = 'fixture-only'
