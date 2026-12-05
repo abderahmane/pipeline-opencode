@@ -202,15 +202,17 @@ def test_preflight_exact_version(monkeypatch, output, accepted):
     monkeypatch.delenv('OPENCODE_CONFIG_CONTENT', raising=False)
     monkeypatch.setattr(opencode_v2_preflight.subprocess, 'run',
                         lambda *a, **kw: CompletedProcess(a, 0, output, ''))
-    seen = []
-
-    def verify(**kwargs):
-        seen.append(kwargs)
-        return []  # Continue to fail closed without permission proof.
-
-    monkeypatch.setattr(opencode_v2_preflight, 'verify_with_opencode', verify)
     assert opencode_v2_preflight.main() == 1
-    assert bool(seen) is accepted
+    # The real image/marker is absent in this synthetic test. Verify the
+    # version branch independently of that mandatory refusal.
+    import json
+    from contextlib import redirect_stdout
+    from io import StringIO
+    out = StringIO()
+    with redirect_stdout(out):
+        assert opencode_v2_preflight.main() == 1
+    assert (json.loads(out.getvalue()).get('version') == '2.3.0') is accepted
+
 
 
 def test_lock_check_requires_real_lock(tmp_path):

@@ -6,7 +6,9 @@ from scripts import v2_permission_probe as probe
 
 
 def setup(tmp_path, name):
-    return probe.Behavior(next(c for c in probe.CASES if c.name == name), tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir(exist_ok=True)
+    return probe.Behavior(next(c for c in probe.CASES if c.name == name), repo)
 
 
 def replay(b, result, *, cid=None, args=None, tool=None):

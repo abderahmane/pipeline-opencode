@@ -295,7 +295,7 @@ opencode-v2-smoke:
 	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE)
 
 opencode-v2-test:
-	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py tests/test_v2_runtime_capture.py
+	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py tests/test_v2_runtime_capture.py tests/test_v2_config_observe.py tests/test_v2_wire_probe.py tests/test_v2_permission_probe.py tests/test_v2_contract_capture.py tests/test_v2_contract.py tests/test_v2_session_audit.py tests/test_v2_consolidation_blocks.py
 
 # Report path must be new, preferably outside the source checkout.
 opencode-v2-recipe:

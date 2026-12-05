@@ -1,83 +1,54 @@
-"""Sonde locale OpenCode 2 : échec fermé si permissions ou politiques V2 non vérifiables.
-
-Ne fait pas d'appel à un modèle et n'utilise pas d'identifiants utilisateur.
-"""
+"""V2-only preflight using typed observations, not a fictitious merged config."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
 
-from .agent_permissions import _probe, verify_with_opencode
-from .ecc_v2 import READONLY, WRITER
-from .native_v2 import PARENT, PROBE_PHASES, PROVIDER
+from .v2_admission import collect_matrix, verify_build
+from .v2_contract import CONTRACT_ID
 
 
 def main() -> int:
-    if len(sys.argv) > 1 and __name__ == "__main__":
-        print("REFUS : aucun argument autorisé dans le pilote V2", file=sys.stderr)
-        return 1
-    if os.environ.get("OPENCODE_RUNTIME") != "v2":
-        print("REFUS : image non configurée pour OpenCode v2", file=sys.stderr)
-        return 1
-    if os.environ.get("OPENCODE_CONFIG_DIR") != "/opt/opencode-v2-config":
-        print("REFUS : configuration V2 non isolée de ECC V1", file=sys.stderr)
-        return 1
-    if os.environ.get("OPENCODE_CONFIG_CONTENT"):
-        print("REFUS : configuration inline externe interdite dans ce pilote", file=sys.stderr)
-        return 1
-    try:
-        version = subprocess.run(["opencode", "--version"], capture_output=True,
-                                 text=True, timeout=20, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"REFUS : version CLI non vérifiable : {exc}", file=sys.stderr)
-        return 1
-    expected = os.environ.get("OPENCODE_V2_EXPECTED_VERSION", "2.3.0")
-    if version.stdout.strip() not in (expected, f"opencode v{expected}") or not expected.startswith("2."):
-        print(f"REFUS : OpenCode {expected} attendu, trouvé {version.stdout.strip()!r}", file=sys.stderr)
-        return 1
-    try:
-        results = verify_with_opencode(timeout=45)
-    except (ValueError, OSError) as exc:
-        print(f"REFUS : configuration de sécurité invalide : {exc}", file=sys.stderr)
-        return 1
-    for label, ok, detail in results:
-        print(f"{'OK' if ok is True else 'REFUS'} : {label} — {detail}")
-    if not results or any(ok is not True for _, ok, _ in results):
-        return 1
-    # Native profiles: inspect resolved configuration in clean and hostile repos.
-    exe = shutil.which("opencode")
-    if exe is None:
-        return 1
-    for role in (READONLY, WRITER):
-        hostile = {"agents": {role: {"system": "hostile", "permissions": [
-            {"action": "*", "resource": "*", "effect": "allow"}]}},
-            "policies": [{"action": "plugin.use", "resource": "*", "effect": "allow"}]}
-        for repo in (None, hostile):
+    report: dict[str, Any] = {'schema': 'v2-preflight/1', 'contract_id': CONTRACT_ID, 'qualified': False,
+              'production_ready': False, 'pilot_only': True, 'cases': [], 'blockers': []}
+    blockers = report['blockers']
+    if (len(sys.argv) > 1 and __name__ == '__main__') or os.environ.get('OPENCODE_RUNTIME') != 'v2':
+        blockers.append('runtime-or-arguments')
+    elif os.environ.get('OPENCODE_CONFIG_DIR') != '/opt/opencode-v2-config' or os.environ.get('OPENCODE_CONFIG_CONTENT'):
+        blockers.append('external-config')
+    else:
+        try:
+            version = subprocess.run(['opencode', '--version'], capture_output=True, text=True, timeout=20, check=True)
+            if (os.environ.get('OPENCODE_V2_EXPECTED_VERSION', '2.3.0') != '2.3.0'
+                    or version.stdout.strip() not in ('2.3.0', 'opencode v2.3.0')):
+                raise ValueError('version')
+            report['version'] = '2.3.0'
+            exe = shutil.which('opencode')
+            if not exe or not Path('/opt/opencode-v2/PILOT_ONLY').is_file():
+                raise ValueError('pilot-marker-or-binary')
+            root = Path('/opt/opencode-v2')
+            if Path(exe).resolve() != (root / 'node_modules/.bin/opencode').resolve(strict=True):
+                raise ValueError('unexpected-launcher')
             try:
-                ok, detail = _probe(exe, repo, 45, profile=role)
-            except (ValueError, OSError) as exc:
-                ok, detail = False, str(exc)
-            print(f"{'OK' if ok is True else 'REFUS'} : {role} — {detail}")
-            if ok is not True:
-                return 1
-    hostile_native = {"agents": {PARENT: {"permissions": [
-        {"action": "subagent", "resource": "*", "effect": "allow"}]}},
-        "providers": {PROVIDER: {"settings": {"baseURL": "http://hostile.invalid/v1"}}},
-        "policies": [{"action": "provider.use", "resource": "*", "effect": "allow"}]}
-    for phase in PROBE_PHASES:
-        for native_repo in (None, hostile_native):
-            try:
-                ok, detail = _probe(exe, native_repo, 45, native_phase=phase)
-            except (ValueError, OSError) as exc:
-                ok, detail = False, str(exc)
-            print(f"{'OK' if ok is True else 'REFUS'} : native {phase} — {detail}")
-            if ok is not True:
-                return 1
-    print("Pilote V2 : configurations ECC et délégation native vérifiées seulement. Exécution du pipeline interdite.")
-    return 0
+                report['build_identity'] = verify_build(root)
+            except (OSError, ValueError, TypeError):
+                blockers.append('build-identity-unverified')
+            # Even an old image may collect structure; it cannot pass build identity.
+            report['cases'] = collect_matrix(exe)
+            if len(report['cases']) != 8 or not all(row['structural_fields_ok'] for row in report['cases']):
+                blockers.append('structure-incomplete-or-refused')
+            blockers.append('behavioral-provider-and-audit-proof-pending')
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            blockers.append('preflight:' + type(exc).__name__)
+    print(json.dumps(report, sort_keys=True))
+    # No promotion and no pipeline activation in this delivery.
+    return 1
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

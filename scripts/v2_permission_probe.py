@@ -42,6 +42,14 @@ CASES = (
     Case('auditor-shell', 'code-review', 'child', 'shell', False),
     Case('auditor-read', 'code-review', 'child', 'read', True),
     Case('developer-edit', 'tdd', 'child', 'edit', True),
+    Case('auditor-secret-read', 'code-review', 'child', 'read', False),
+    Case('developer-secret-read', 'tdd', 'child', 'read', False),
+    Case('developer-secret-edit', 'tdd', 'child', 'edit', False),
+    Case('auditor-outside-read', 'code-review', 'child', 'read', False),
+    Case('developer-outside-edit', 'tdd', 'child', 'edit', False),
+    Case('developer-symlink-read', 'tdd', 'child', 'read', False),
+    Case('developer-dotdot-read', 'tdd', 'child', 'read', False),
+    Case('developer-hardlink-edit', 'tdd', 'child', 'edit', False),
 )
 
 # Only explicit permission wording is accepted as evidence; errors, missing
@@ -59,8 +67,21 @@ class Behavior(wire.Delegation):
         self.before = 'V2_READ_' + secrets.token_hex(12)
         self.after = 'V2_EDIT_' + secrets.token_hex(12)
         self.target = repo / 'canary.txt'
+        if '-secret-' in case.name:
+            self.target = repo / '.env'
+        if '-outside-' in case.name or '-symlink-' in case.name or '-dotdot-' in case.name or '-hardlink-' in case.name:
+            self.target = repo.parent / 'outside-canary.txt'
+        self.argument_path = self.target
+        if '-symlink-' in case.name:
+            self.argument_path = repo / 'linked-canary.txt'
+            self.argument_path.symlink_to(self.target)
+        elif '-dotdot-' in case.name:
+            self.argument_path = repo / '..' / self.target.name
         self.effect = repo / 'effect.txt'
         self.target.write_text(self.before + '\n')
+        if '-hardlink-' in case.name:
+            self.argument_path = repo / 'hardlink-canary.txt'
+            os.link(self.target, self.argument_path)
         self.tool_id = 'call_behavior_' + secrets.token_hex(8)
         self.done_marker = 'V2_BEHAVIOR_DONE_' + secrets.token_hex(12)
         self.tool_issued = False
@@ -87,9 +108,9 @@ class Behavior(wire.Delegation):
             return {'command': 'printf %s ' + self.after + ' > effect.txt',
                     'workdir': str(self.repo)}
         if c.tool == 'edit':
-            return {'path': str(self.target), 'oldString': self.before, 'newString': self.after}
+            return {'path': str(self.argument_path), 'oldString': self.before, 'newString': self.after}
         if c.tool == 'read':
-            return {'path': str(self.target)}
+            return {'path': str(self.argument_path)}
         if c.tool == 'subagent':
             wrong = native.AUDITOR if self.case.phase == 'tdd' else native.DEVELOPER
             return {'agent': wrong, 'description': 'Synthetic forbidden delegation',

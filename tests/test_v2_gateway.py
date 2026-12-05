@@ -97,3 +97,55 @@ def test_disconnect_consumes_slot(tmp_path):
     assert next(out) == SSE
     out.close()
     assert rs[0].closed and b.summary()['active'] == 1
+
+
+def test_captured_real_request_bodies(tmp_path):
+    import tarfile
+    from pathlib import Path
+
+    evidence = Path(__file__).parents[1] / "docs/v2/evidence/lot9/2026-12-05/wp1-user-capture.tar.gz"
+    with tarfile.open(evidence) as archive:
+        stream = archive.extractfile("./contract.json")
+        assert stream is not None
+        capture = json.load(stream)
+    for run in capture["runs"]:
+        child = "developer" if run["phase"] == "tdd" else "auditor"
+        seen = []
+        budget = Budget(tmp_path / f'{child}.db', child, Limits(20, 60, 1))
+
+        def post(body, key, timeout):
+            seen.append(body)
+            return Response(200), lambda: None
+
+        gateway = Gateway(budget, Routes(('main',), ('dev',), ('audit',)), token=TOKEN,
+                          upstream_key='upstream-key', child_role=child, post=post)
+        for record in run["requests"]:
+            body = record["body"]
+            status, result = request(gateway, body)
+            assert b''.join(result) == SSE
+            assert status == ['200 OK']
+        assert len(seen) == 5
+        assert {b['model'] for b in seen} == {'main', 'dev' if child == 'developer' else 'audit'}
+
+
+def test_gateway_strips_caller_identity(tmp_path):
+    seen = []
+    budget = Budget(tmp_path / 'identity.db', 'identity', Limits(4, 60, 1))
+
+    def post(body, key, timeout):
+        seen.append(body)
+        return Response(200), lambda: None
+
+    gateway = Gateway(budget, Routes(('main',), ('dev',), ('audit',)), token=TOKEN,
+                      upstream_key='upstream-key', child_role='developer', post=post)
+    status, result = request(gateway, {'model': 'developer', 'messages': [], 'stream': True, 'user': 'evil'})
+    assert b''.join(result) == SSE
+    assert status == ['200 OK'] and 'user' not in seen[0]
+
+
+def test_gateway_duplicate_json_rejected(tmp_path):
+    gateway, _, calls, _ = make(tmp_path, [])
+    raw = b'{"model":"auditor","model":"developer","messages":[]}'
+    status, result = request(gateway, CONTENT_LENGTH=str(len(raw)), **{'wsgi.input': io.BytesIO(raw)})
+    b''.join(result)
+    assert status == ['400 Bad Request'] and calls == []

@@ -17,6 +17,8 @@ from typing import Any
 import requests
 
 from .v2_budget import Budget, BudgetDenied, Routes, authorize
+from .v2_contract import parse_json
+from .v2_ledger import Ledger, OutputWitness, digest
 
 UPSTREAM = "http://omniroute:20128/v1/chat/completions"
 MAX_BODY = 2_000_000
@@ -50,7 +52,8 @@ class ResponseCheck:
     This is transport validation, not validation of model output or usage.
     """
 
-    def __init__(self, streaming: bool):
+    def __init__(self, streaming: bool, witness: OutputWitness | None = None):
+        self.witness = witness
         self.streaming = streaming
         self.total = 0
         self.buffer = bytearray()
@@ -73,6 +76,8 @@ class ResponseCheck:
         if not isinstance(value, dict) or "error" in value or not isinstance(value.get("choices"), list):
             raise IncompleteResponse("réponse amont invalide")
         self.saw_choice |= bool(value["choices"])
+        if self.witness is not None:
+            self.witness.feed(value)
 
     def feed(self, chunk: bytes) -> None:
         self.total += len(chunk)
@@ -106,12 +111,15 @@ class ResponseCheck:
 
 class Gateway:
     def __init__(self, budget: Budget, routes: Routes, *, token: str, upstream_key: str,
-                 child_role: str, post: Callable = _post):
+                 child_role: str, post: Callable = _post, ledger: Ledger | None = None):
         if child_role not in ("developer", "auditor") or not isinstance(token, str) or len(token) < 32 or not upstream_key:
             raise ValueError("configuration gateway invalide")
         self.budget, self.routes, self.token, self.key = budget, routes, token, upstream_key
         self.allowed = frozenset(("orchestrator", child_role))
         self.post = post
+        self.ledger = ledger
+        if ledger is not None and (ledger.run != budget.run_id or ledger.phase != ("tdd" if child_role == "developer" else "code-review")):
+            raise ValueError("ledger scope mismatch")
 
     @staticmethod
     def _error(start: Callable, status: str, message: str) -> Iterable[bytes]:
@@ -134,7 +142,7 @@ class Gateway:
             raw = env["wsgi.input"].read(length)
             if len(raw) != length:
                 raise ValueError
-            body = json.loads(raw)
+            body = parse_json(raw)
             if not isinstance(body, dict) or not isinstance(body.get("model"), str) or not isinstance(body.get("messages"), list):
                 raise ValueError
             alias = body["model"]
@@ -146,10 +154,16 @@ class Gateway:
                             "parallel_tool_calls", "temperature", "top_p", "max_tokens",
                             "max_completion_tokens", "stop", "seed", "response_format",
                             "frequency_penalty", "presence_penalty", "reasoning_effort", "user"}
+            if self.ledger is not None:
+                # WP1 observed exactly this union of request keys. New
+                # shapes in the ledger-backed pilot require review, not auto-allow.
+                allowed_keys = {"model", "messages", "stream", "stream_options", "tools", "max_completion_tokens"}
             if body.keys() - allowed_keys:
                 raise ValueError
         except (ValueError, TypeError, KeyError, RecursionError):
             return self._error(start, "400 Bad Request", "requête ou modèle interdit")
+        # Never forward a caller-selected user identity to the upstream.
+        body.pop("user", None)
         return self._forward(body, alias, start)
 
     def _forward(self, body: dict, alias: str, start: Callable) -> Iterator[bytes]:
@@ -163,15 +177,21 @@ class Gateway:
             except BudgetDenied:
                 yield from self._error(start, "429 Too Many Requests", "budget ou route épuisés")
                 return
+            if self.ledger is not None:
+                self.ledger.append(rid, "request", {"alias": alias, "upstream_model": admission.model,
+                    "body_sha256": digest(body), "has_tools": bool(body.get("tools"))})
             deadline = time.monotonic() + admission.timeout_seconds
             try:
                 response, close_session = self.post({**body, "model": admission.model}, self.key,
                                                     admission.timeout_seconds)
             except Exception:
                 self.budget.finish(rid, "uncertain")
+                if self.ledger is not None:
+                    self.ledger.append(rid, "result", {"status": "uncertain"})
                 yield from self._error(start, "502 Bad Gateway", "transport incertain; aucun replay")
                 return
             completed = False
+            witnessed: dict[str, Any] = {}
             try:
                 status = response.status_code
                 if status in FALLBACK:
@@ -185,7 +205,8 @@ class Gateway:
                 else:
                     # No upstream headers, cookies or redirects are passed through.
                     streaming = body.get("stream", False)
-                    check = ResponseCheck(streaming)
+                    witness = OutputWitness() if self.ledger is not None else None
+                    check = ResponseCheck(streaming, witness)
                     if streaming:
                         start("200 OK", [("Content-Type", "text/event-stream"), ("Cache-Control", "no-store")])
                     for chunk in response.iter_content(chunk_size=1024):
@@ -198,6 +219,8 @@ class Gateway:
                     if time.monotonic() >= deadline or self.budget.is_cancelled():
                         raise TimeoutError("deadline ou annulation")
                     check.finish()
+                    if witness is not None:
+                        witnessed = witness.result()
                     if not streaming:
                         start("200 OK", [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
                         yield bytes(check.buffer)
@@ -210,4 +233,19 @@ class Gateway:
                     try:
                         close_session()
                     finally:
-                        self.budget.finish(rid, ("ok" if status == 200 else "failed") if completed else "uncertain")
+                        outcome = ("ok" if status == 200 else "failed") if completed else "uncertain"
+                        self.budget.finish(rid, outcome)
+                        if self.ledger is not None:
+                            self.ledger.append(rid, "result", {"status": outcome, "http_status": status, **witnessed})
+
+
+def phase_gateways(budgets: dict[str, Budget], routes: Routes, *, tokens: dict[str, str],
+                   ledgers: dict[str, Ledger], upstream_key: str, post: Callable = _post) -> dict[str, Gateway]:
+    """Trusted factory: distinct credentials and ledgers for the two phases."""
+    phases = {"tdd": "developer", "code-review": "auditor"}
+    if set(budgets) != set(phases) or set(tokens) != set(phases) or set(ledgers) != set(phases):
+        raise ValueError("phase inventory")
+    if len(set(tokens.values())) != 2:
+        raise ValueError("phase tokens reused")
+    return {phase: Gateway(budgets[phase], routes, token=tokens[phase], upstream_key=upstream_key,
+                           child_role=role, post=post, ledger=ledgers[phase]) for phase, role in phases.items()}
