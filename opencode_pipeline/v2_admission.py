@@ -16,6 +16,7 @@ from typing import Any
 
 from . import ecc_v2, native_v2
 from .v2_contract import MAX_JSON, inspect, parse_json
+from .v2_worktree_guard import inspect_tree
 
 LABELS = (ecc_v2.READONLY, ecc_v2.WRITER, *native_v2.PROBE_PHASES)
 
@@ -86,6 +87,11 @@ def hostile_config(expected: dict[str, Any]) -> dict[str, Any]:
 def inspect_worktree(exe: str, repo: Path, config: Path, env: dict[str, str],
                      expected: dict[str, Any], *, hostile: bool = False) -> dict[str, Any]:
     """Structure-only admission report; never treats pending controls as green."""
+    inventory = inspect_tree(repo)
+    if not inventory['ok']:
+        return {'structural_fields_ok': False, 'findings': ['worktree-inventory-refused'],
+                'pending': [], 'qualified': False, 'production_ready': False,
+                'admission_ok': False, 'worktree_inventory': inventory}
     scoped = dict(env, OPENCODE_CONFIG_CONTENT=json.dumps(expected))
     paths = {str(config), str(config / 'opencode.json')}
     required = {str(config)}
@@ -101,6 +107,7 @@ def inspect_worktree(exe: str, repo: Path, config: Path, env: dict[str, str],
     except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError, RecursionError) as exc:
         result = {'structural_fields_ok': False, 'findings': ['observation:' + type(exc).__name__],
                   'pending': [], 'qualified': False, 'production_ready': False}
+    result['worktree_inventory'] = inventory
     result['admission_ok'] = False  # No trusted run-specific isolation proof yet.
     return result
 

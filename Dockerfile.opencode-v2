@@ -29,7 +29,7 @@ RUN mkdir -p /opt/opencode-v2-config \
  && chmod 0750 /opt/opencode-v2-config
 WORKDIR /app
 COPY main.py /app/main.py
-COPY opencode_pipeline/agent_permissions.py opencode_pipeline/ecc_v2.py opencode_pipeline/native_v2.py opencode_pipeline/v2_budget.py opencode_pipeline/v2_gateway.py opencode_pipeline/v2_ledger.py opencode_pipeline/v2_contract.py opencode_pipeline/v2_admission.py opencode_pipeline/v2_session_audit.py opencode_pipeline/validation_v2.py opencode_pipeline/opencode_v2_preflight.py opencode_pipeline/runtime_guard.py opencode_pipeline/agent_server.py opencode_pipeline/opencode_runner.py /app/opencode_pipeline/
+COPY opencode_pipeline/agent_permissions.py opencode_pipeline/ecc_v2.py opencode_pipeline/native_v2.py opencode_pipeline/v2_budget.py opencode_pipeline/v2_gateway.py opencode_pipeline/v2_ledger.py opencode_pipeline/v2_contract.py opencode_pipeline/v2_admission.py opencode_pipeline/v2_worktree_guard.py opencode_pipeline/v2_session_audit.py opencode_pipeline/validation_v2.py opencode_pipeline/opencode_v2_preflight.py opencode_pipeline/runtime_guard.py opencode_pipeline/agent_server.py opencode_pipeline/opencode_runner.py /app/opencode_pipeline/
 RUN python3 -c 'import json; from pathlib import Path; from opencode_pipeline.v2_admission import binary_manifest; p=Path("/opt/opencode-v2"); (p/"BINARY.sha256.json").write_text(json.dumps(binary_manifest(p), sort_keys=True))' \
  && chmod 0444 /opt/opencode-v2/BINARY.sha256.json
 USER node

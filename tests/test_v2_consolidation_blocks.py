@@ -50,6 +50,8 @@ def test_live_collector_with_captured_contract(monkeypatch, captured, idx):
     obs = case['observations']
     values = iter([obs[key]['value'] for key in ('config', 'agents', 'provider')])
     monkeypatch.setattr(v2_admission, 'observe', lambda *args: next(values))
+    # Golden contract uses redacted paths, not a live filesystem.
+    monkeypatch.setattr(v2_admission, 'inspect_tree', lambda path: {'ok': True})
     result = v2_admission.inspect_worktree('fake', Path('<run-root>/repo'), Path('<run-root>/config'), {},
                                             case['expected'], hostile=case['variant'] == 'hostile')
     assert result['admission_ok'] is False
