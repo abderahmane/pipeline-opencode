@@ -344,11 +344,13 @@ def main():
             or not wire.loopback_only() or os.environ.get('OPENCODE_CONFIG_CONTENT')):
         print('REFUS : pilote non-root, réseau loopback seul, sans config externe exigés')
         return 1
-    if sys.argv[1:] not in ([], ['--hostile']):
+    allowed = ([], ['--hostile'], ['--links-only'], ['--hostile', '--links-only'])
+    if sys.argv[1:] not in allowed:
         return 2
-    hostile = sys.argv[1:] == ['--hostile']
+    hostile = '--hostile' in sys.argv[1:]
+    selected = [c for c in CASES if c.name in ('developer-symlink-read', 'developer-hardlink-edit')] if '--links-only' in sys.argv[1:] else CASES
     results = []
-    for case in CASES:
+    for case in selected:
         try:
             result = run_case(case, hostile=hostile)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:

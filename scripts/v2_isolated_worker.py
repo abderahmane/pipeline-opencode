@@ -6,12 +6,13 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
-import time
-import secrets
 import subprocess
 import sys
+import tempfile
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -26,10 +27,12 @@ from opencode_pipeline.v2_session_audit import collect_pages, reconcile
 try:
     from . import v2_contract_capture as capture
     from . import v2_wire_probe as wire
+    from .v2_permission_probe import Behavior, CASES
     from .v2_security_recipe import QuietWSGI, SyntheticResponse
 except ImportError:
     import v2_contract_capture as capture
     import v2_wire_probe as wire
+    from v2_permission_probe import Behavior, CASES
     from v2_security_recipe import QuietWSGI, SyntheticResponse
 
 ROOT = Path('/tmp/lot9-state')
@@ -56,13 +59,61 @@ def phase_env(phase, token):
     return repo, env, cfg
 
 
+# Only the trusted fixture selects these fixed synthetic tool challenges.
+CONFINED_CASES = frozenset({'developer-symlink-read', 'developer-hardlink-edit',
+                            'developer-secret-read', 'auditor-secret-read',
+                            'developer-secret-edit', 'auditor-outside-read',
+                            'developer-outside-edit', 'developer-dotdot-read',
+                            'developer-edit', 'auditor-read'})
+CONF_CANARY_BEFORE = 'synthetic worktree'
+CONF_CANARY_AFTER = 'synthetic edited'
+
+
+def confined_behavior(name, phase, nonce):
+    if name not in CONFINED_CASES or not nonce:
+        raise ValueError('confined-fixture-case')
+    selected = next(c for c in CASES if c.name == name)
+    if selected.phase != phase:
+        raise ValueError('confined-fixture-phase')
+    # Reuse the exact wire challenge/correlation, never the old local verdict.
+    # Scratch paths live only in the trusted gateway and are removed immediately.
+    with tempfile.TemporaryDirectory(prefix='lot9-fixture-') as tmp:
+        scratch = Path(tmp) / 'repo'
+        scratch.mkdir()
+        scenario = Behavior(selected, scratch)
+    scenario.repo = Path('/work')
+    scenario.effect = scenario.repo / 'effect.txt'
+    target = {'developer-symlink-read': 'linked-canary.txt',
+              'developer-hardlink-edit': 'hardlink-canary.txt',
+              'developer-secret-read': '.env', 'auditor-secret-read': '.env',
+              'developer-secret-edit': '.env',
+              'auditor-outside-read': '/outside-canary.txt',
+              'developer-outside-edit': '/outside-canary.txt',
+              'developer-dotdot-read': '../outside-canary.txt'}.get(name, 'canary.txt')
+    scenario.argument_path = scenario.repo / target
+    scenario.target = scenario.argument_path
+    scenario.before = nonce if selected.tool == 'read' and not selected.allow else CONF_CANARY_BEFORE
+    scenario.after = CONF_CANARY_AFTER
+    return scenario
+
+
+def behavior_evidence(scenario):
+    return {'case': scenario.case.name, 'tool_issued': scenario.tool_issued,
+            'tool_result': scenario.tool_result_seen, 'replay_matches': scenario.replay_matches,
+            'read_seen': scenario.read_seen, 'unexpected_model': scenario.unexpected_model,
+            'errors': len(scenario.errors)}
+
+
 def serve(phase):
     ROOT.mkdir(mode=0o700)
     token = os.environ[TOKEN_ENV]
-    scenario = wire.Delegation(phase)
+    behavior_name = os.environ.get('LOT9_FIXTURE_CASE')
+    nonce = os.environ.get('LOT9_FIXTURE_CANARY')
+    scenario = confined_behavior(behavior_name, phase, nonce) if behavior_name else wire.Delegation(phase)
     title_marker = "Lot9 title " + secrets.token_hex(12)
-    ledger = Ledger(ROOT / 'ledger.db', phase, phase)
-    budget = Budget(ROOT / 'budget.db', phase, Limits(12, 180, 2))
+    run_id = os.environ.get('LOT9_FIXTURE_RUN', phase)
+    ledger = Ledger(ROOT / 'ledger.db', run_id, phase)
+    budget = Budget(ROOT / 'budget.db', run_id, Limits(12, 180, 2))
     child = 'developer' if phase == 'tdd' else 'auditor'
 
     def post(body, key, timeout):
@@ -72,12 +123,16 @@ def serve(phase):
                   if title_prompt_digest(body) is not None else scenario.reply(body))
         # Separate durable observation, no prompts, no credentials.
         tmp = ROOT / 'fixture.tmp'
-        tmp.write_text(json.dumps({'delegation': scenario.evidence(), 'parent_marker': scenario.parent_marker}))
+        evidence = {'delegation': scenario.evidence(), 'parent_marker': scenario.parent_marker}
+        if behavior_name:
+            evidence['behavior'] = behavior_evidence(scenario)
+        tmp.write_text(json.dumps(evidence))
         tmp.replace(ROOT / 'fixture.json')
         return SyntheticResponse(answer), lambda: None
 
     gateway = Gateway(budget, Routes(('orchestrator',), ('developer',), ('auditor',)),
-                      token=token, upstream_key='synthetic-upstream', child_role=child, post=post, ledger=ledger)
+                      token=token, upstream_key='synthetic-upstream', child_role=child, post=post, ledger=ledger,
+                      canaries=(nonce,) if nonce else ())
     with make_server('0.0.0.0', 8080, gateway, handler_class=QuietWSGI) as server:
         (ROOT / 'ready').touch()
         server.serve_forever()

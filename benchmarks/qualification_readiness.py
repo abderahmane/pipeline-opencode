@@ -18,7 +18,8 @@ COMMON = ('pa-source', 'n8n-exports', 'contracts', 'policy', 'v1-image-identity'
           'budget-reconciliation', 'dependency-recipe', 'parallel-audit-benchmark',
           'inter-repo-isolation', 'rollback-rehearsal', 'human-decision')
 V2 = ('v2-lockfile', 'v2-image-identity', 'v2-runtime-recipe', 'v2-event-fixtures',
-      'v2-ecc-parity', 'v1-v2-benchmark')
+      'v2-ecc-parity', 'v1-v2-benchmark', 'v2-confinement-attestation',
+      'v2-campaign-manifest', 'v2-independent-session-audit', 'v2-cgroup-proof')
 
 
 _IGNORED = frozenset({'.git', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache'})

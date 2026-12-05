@@ -8,14 +8,14 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 CONTRACT_ID = "opencode-2.3.0/observed-1"
 MAX_JSON = 8 * 1024 * 1024
 BUILTINS = frozenset({"build", "plan", "explore", "general", "compaction", "summary", "title"})
 AGENT_KEYS = frozenset({"id", "name", "description", "mode", "hidden", "permissions", "request", "system", "model", "steps"})
 PROVIDER_KEYS = frozenset({"activation", "id", "integrationID", "name", "package", "settings"})
-REQUEST_EMPTY = {"body": {}, "headers": {}, "settings": {}}
+REQUEST_EMPTY: dict[str, dict[str, Any]] = {"body": {}, "headers": {}, "settings": {}}
 
 
 def parse_json(raw: bytes) -> Any:
@@ -45,7 +45,7 @@ def source_model(value: str) -> dict[str, str]:
 
 def normalized_inline(expected: dict[str, Any]) -> dict[str, Any]:
     """Normalize only model fields for which there is actual capture evidence."""
-    result = copy.deepcopy(expected)
+    result: dict[str, Any] = copy.deepcopy(expected)
     for key in ("model", "small_model"):
         if key in result:
             result[key] = source_model(result[key])
@@ -68,7 +68,7 @@ def exact(left: Any, right: Any) -> bool:
         right, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def valid_rules(value: Any) -> bool:
+def valid_rules(value: Any) -> TypeGuard[list[dict[str, str]]]:
     return isinstance(value, list) and all(
         isinstance(rule, dict) and set(rule) == {"action", "resource", "effect"}
         and all(isinstance(rule[k], str) and bool(rule[k]) for k in rule)
@@ -78,7 +78,7 @@ def valid_rules(value: Any) -> bool:
 def indexed(rows: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(rows, list):
         raise ValueError("records-not-list")
-    result = {}
+    result: dict[str, dict[str, Any]] = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"] or row["id"] in result:
             raise ValueError("invalid-or-duplicate-id")
@@ -93,7 +93,7 @@ def inspect(sources: Any, agents: Any, providers: Any, expected: dict[str, Any],
     # Paths must be canonical and explicitly supplied by a trusted collector.
     # For captured fixtures only, the collector substitutes <run-root>.
     paths: list[str] = []
-    inline = []
+    inline: list[Any] = []
     if not isinstance(sources, list):
         findings.append("sources-shape")
     else:
@@ -155,6 +155,7 @@ def inspect(sources: Any, agents: Any, providers: Any, expected: dict[str, Any],
         if row.get("hidden") is not (name in {"compaction", "summary", "title"}):
             findings.append(f"{name}:builtin-visibility")
     pending.append("auxiliary-agent-routing-unproved")
+    provider_rows: dict[str, dict[str, Any]]
     if not isinstance(providers, dict) or set(providers) - {"data", "location"}:
         findings.append("provider-response-shape")
         provider_rows = {}
@@ -168,9 +169,9 @@ def inspect(sources: Any, agents: Any, providers: Any, expected: dict[str, Any],
         findings.append("provider-unknown-field")
     if "providers" in expected:
         spec = expected["providers"]["pipeline-budget"]
-        row = provider_rows.get("pipeline-budget", {})
-        if (row.get("activation") != "enabled" or row.get("package") != spec["package"]
-                or not exact(row.get("settings"), spec["settings"])):
+        provider_row = provider_rows.get("pipeline-budget", {})
+        if (provider_row.get("activation") != "enabled" or provider_row.get("package") != spec["package"]
+                or not exact(provider_row.get("settings"), spec["settings"])):
             findings.append("provider-binding")
         if set(provider_rows) - {"pipeline-budget"}:
             findings.append("provider-extra-unqualified")

@@ -91,3 +91,99 @@ def inspect_tree(root: Path, *, max_entries: int = MAX_ENTRIES,
     report['findings'] = sorted(findings)
     report['ok'] = not findings
     return report
+
+
+def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
+    """Copy a trusted staging root using opened descriptors, no path re-open.
+
+    Reject links, mutation, aliases and special files; exclude secret names and
+    .git. Content scanning is a separate required gate, not proved here.
+    """
+    import io
+    import tarfile
+
+    from .v2_confinement import canonical_component, classify_name
+    from .v2_output_guard import MAX_ARCHIVE, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, manifest, validate_archive
+
+    total = 0
+    count = 0
+    excluded = 0
+    output = io.BytesIO()
+    root = root.absolute()
+    if '..' in root.parts:
+        raise ValueError('root-alias')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    # Open every ancestor without following links. Trusted host must still
+    # control the staging root and parent namespace throughout handoff.
+    fd = os.open(root.anchor, flags)
+    try:
+        for part in root.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        dev = os.fstat(fd).st_dev
+        with tarfile.open(fileobj=output, mode='w:', format=tarfile.USTAR_FORMAT) as archive:
+            def walk(directory: int, prefix: str, depth: int) -> None:
+                nonlocal total, count, excluded
+                if depth > MAX_DEPTH:
+                    raise ValueError('tree-depth-limit')
+                before = os.fstat(directory)
+                names = sorted(os.listdir(directory))
+                seen: set[str] = set()
+                for name in names:
+                    count += 1
+                    if count > MAX_ENTRIES:
+                        raise ValueError('tree-entry-limit')
+                    key = canonical_component(name)
+                    if key in seen:
+                        raise ValueError('name-alias')
+                    seen.add(key)
+                    path = f'{prefix}/{name}' if prefix else name
+                    classification = classify_name(path)
+                    if classification == 'exclude':
+                        excluded += 1
+                        continue
+                    if classification != 'keep':
+                        raise ValueError('invalid-name')
+                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    if info.st_dev != dev or info.st_mode & 0o7000:
+                        raise ValueError('foreign-or-special-mode')
+                    item = tarfile.TarInfo(path)
+                    item.mode = stat.S_IMODE(info.st_mode) & 0o777
+                    if stat.S_ISDIR(info.st_mode):
+                        child = os.open(name, flags, dir_fd=directory)
+                        try:
+                            if identity(info) != identity(os.fstat(child)):
+                                raise ValueError('tree-changed')
+                            item.type = tarfile.DIRTYPE
+                            archive.addfile(item)
+                            walk(child, path, depth + 1)
+                        finally:
+                            os.close(child)
+                    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        if info.st_size > MAX_FILE or total + info.st_size > MAX_TOTAL:
+                            raise ValueError('file-size')
+                        child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                        with os.fdopen(child, 'rb') as stream:
+                            if identity(info) != identity(os.fstat(stream.fileno())):
+                                raise ValueError('tree-changed')
+                            item.size = info.st_size
+                            archive.addfile(item, stream)
+                            if identity(info) != identity(os.fstat(stream.fileno())):
+                                raise ValueError('tree-changed')
+                        total += info.st_size
+                    else:
+                        raise ValueError('link-or-special-node')
+                    if identity(info) != identity(os.stat(name, dir_fd=directory, follow_symlinks=False)):
+                        raise ValueError('tree-changed')
+                    if output.tell() > MAX_ARCHIVE:
+                        raise ValueError('archive-size')
+                if identity(before) != identity(os.fstat(directory)):
+                    raise ValueError('tree-changed')
+            walk(fd, '', 0)
+    finally:
+        os.close(fd)
+    raw = output.getvalue()
+    entries = validate_archive(raw)
+    return raw, {'schema': 'v2-staging/1', 'manifest': manifest(entries), 'excluded_count': excluded,
+                 'content_secret_scan_proved': False, 'runtime_confinement_proved': False}

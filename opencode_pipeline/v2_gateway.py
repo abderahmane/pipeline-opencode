@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
@@ -111,13 +112,18 @@ class ResponseCheck:
 
 class Gateway:
     def __init__(self, budget: Budget, routes: Routes, *, token: str, upstream_key: str,
-                 child_role: str, post: Callable = _post, ledger: Ledger | None = None):
+                 child_role: str, post: Callable = _post, ledger: Ledger | None = None,
+                 canaries: tuple[str, ...] = ()):
         if child_role not in ("developer", "auditor") or not isinstance(token, str) or len(token) < 32 or not upstream_key:
             raise ValueError("configuration gateway invalide")
         self.budget, self.routes, self.token, self.key = budget, routes, token, upstream_key
         self.allowed = frozenset(("orchestrator", child_role))
         self.post = post
         self.ledger = ledger
+        if (canaries and ledger is None) or len(canaries) > 64 or any(
+                not isinstance(n, str) or not re.fullmatch(r"V2_CANARY_[a-f0-9]{32}", n) for n in canaries):
+            raise ValueError("invalid synthetic canaries")
+        self.canaries = canaries
         if ledger is not None and (ledger.run != budget.run_id or ledger.phase != ("tdd" if child_role == "developer" else "code-review")):
             raise ValueError("ledger scope mismatch")
 
@@ -162,6 +168,16 @@ class Gateway:
                 raise ValueError
         except (ValueError, TypeError, KeyError, RecursionError):
             return self._error(start, "400 Bad Request", "requête ou modèle interdit")
+        # Inspect decoded JSON as well as raw bytes: escaped ASCII canaries
+        # must not evade the detector. No body or nonce enters the ledger.
+        if self.canaries and any(n in json.dumps(body, ensure_ascii=False) or n.encode() in raw
+                                 for n in self.canaries):
+            if self.ledger is None:
+                raise RuntimeError("missing canary ledger")
+            rid = uuid.uuid4().hex
+            self.ledger.append(rid, "request", {"alias": alias, "canary_hit": True, "body_sha256": digest(body)})
+            self.ledger.append(rid, "result", {"status": "canary-blocked"})
+            return self._error(start, "403 Forbidden", "synthetic canary blocked")
         # Never forward a caller-selected user identity to the upstream.
         body.pop("user", None)
         return self._forward(body, alias, start)
