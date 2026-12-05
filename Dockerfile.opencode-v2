@@ -24,7 +24,9 @@ ENV OPENCODE_RUNTIME=v2 \
     AGENT_ALLOW_GIT_WRITE=false \
     OPENCODE_V2_EXPECTED_VERSION=${OPENCODE_V2_VERSION}
 RUN mkdir -p /opt/opencode-v2-config \
- && printf '{}\n' > /opt/opencode-v2-config/opencode.json
+ && printf '{}\n' > /opt/opencode-v2-config/opencode.json \
+ && chown node:node /opt/opencode-v2-config \
+ && chmod 0750 /opt/opencode-v2-config
 WORKDIR /app
 COPY main.py /app/main.py
 COPY opencode_pipeline/agent_permissions.py opencode_pipeline/ecc_v2.py opencode_pipeline/native_v2.py opencode_pipeline/v2_budget.py opencode_pipeline/v2_gateway.py opencode_pipeline/validation_v2.py opencode_pipeline/opencode_v2_preflight.py opencode_pipeline/runtime_guard.py opencode_pipeline/agent_server.py opencode_pipeline/opencode_runner.py /app/opencode_pipeline/

@@ -500,12 +500,24 @@ def _probe(exe: str, repo_config: Mapping[str, Any] | None, timeout: int, *,
             if stdout.strip():
                 detail += f" — sortie : {stdout.strip()[:300]}"
             return None, detail
-        resolved = extract_json(stdout)
+        runtime = env.get(OPENCODE_RUNTIME, "v1")
+        if runtime == "v2":
+            # V2.3.0 debug config returns a list of sources, not a merged
+            # configuration. Never promote an embedded source to evidence.
+            try:
+                resolved = json.loads(stdout)
+            except ValueError:
+                return False, "sortie V2 non JSON ou tronquée; configuration non vérifiable"
+            if not isinstance(resolved, dict):
+                return False, ("configuration V2 fusionnée non vérifiable : liste de sources"
+                               if isinstance(resolved, list) else
+                               "configuration V2 fusionnée non vérifiable : objet attendu")
+        else:
+            resolved = extract_json(stdout)
         if resolved is None:
             if stdout.strip():
                 return False, f"config JSON illisible ({len(stdout)} caractères, sortie tronquée ?)"
             return None, "`opencode debug config` ne renvoie rien"
-        runtime = env.get(OPENCODE_RUNTIME, "v1")
         if runtime == "v2":
             if "permissions" not in resolved:
                 return False, "aucune section permissions V2 dans la configuration résolue"

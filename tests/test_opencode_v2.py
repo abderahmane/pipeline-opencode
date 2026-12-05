@@ -70,6 +70,15 @@ def test_v2_requires_isolated_image_and_does_not_replace_v1():
     assert "make run-agent" not in make.split("opencode-v2-build:")[-1]
 
 
+def test_v2_service_config_directory_owned_by_runtime_user():
+    df = (ROOT / "Dockerfile.opencode-v2").read_text()
+    setup = df.split("RUN mkdir -p /opt/opencode-v2-config", 1)[1].split("WORKDIR /app", 1)[0]
+    assert "chown node:node /opt/opencode-v2-config" in setup
+    assert "chmod 0750 /opt/opencode-v2-config" in setup
+    assert "USER node" in df.split("WORKDIR /app", 1)[1]
+    assert "chown -R" not in setup and "chmod 777" not in setup
+
+
 def test_preflight_fails_closed_without_v2(monkeypatch):
     monkeypatch.delenv("OPENCODE_RUNTIME", raising=False)
     assert opencode_v2_preflight.main() == 1
