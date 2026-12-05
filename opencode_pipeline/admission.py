@@ -1,6 +1,6 @@
 """V2-L12: read-only PA admission, separate from the existing issue trust gate.
 
-The closure check is a second line of defence, not PA's MR/CI chain proof.
+PA is the release authority; closure is an optional diagnostic, not proof.
 No cross-worker reservation is implied by a GitLab GET or label PUT.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from . import statuses
+from . import repo_scope, statuses
 from .gitlab_client import issue_text_fingerprint
 from .issue_trust import is_allowed_user, parse_allowlist, provenance_problem
 
@@ -75,6 +75,7 @@ class AdmissionContext:
     one_active_per_repo: bool = True
     legacy_policy: str = "allow"
     supported_repos: frozenset[str] | None = None
+    dependency_check: str = "log"
 
 
 def _labels(issue: Mapping) -> set[str]:
@@ -232,6 +233,23 @@ def _dependency(annot: PAAnnotation, stable: str, context: AdmissionContext,
     return True
 
 
+def repo_available(context: AdmissionContext, repo: str) -> bool:
+    """Single WIP rule for PA and candidate workers, including review."""
+    for status in (statuses.IN_PROGRESS, statuses.TO_TEST):
+        rows = context.reader.list_issues_by_label(context.tracker_project, status)
+        if not isinstance(rows, list):
+            return False
+        for row in rows:
+            if not isinstance(row, dict):
+                return False
+            owner = repo_scope.repo_label(row)
+            if owner is None or not repo_scope.owns(row, owner, status):
+                return False
+            if owner == repo:
+                return False
+    return True
+
+
 def admission_decision(task_issue: Mapping, context: AdmissionContext) -> Decision:
     """Read only. All malformed data and unavailable proof reject PA issues."""
     try:
@@ -254,21 +272,18 @@ def admission_decision(task_issue: Mapping, context: AdmissionContext) -> Decisi
             return Decision("rejected", "dépôt hors contrat PA/n8n")
         names, ids = _trust_sets(context)
         _check_provenance(task_issue, context, names, ids, require_release=True)
-        for stable in annotation.dependencies:
-            if not _dependency(annotation, stable, context, names, ids):
-                return Decision("rejected", "dépendance PA non satisfaite ou ambiguë")
-        if context.one_active_per_repo:
-            active = context.reader.list_issues_by_label(context.tracker_project, statuses.IN_PROGRESS)
-            if not isinstance(active, list):
-                raise AdmissionError("état WIP illisible")
-            for row in active:
-                if not isinstance(row, dict) or row.get("state") != "opened":
-                    raise AdmissionError("état WIP illisible")
-                other_labels = _labels(row)
-                if statuses.IN_PROGRESS not in other_labels:
-                    raise AdmissionError("état WIP incohérent")
-                if _iid(row) != iid and f"repo::{annotation.repo}" in other_labels:
-                    return Decision("rejected", "autre issue en cours dans le dépôt")
+        if context.dependency_check not in {"off", "log"}:
+            raise AdmissionError("mode de dépendance invalide")
+        if context.dependency_check == "log":
+            for stable in annotation.dependencies:
+                try:
+                    observed = _dependency(annotation, stable, context, names, ids)
+                except Exception:
+                    observed = False
+                if not observed:
+                    logger.warning("[ADMISSION] #%s dépendance %s non confirmée ; vérifier la chaîne PA/MR", iid, stable)
+        if context.one_active_per_repo and not repo_available(context, annotation.repo):
+            return Decision("rejected", "autre issue active dans le dépôt ou WIP illisible")
         return Decision("admitted", "libération PA et contrôles lisibles")
     except AdmissionError as exc:
         return Decision("rejected", str(exc))
@@ -300,6 +315,8 @@ def decision_for_task(task: Mapping, context: AdmissionContext) -> Decision:
 
 def notify_rejected(context: AdmissionContext, iid: int, decision: Decision) -> None:
     """One trusted marker per issue. Never change status; no raw issue text in notes."""
+    if decision.reason == "autre issue active dans le dépôt ou WIP illisible":
+        return  # temporary wait is not a permanent rejection note
     try:
         username = context.reader.current_username()
         if not username:

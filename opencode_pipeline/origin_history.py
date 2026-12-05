@@ -46,7 +46,7 @@ def _read(path: Path) -> tuple[list[dict], str, int]:
             raise OriginError('historique modifié pendant la lecture')
     if raw and not raw.endswith(b'\n'):
         raise OriginError('historique tronqué')
-    records = []
+    records: list[dict] = []
     for line in raw.splitlines():
         if len(line) > _MAX_LINE or len(records) >= _MAX_ROWS:
             raise OriginError('limite historique atteinte')

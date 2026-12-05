@@ -4,7 +4,13 @@ from dataclasses import replace
 
 import pytest
 
-from opencode_pipeline import budgets, ecc, ecc_parallel_worker, opencode_runner, origin_runtime
+from opencode_pipeline import (
+    budgets,
+    ecc,
+    ecc_parallel_worker,
+    opencode_runner,
+    origin_runtime,
+)
 from opencode_pipeline.ecc_parallel_supervisor import AuditRequest
 
 

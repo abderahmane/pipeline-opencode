@@ -12,8 +12,19 @@ import pytest
 
 from opencode_pipeline import admission, pipeline, statuses
 from opencode_pipeline.config import Config, RepoConfig
-from opencode_pipeline.multi_repo import Coordinator, Worker, admissible, validate_layout
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.multi_repo import (
+    Coordinator,
+    Worker,
+    admissible,
+    validate_layout,
+)
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 from tests.test_pipeline_flow import FakeGitLab, FakeTelegram
 from tests.test_v2_l12_admission import BACKEND, REPO, Reader, pa_issue
 
@@ -360,3 +371,40 @@ def test_admission_changed_after_claim_releases_unlaunched_slot(tmp_path, slots,
     assert coordinator.claim(A) == 'rejected'
     assert slots.counts() == (0, 0, 0)
     assert not reader.posted
+
+
+def test_operator_reconciliation_never_refunds_without_proof(slots):
+    assert slots.claim(A) == 'granted'
+    first, second = Attempt(A.run_id, 'first'), Attempt(A.run_id, 'second')
+    assert slots.request(first) == 'granted'
+    assert slots.request(second) == 'queued'
+    assert slots.active_inventory() == [{'run_id': A.run_id, 'repo': A.repo, 'iid': A.iid,
+                                        'attempts': [{'attempt_id': 'first', 'state': 'active'},
+                                                     {'attempt_id': 'second', 'state': 'queued'}]}]
+    with pytest.raises(SlotError):
+        slots.reconcile_run(A, actor='operator', reason='crash', revoke_and_verify=lambda *_: False)
+    assert slots.counts() == (1, 1, 1) and not slots.reconciliation_log()
+
+    def verify(lease, attempts):
+        assert lease == A and attempts == (first,)
+        return True
+
+    slots.reconcile_run(A, actor='operator', reason='verified fixture shutdown', revoke_and_verify=verify)
+    assert slots.counts() == (0, 0, 0)
+    assert slots.claim(A) == 'duplicate'
+    assert len(slots.reconciliation_log()) == 1
+    with pytest.raises(SlotError):
+        slots.reconcile_run(A, actor='operator', reason='replay', revoke_and_verify=verify)
+
+
+def test_operator_reconciliation_exception_rolls_back(slots):
+    assert slots.claim(A) == 'granted'
+    assert slots.request(Attempt(A.run_id, 'one')) == 'granted'
+
+    def failed(*args):
+        raise RuntimeError('fixture proof unavailable')
+
+    with pytest.raises(RuntimeError):
+        slots.reconcile_run(A, actor='operator', reason='incident', revoke_and_verify=failed)
+    assert slots.counts() == (1, 1, 0)
+    assert not slots.reconciliation_log()

@@ -824,7 +824,7 @@ def run_task(
             # une chaîne de fallback (ou de simples reprises) multipliait les
             # fenêtres de timeout SANS reconsulter le budget de la tâche ni
             # celui du run.
-            delai_tentative = timeout
+            delai_tentative: float = timeout
             if tentative_globale > 0 and deadline_monotonic is not None:
                 restant = deadline_monotonic - time.monotonic()
                 if restant <= 0:

@@ -1,0 +1,200 @@
+{
+  "schema": "pa-annotation-v2-vectors/1",
+  "vectors": [
+    {
+      "name": "sans-dependance",
+      "valid": true,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "dependance-unique",
+      "valid": true,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-001 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "dependances-triees",
+      "valid": true,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-001,ISS-003 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "20-dependances",
+      "valid": true,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-003,ISS-004,ISS-005,ISS-006,ISS-007,ISS-008,ISS-009,ISS-010,ISS-011,ISS-012,ISS-013,ISS-014,ISS-015,ISS-016,ISS-017,ISS-018,ISS-019,ISS-020,ISS-021,ISS-022 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "21-dependances",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-003,ISS-004,ISS-005,ISS-006,ISS-007,ISS-008,ISS-009,ISS-010,ISS-011,ISS-012,ISS-013,ISS-014,ISS-015,ISS-016,ISS-017,ISS-018,ISS-019,ISS-020,ISS-021,ISS-022,ISS-023 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "auto-dependance",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-002 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "doublon",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-001,ISS-001 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "ordre-non-canonique",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-003,ISS-001 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "identifiant-non-numerique",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends=ISS-abc hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "liste-vide",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 depends= hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "version-inconnue",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=3 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "extension-double",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 contract=2 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "hash-majuscule",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 hash=sha256:66CEC781C1E487800E5E68306C7F94FD5F0B212E0C12EDA2AB05A14A46E8D4A4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "corps-modifie",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.!",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    },
+    {
+      "name": "marqueur-double",
+      "valid": false,
+      "title": "[ISS-002][api] Fixture",
+      "description": "<!-- project-architect: project=PRJ-TEST issue=ISS-002 revision=REV-TEST contract=2 hash=sha256:66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4 -->\n\n## Description\nFixture de contrat\n\n## Prompt\nExécuter le test.\n<!-- project-architect: second marker -->",
+      "labels": [
+        "repo::api",
+        "pa::draft"
+      ],
+      "id": "ISS-002",
+      "revision": "REV-TEST",
+      "fingerprint": "66cec781c1e487800e5e68306c7f94fd5f0b212e0c12eda2ab05a14a46e8d4a4"
+    }
+  ]
+}

@@ -368,6 +368,8 @@ class Config:
     )
     # V2-L12: opt-in only. The dedicated PA release identity does not widen
     # ALLOWED_AUTHORS; real GitLab evidence and human approval are prerequisites.
+    admission_dependency_check: str = field(
+        default_factory=lambda: os.environ.get("ADMISSION_DEPENDENCY_CHECK", "log").strip().lower())
     admission_guard: str = field(default_factory=lambda: os.environ.get("ADMISSION_GUARD", "off").strip().lower())
     admission_legacy_policy: str = field(
         default_factory=lambda: os.environ.get("ADMISSION_LEGACY_POLICY", "allow").strip().lower())
@@ -850,6 +852,8 @@ class Config:
             raise ValueError("ORIGIN_BUDGET : off/log uniquement ; enforce non qualifié")
         if self.origin_budget == "log" and self.issue_tracker != "gitlab":
             raise ValueError("ORIGIN_BUDGET log exige le tracker GitLab")
+        if self.admission_dependency_check not in {"off", "log"}:
+            raise ValueError("ADMISSION_DEPENDENCY_CHECK doit valoir off ou log")
         if self.admission_guard not in {"off", "log", "enforce"}:
             raise ValueError("ADMISSION_GUARD doit valoir off, log ou enforce")
         if self.admission_legacy_policy not in {"allow", "deny"}:

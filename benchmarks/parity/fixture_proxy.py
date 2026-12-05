@@ -41,7 +41,7 @@ class Relay(socketserver.ThreadingTCPServer):
     def handle_error(self, request: object, client_address: object) -> None:
         pass
 
-    def process_request(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+    def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
@@ -51,7 +51,7 @@ class Relay(socketserver.ThreadingTCPServer):
             self.slots.release()
             raise
 
-    def process_request_thread(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+    def process_request_thread(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:

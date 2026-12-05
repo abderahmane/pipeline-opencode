@@ -1,4 +1,6 @@
-# V2-L14A — Socle du registre des budgets racines (non raccordé)
+# V2-L14A — Socle historique du registre des budgets racines
+
+Document historique : CORR-E remplace le stockage JSON par SQLite. Voir `V2_L14A_EXPLOITATION.md` pour le contrat opérateur actuel.
 
 Ce module est un composant local expérimental, pas une garde active du pipeline.
 Il ne modifie ni `budgets.Ledger`, ni la V1, ni les plafonds par tâche, ni n8n.

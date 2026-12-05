@@ -23,14 +23,36 @@ from typing import Any
 
 from benchmarks.parity import cgroup_fixture, sandbox, smoke_recipe
 from benchmarks.parity.delivery_evidence import inspect_delivery
-from benchmarks.parity.dual_v1_wire import REPOS, RecipeSession, file_name, peer, read_json, send_fd, validate_request, write_json
-from benchmarks.parity.ecc_docker import Docker, empty_group, inode, mount_rows, remaining, wait_empty
+from benchmarks.parity.dual_v1_wire import (
+    REPOS,
+    RecipeSession,
+    file_name,
+    peer,
+    read_json,
+    send_fd,
+    validate_request,
+    write_json,
+)
+from benchmarks.parity.ecc_docker import (
+    Docker,
+    empty_group,
+    inode,
+    mount_rows,
+    remaining,
+    wait_empty,
+)
 from benchmarks.parity.host_worker import Reader
 from opencode_pipeline import admission, hardening
 from opencode_pipeline.host_controller import IpcController, IpcWorkerHandle
 from opencode_pipeline.host_ipc import HostSession
 from opencode_pipeline.multi_repo import Coordinator, Worker
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 
 ROOT = cgroup_fixture.ROOT
 PROC = Path('/proc')
@@ -64,7 +86,7 @@ def agent_command(image: str, name: str, group: Path, repo_dir: Path, inputs: Pa
 
 
 def inspect(docker: Docker, identifier: str, deadline: float) -> dict[str, Any]:
-    result = json.loads(docker.call(['inspect', '--type=container', identifier], deadline))
+    result = json.loads(docker.invoke(['inspect', '--type=container', identifier], deadline))
     if not isinstance(result, list) or len(result) != 1 or result[0]['Id'] != identifier:
         raise SlotError('container identity not confirmed')
     row: dict[str, Any] = result[0]
@@ -175,12 +197,12 @@ def chown_tree(root: Path) -> None:
 
 def verified_remove(docker: Docker, name: str, identifier: str | None, deadline: float) -> bool:
     # A timed-out create cannot be declared absent just from a momentary list.
-    ids = docker.call(['container', 'ls', '-aq', '--no-trunc', '--filter', f'name=^/{name}$'], deadline).split()
+    ids = docker.invoke(['container', 'ls', '-aq', '--no-trunc', '--filter', f'name=^/{name}$'], deadline).split()
     if identifier is None or ids not in ([], [identifier]):
         return False
     if ids:
-        docker.call(['rm', '-f', identifier], deadline)
-    return not docker.call(['container', 'ls', '-aq', '--no-trunc', '--filter', f'name=^/{name}$'], deadline).strip()
+        docker.invoke(['rm', '-f', identifier], deadline)
+    return not docker.invoke(['container', 'ls', '-aq', '--no-trunc', '--filter', f'name=^/{name}$'], deadline).strip()
 
 
 class Invocation:
@@ -216,11 +238,11 @@ class Invocation:
         (inputs / 'request.json').chmod(0o444)
         repo_dir = worker.data / worker.repo
         self.started = True  # even a failed create may leave daemon-side state
-        identifier = worker.docker.call(agent_command(worker.image, self.name, self.group, repo_dir, inputs, worker.repo), deadline).strip()
+        identifier = worker.docker.invoke(agent_command(worker.image, self.name, self.group, repo_dir, inputs, worker.repo), deadline).strip()
         if not re.fullmatch(r'[0-9a-f]{64}', identifier):
             raise SlotError('invalid agent container ID')
         self.identifier = identifier
-        worker.docker.call(['start', identifier], deadline)
+        worker.docker.invoke(['start', identifier], deadline)
         parent = '/' + self.group.relative_to(ROOT).as_posix()
         mounts = {f'/data/{worker.repo}': (repo_dir, True), '/agent-input': (inputs, False)}
         pid = verify_container(inspect(worker.docker, identifier, deadline), worker.image, parent, agent=True, mounts=mounts)
@@ -233,10 +255,10 @@ class Invocation:
         self.proof['supervisor_fd_absent_before_release'] = True
         self.pinned()
         (inputs / 'go').touch(exist_ok=False, mode=0o444)
-        code = worker.docker.call(['wait', identifier], deadline).strip()
+        code = worker.docker.invoke(['wait', identifier], deadline).strip()
         if code != '0':
             raise SlotError('agent wrapper failed')
-        result = json.loads(worker.docker.call(['logs', identifier], deadline))
+        result = json.loads(worker.docker.invoke(['logs', identifier], deadline))
         if (not isinstance(result, dict) or set(result) != {'code', 'out', 'err', 'events'}
                 or type(result['code']) is not int or not isinstance(result['out'], str) or not isinstance(result['err'], str)
                 or not isinstance(result['events'], list) or len(result['events']) > 128):
@@ -315,11 +337,11 @@ class Handle:
                 argv += ['--entrypoint', 'python3', self.image, '/bench-input/dual_worker.py', self.repo,
                          self.prepared['launch']['commit'], 'smoke.md', self.lease.run_id,
                          str(self.lease.iid), str(deadline)]
-                identifier = self.docker.call(argv, deadline).strip()
+                identifier = self.docker.invoke(argv, deadline).strip()
                 if not re.fullmatch(r'[0-9a-f]{64}', identifier):
                     raise SlotError('invalid supervisor container ID')
                 self.identifier = identifier
-                self.docker.call(['start', identifier], deadline)
+                self.docker.invoke(['start', identifier], deadline)
                 mounts = {'/bench-input': (self.root / 'run/input', False), '/data': (self.data, True),
                           '/state': (self.root / 'run/state', True), '/dual-private': (self.mailbox, True),
                           '/sys/fs/cgroup': (self.delegate, True)}
@@ -363,7 +385,7 @@ class Handle:
     def wait(self, deadline: float) -> int:
         if self.identifier is None:
             raise SlotError('supervisor not identified')
-        value = self.docker.call(['wait', self.identifier], deadline).strip()
+        value = self.docker.invoke(['wait', self.identifier], deadline).strip()
         if not value.isdecimal():
             raise SlotError('supervisor exit status unavailable')
         return int(value)
@@ -425,7 +447,7 @@ def run_recipe(root: Path, image: str, delegates: tuple[Path, Path], timeout: in
         config = root / 'docker-config'
         config.mkdir(mode=0o700)
         docker = Docker(config)
-        daemon = json.loads(docker.call(['info', '--format', '{{json .}}'], time.monotonic() + 15))
+        daemon = json.loads(docker.invoke(['info', '--format', '{{json .}}'], time.monotonic() + 15))
         if daemon.get('CgroupDriver') != 'cgroupfs' or str(daemon.get('CgroupVersion')) != '2' or any('rootless' in s or 'userns' in s for s in daemon.get('SecurityOptions', [])):
             raise SlotError('local rootful cgroupfs v2 daemon required')
         registry = root / 'registry'

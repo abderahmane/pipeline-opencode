@@ -14,7 +14,13 @@ import pytest
 from benchmarks.parity import dual_v1, dual_v1_agent, dual_v1_wire, smoke_recipe
 from opencode_pipeline import host_ipc, opencode_runner
 from opencode_pipeline.host_slots import Gate, bound
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 
 REPO = dual_v1_wire.REPOS[0]
 LEASE = Lease('run', REPO, 1)
@@ -184,7 +190,7 @@ def test_agent_command_does_not_mount_ipc_state_or_cgroup(tmp_path):
 
 def test_unconfirmed_create_never_releases():
     class Docker:
-        def call(self, args, deadline):
+        def invoke(self, args, deadline):
             assert args[0] == 'container'
             return ''
     assert not dual_v1.verified_remove(Docker(), 'name', None, time.monotonic() + 1)
@@ -348,7 +354,7 @@ def test_verified_remove_known_identity_requires_absence():
         def __init__(self):
             self.present = True
 
-        def call(self, args, deadline):
+        def invoke(self, args, deadline):
             if args[0] == 'rm':
                 assert args == ['rm', '-f', identifier]
                 self.present = False

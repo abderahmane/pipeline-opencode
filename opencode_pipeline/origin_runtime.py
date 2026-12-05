@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
-from .origin_budget import Limits, Origin, OriginError, Reader, Store, resolve_origin
+from .origin_budget import Limits, Origin, OriginError, Reader, Store, _identifier, resolve_origin
 
 if TYPE_CHECKING:
     from .config import Config
@@ -29,6 +29,7 @@ _KIND: ContextVar[str] = ContextVar('origin_attempt_kind', default='other')
 @dataclass
 class Observation:
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    trusted_replay: bool = False
     origin: Origin | None = None
     store: Store | None = None
     limits: Limits | None = None
@@ -48,8 +49,16 @@ class Observation:
 _CURRENT: ContextVar[Observation | None] = ContextVar('origin_observation', default=None)
 
 
-def begin(mode: str) -> None:
-    _CURRENT.set(Observation() if mode == 'log' else None)
+def begin(mode: str, *, observation_id: str | None = None, trusted_replay: bool = False) -> None:
+    if mode != 'log':
+        _CURRENT.set(None)
+        return
+    obs = Observation(trusted_replay=trusted_replay)
+    if observation_id is not None:
+        obs.run_id = _identifier(observation_id)
+    elif trusted_replay:
+        raise OriginError('identité hôte obligatoire')
+    _CURRENT.set(obs)
 
 
 def end() -> None:
@@ -99,6 +108,10 @@ def tagged(kind: str, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -
         _KIND.reset(token)
 
 
+class DuplicateAttempt(OriginError):
+    """A replay of a trusted host authorization is not a new attempt."""
+
+
 def reserve_attempt(attempt: int, timeout: float) -> str | None:
     obs = _CURRENT.get()
     if obs is None:
@@ -106,6 +119,8 @@ def reserve_attempt(attempt: int, timeout: float) -> str | None:
     obs.attempts += 1
     if obs.store is None or obs.origin is None or obs.limits is None:
         obs.gap('tentative_non_attribuée')
+        if obs.trusted_replay:
+            raise OriginError('attribution hôte non confirmée')
         return None
     kind = 'technical' if attempt > 1 or (obs.resume and obs.attempts == 1) else _KIND.get()
     event = f'{obs.run_id}:{obs.attempts}'
@@ -113,14 +128,21 @@ def reserve_attempt(attempt: int, timeout: float) -> str | None:
         decision = obs.store.reserve(obs.origin, event, kind, max(1, math.ceil(timeout * 1000)),
                                      obs.limits, mode='log')
         if not decision.allowed:
-            raise OriginError('réservation dupliquée')
+            obs.gap('réservation_dupliquée')
+            if obs.trusted_replay:
+                raise DuplicateAttempt('tentative hôte déjà réservée')
+            return None
         obs.reserved += 1
         obs.exceeded.update(decision.exceeded)
         if decision.exceeded:
             logger.warning('[ORIGIN_BUDGET] plafond projeté dépassé : %s', ', '.join(decision.exceeded))
         return event
+    except DuplicateAttempt:
+        raise
     except Exception:
         obs.gap('réservation_non_confirmée')
+        if obs.trusted_replay:
+            raise OriginError('réservation hôte non confirmée') from None
         return None
 
 

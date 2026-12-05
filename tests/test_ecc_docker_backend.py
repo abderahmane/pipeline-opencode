@@ -157,7 +157,7 @@ class FakeDocker:
         self.present = False
         self.identifier = 'd' * 64
 
-    def call(self, args, deadline):
+    def invoke(self, args, deadline):
         self.calls.append(args)
         if args[0] == 'create':
             self.present = True
@@ -289,7 +289,7 @@ def test_docker_cli_reads_bounded_output_without_docker(monkeypatch):
     fake.env = {'PATH': os.defpath}
     monkeypatch.setattr(backend, 'MAX_WIRE', 1024)
     with pytest.raises(ValueError, match='too large'):
-        fake.call(['test'], time.monotonic() + 2)
+        fake.invoke(['test'], time.monotonic() + 2)
 
 
 def test_docker_cli_has_absolute_deadline():
@@ -297,7 +297,7 @@ def test_docker_cli_has_absolute_deadline():
     fake.prefix = [sys.executable, '-c', 'import time; time.sleep(30)']
     fake.env = {'PATH': os.defpath}
     with pytest.raises(TimeoutError):
-        fake.call(['test'], time.monotonic() + 0.05)
+        fake.invoke(['test'], time.monotonic() + 0.05)
 
 
 def test_unknown_creation_result_not_cleanup_proof(handle):

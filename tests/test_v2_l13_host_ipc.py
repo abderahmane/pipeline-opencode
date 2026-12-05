@@ -14,7 +14,13 @@ import pytest
 
 from opencode_pipeline import host_ipc, opencode_runner
 from opencode_pipeline.host_slots import Gate, bound
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 
 A = Lease('a', 'backend', 1)
 B = Lease('b', 'flutter', 2)
@@ -285,8 +291,8 @@ def test_ipc_controller_real_worker_lifecycle(tmp_path, fault):
     from opencode_pipeline.host_controller import IpcController
     from opencode_pipeline.multi_repo import Coordinator
     from tests.test_v2_l12_admission import pa_issue
-    from tests.test_v2_l13_option_a import A as lease
     from tests.test_v2_l13_option_a import POLICY, layout, make_context
+    from tests.test_v2_l13_option_a import A as lease
 
     directory = tmp_path / 'registry'
     directory.mkdir(mode=0o700)

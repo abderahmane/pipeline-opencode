@@ -8,7 +8,7 @@ import pytest
 
 from opencode_pipeline import budgets, ecc, origin_runtime
 from opencode_pipeline.ecc_parallel import AuditEvidence
-from opencode_pipeline.ecc_parallel_supervisor import AuditReceipt, run_candidate_pair
+from opencode_pipeline.ecc_parallel_supervisor import AuditReceipt, AuditUnavailable, run_candidate_pair
 from tests.test_ecc import _repo
 from tests.test_origin_budget import ROOT, Reader
 from tests.test_origin_runtime import observation as observation
@@ -71,6 +71,8 @@ class Handle:
         if fault == 'mutate':
             (self.backend.repo / 'feature.txt').write_text('unexpected write')
         evidence = AuditEvidence(phase, self.request.snapshot, 0, 'VERDICT: PASS', True, True, False)
+        if fault == 'infra-error':
+            evidence = replace(evidence, exit_code=75, output='')
         if fault == 'fail':
             evidence = replace(evidence, output='VERDICT: FAIL')
         if fault == 'duplicate-pass':
@@ -206,10 +208,10 @@ def test_remote_agent_never_launches(setup_pair, monkeypatch):
     assert result.blocked and not backend.handles
 
 
-@pytest.mark.parametrize('fault,verdict', [('duplicate-pass', None), ('conflicting', 'FAIL')])
+@pytest.mark.parametrize('fault,verdict', [('duplicate-pass', 'PASS'), ('conflicting', 'FAIL')])
 def test_ambiguous_pass_never_overrides_fail(setup_pair, fault, verdict):
     result, _ = run(setup_pair, fault)
-    assert result.blocked and result.security_verdict == verdict
+    assert bool(result.blocked) == (verdict == 'FAIL') and result.security_verdict == verdict
     assert setup_pair[1].usage(ROOT).calls == 2
 
 
@@ -286,3 +288,33 @@ def test_uncertain_stop_prevents_restoration(setup_pair, monkeypatch):
     result, _ = run(setup_pair, 'cleanup-error')
     assert result.blocked and not result.tree_clean
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize('fail_closed', [True, False])
+def test_verified_infra_error_uses_v1_policy(setup_pair, fail_closed):
+    setup_pair[0].ecc_reviews_fail_closed = fail_closed
+    result, _ = run(setup_pair, 'infra-error')
+    assert bool(result.blocked) == fail_closed and result.tree_clean
+    assert result.security_done and result.security_verdict is None
+    assert result.review_done == (not fail_closed)
+
+
+@pytest.mark.parametrize('fail_closed', [True, False])
+def test_preflight_unavailability_uses_v1_policy(setup_pair, fail_closed):
+    config, store, repo, budget = setup_pair
+    config.ecc_reviews_fail_closed = fail_closed
+
+    class UnavailableBackend:
+        def prepare(self, request):
+            raise AuditUnavailable('fixture unavailable')
+
+    result = run_candidate_pair(repo, config, UnavailableBackend(), task_budget=budget)
+    assert bool(result.blocked) == fail_closed and result.tree_clean
+    assert not result.security_done and not result.review_done
+    assert store.usage(ROOT).calls == 0
+
+
+def test_unknown_cleanup_remains_blocking_even_fail_open(setup_pair):
+    setup_pair[0].ecc_reviews_fail_closed = False
+    result, _ = run(setup_pair, 'unknown-cleanup')
+    assert result.blocked and not result.tree_clean

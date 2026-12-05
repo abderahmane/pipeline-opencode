@@ -18,7 +18,13 @@ from pathlib import Path
 
 from benchmarks.parity import cgroup_fixture
 from benchmarks.parity.replay import replay
-from benchmarks.parity.schema import digest, read_bytes, read_json, valid_id, validate_manifest
+from benchmarks.parity.schema import (
+    digest,
+    read_bytes,
+    read_json,
+    valid_id,
+    validate_manifest,
+)
 from benchmarks.parity.v1_evidence import verify_start
 from opencode_pipeline.task_file import _parse_header
 from scripts import safe_git

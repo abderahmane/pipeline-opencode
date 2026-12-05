@@ -78,17 +78,7 @@ def admissible(lease: Lease, context: admission.AdmissionContext) -> bool:
             return False
         if admission.admission_decision(issue, context).outcome not in {'admitted', 'unrelated'}:
             return False
-        for status in (statuses.IN_PROGRESS, statuses.TO_TEST):
-            rows = context.reader.list_issues_by_label(context.tracker_project, status)
-            if not isinstance(rows, list):
-                return False
-            for row in rows:
-                if not isinstance(row, dict):
-                    return False
-                repo = repo_scope.repo_label(row)
-                if repo is None or not repo_scope.owns(row, repo, status) or repo == lease.repo:
-                    return False
-        return True
+        return admission.repo_available(context, lease.repo)
     except Exception:
         return False
 

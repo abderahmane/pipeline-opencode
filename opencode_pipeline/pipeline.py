@@ -30,6 +30,7 @@ from . import (
     design_review,
     devmode,
     history,
+    host_slots,
     model_fallback,
     origin_runtime,
     rate_limit,
@@ -291,7 +292,11 @@ def run_pipeline(config: Config, target_issue: int | None = None, resume: bool =
     if local_task is not None and (target_issue is not None or resume):
         raise ValueError("--task-file (livraison locale) est incompatible avec --issue/--resume")
     token = run_logs.begin_run()
-    origin_runtime.begin(config.origin_budget if local_task is None and not config.dry_run else "off")
+    gate = host_slots.current()
+    log_state = run_logs.current_run()
+    origin_runtime.begin(config.origin_budget if local_task is None and not config.dry_run else "off",
+                         observation_id=gate.lease.run_id if gate is not None else (log_state.run_id if log_state else None),
+                         trusted_replay=gate is not None)
     budgets.begin_ledger()   # lot 43 : registre de consommation IA du run
     costs.begin()            # lot 46 : registre des coûts des contrôles de sécurité
     try:
@@ -602,7 +607,7 @@ def _admission_context(config: Config, gitlab: GitLabClient | ForgeRouter) -> ad
         supported = frozenset()
     return admission.AdmissionContext(gitlab, config.tasks_project, tuple(config.allowed_authors),
                                       tuple(config.admission_release_authors), config.admission_one_active_per_repo,
-                                      config.admission_legacy_policy, supported)
+                                      config.admission_legacy_policy, supported, config.admission_dependency_check)
 
 
 def _run_pipeline_locked(

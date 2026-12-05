@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -21,10 +21,11 @@ from .ecc import (
     REVIEW_PROMPT,
     SECURITY_PROMPT,
     EccOutcome,
+    _apply_review_result,
+    _apply_security_result,
     _restore,
     _Snapshot,
     _take_snapshot,
-    _VERDICT_RE,
     ecc_model_for,
 )
 from .ecc_parallel import AuditEvidence, Phase, reduce_parallel_results
@@ -87,13 +88,17 @@ def _receipt_ok(receipt: AuditReceipt, request: AuditRequest, maximum: float) ->
             and len(receipt.evidence.output.encode('utf-8')) <= _MAX_OUTPUT_BYTES)
 
 
-def _strict_pass(evidence: AuditEvidence) -> AuditEvidence:
-    # Multiple PASS lines are not a unique verdict. Preserve explicit FAIL
-    # precedence (historical safety rule) rather than downgrading a FAIL to PASS.
-    verdicts = [value.upper() for value in _VERDICT_RE.findall(evidence.output)]
-    if len(verdicts) > 1 and 'FAIL' not in verdicts and evidence.exit_code == 0:
-        return replace(evidence, exit_code=125)
-    return evidence
+class AuditUnavailable(RuntimeError):
+    """Trusted inert preparation explicitly reports unavailability, not uncertainty."""
+
+
+def _unavailable(config: Config, repo_name: str) -> EccOutcome:
+    # No attempt launched; use the same absence handling as sequential ECC.
+    outcome = EccOutcome(notes=['Audits ECC parallèles indisponibles avant lancement.'])
+    _apply_security_result(outcome, None, config, repo_name)
+    if not outcome.blocked:
+        _apply_review_result(outcome, None, config, repo_name)
+    return outcome
 
 
 def run_candidate_pair(repo_dir: Path, config: Config, backend: AuditBackend, *,
@@ -149,6 +154,7 @@ def run_candidate_pair(repo_dir: Path, config: Config, backend: AuditBackend, *,
     receipts: dict[Phase, AuditReceipt] = {}
     stopped: dict[Phase, bool] = {}
     failed = False
+    unavailable = False
     try:
         for phase in pair:
             handles[phase] = backend.prepare(requests[phase])
@@ -186,6 +192,9 @@ def run_candidate_pair(repo_dir: Path, config: Config, backend: AuditBackend, *,
                     receipts[phase] = receipt
                     if budgets.now() > deadline:
                         failed = True
+    except AuditUnavailable:
+        unavailable = not launched and not reservations and not global_slots
+        failed = True
     except Exception:
         failed = True
     finally:
@@ -227,9 +236,11 @@ def run_candidate_pair(repo_dir: Path, config: Config, backend: AuditBackend, *,
         _restore(repo_dir, before)
         return _blocked()  # Restored or not, neither verdict is reusable.
     final_observation = origin_runtime.summary()
+    if (unavailable and final_observation is not None
+            and final_observation.get('complete') is True):
+        return _unavailable(config, repo_dir.name)
     if (failed or len(receipts) != 2 or final_observation is None
             or final_observation.get('complete') is not True):
         return _blocked()
     return reduce_parallel_results(config, repo_dir.name, before, after,
-                                   _strict_pass(receipts['security'].evidence),
-                                   _strict_pass(receipts['review'].evidence))
+                                   receipts['security'].evidence, receipts['review'].evidence)

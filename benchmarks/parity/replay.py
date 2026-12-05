@@ -78,7 +78,7 @@ def replay(repo: Path, task: dict, evidence: Path,
         # No .git, hooks, remote, index or executable acceptance code in this copy.
         _bounded_git(('apply', '--check', '--', str(patch_path)), tree)
         _bounded_git(('apply', '--', str(patch_path)), tree)
-        records = {}
+        records: dict[str, dict[str, str | bool]] = {}
         total = 0
         for path in sorted(tree.rglob('*')):
             if path.is_symlink() or path.name.casefold() == '.git':

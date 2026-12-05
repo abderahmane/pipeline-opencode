@@ -110,3 +110,17 @@ def test_off_and_enforce_not_qualified(observation):
     assert store.usage(ROOT).calls == 0
     with pytest.raises(ValueError, match='enforce non qualifié'):
         Config(origin_budget='enforce')
+
+
+def test_same_trusted_run_replay_refuses_second_launch(observation):
+    config, store = observation
+    for index in range(2):
+        origin_runtime.begin('log', observation_id='stable-host-run', trusted_replay=True)
+        origin_runtime.configure(config, Reader(), [{'row_number': 1}], resume=False)
+        if index == 0:
+            assert origin_runtime.reserve_attempt(1, 1) == 'stable-host-run:1'
+        else:
+            with pytest.raises(origin_runtime.DuplicateAttempt):
+                origin_runtime.reserve_attempt(1, 1)
+    assert store.usage(ROOT).calls == 1
+    assert store.usage(ROOT).pending == 1

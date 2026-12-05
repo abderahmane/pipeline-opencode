@@ -28,7 +28,13 @@ from benchmarks.parity import cgroup_fixture, sandbox
 from opencode_pipeline import ecc
 from opencode_pipeline.ecc_parallel import AuditEvidence
 from opencode_pipeline.ecc_parallel_supervisor import AuditReceipt, AuditRequest
-from opencode_pipeline.parallel_slots import Attempt, Lease, SlotError, SlotPolicy, Slots
+from opencode_pipeline.parallel_slots import (
+    Attempt,
+    Lease,
+    SlotError,
+    SlotPolicy,
+    Slots,
+)
 from scripts.safe_git import _bounded_git
 
 MODEL = 'bench-fixture/review'
@@ -280,7 +286,7 @@ class Docker:
         self.prefix = [binary, '--host', 'unix:///var/run/docker.sock', '--config', str(config)]
         self.env = {'PATH': os.defpath, 'LC_ALL': 'C'}
 
-    def call(self, args: list[str], deadline: float) -> str:
+    def invoke(self, args: list[str], deadline: float) -> str:
         remaining(deadline)
         proc = subprocess.Popen(self.prefix + args, env=self.env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -380,14 +386,14 @@ class Handle:
         cgroup_fixture.validate_host(self.delegate)
         self.started = True  # includes partial Docker creation
         deadline = self.request.deadline
-        identifier = self.docker.call(command(self.image, self.name, self.repo, self.code,
+        identifier = self.docker.invoke(command(self.image, self.name, self.repo, self.code,
                                               self.delegate, self.parent), deadline).strip()
         if not re.fullmatch(r'[0-9a-f]{64}', identifier):
             raise ValueError('invalid container identity')
         self.created_id = identifier
         self.proc = self.docker.attach(self.name)
         while True:
-            info = json.loads(self.docker.call(['inspect', '--type=container', self.name], deadline))[0]
+            info = json.loads(self.docker.invoke(['inspect', '--type=container', self.name], deadline))[0]
             if info['Id'] != identifier:
                 raise ValueError('container identity changed')
             if info['State']['Running']:
@@ -459,13 +465,13 @@ class Handle:
             (self.delegate / 'cgroup.kill').write_text('1\n', encoding='ascii')
             wait_empty(self.delegate, deadline)
             # Exact name filter; a successful list is required, not a failing inspect.
-            ids = self.docker.call(['container', 'ls', '-aq', '--no-trunc', '--filter',
+            ids = self.docker.invoke(['container', 'ls', '-aq', '--no-trunc', '--filter',
                                     f'name=^/{self.name}$'], deadline).split()
             if ids:
                 if len(ids) != 1 or (self.created_id is not None and ids[0] != self.created_id):
                     return False
-                self.docker.call(['rm', '-f', ids[0]], deadline)
-            if self.docker.call(['container', 'ls', '-aq', '--no-trunc', '--filter',
+                self.docker.invoke(['rm', '-f', ids[0]], deadline)
+            if self.docker.invoke(['container', 'ls', '-aq', '--no-trunc', '--filter',
                                  f'name=^/{self.name}$'], deadline).strip():
                 return False
             self._pinned()
@@ -511,7 +517,7 @@ class Backend:
         config = root / 'docker-config'
         config.mkdir(mode=0o700)
         self.docker = Docker(config)
-        info = json.loads(self.docker.call(['info', '--format', '{{json .}}'], time.monotonic() + 10))
+        info = json.loads(self.docker.invoke(['info', '--format', '{{json .}}'], time.monotonic() + 10))
         driver = info.get('CgroupDriver')
         if (driver not in ('systemd', 'cgroupfs') or str(info.get('CgroupVersion')) != '2'
                 or any('rootless' in str(option) for option in info.get('SecurityOptions') or [])):

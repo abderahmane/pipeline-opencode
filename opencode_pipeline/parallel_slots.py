@@ -213,6 +213,44 @@ class Slots:
                 raise SlotError('terminaison non prouvée ; slot conservé')
             conn.execute("UPDATE runs SET state='done' WHERE id=?", (lease.run_id,))
 
+    def active_inventory(self) -> list[dict]:
+        """Read-only operator inventory, including queued and active tickets."""
+        with self._transaction() as conn:
+            return [{'run_id': run, 'repo': repo, 'iid': iid,
+                     'attempts': [{'attempt_id': ident, 'state': state} for ident, state in conn.execute(
+                         "SELECT id,state FROM attempts WHERE run=? AND state IN ('active','queued') ORDER BY ticket", (run,))]}
+                    for run, repo, iid in conn.execute("SELECT id,repo,iid FROM runs WHERE state='active' ORDER BY id")]
+
+    def reconcile_run(self, lease: Lease, *, actor: str, reason: str,
+                      revoke_and_verify: Callable[[Lease, tuple[Attempt, ...]], bool]) -> None:
+        """Explicit host reconciliation; no TTL, worker claims or CLI proof flag.
+
+        The trusted verifier MUST revoke all dispatch capability, stop the
+        supervisor and all descendants, and prove the entire run boundary empty.
+        Invoke only under operator maintenance isolation. Any failure rolls back.
+        """
+        _identifier(actor)
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000 or any(ord(c) < 32 for c in reason):
+            raise SlotError('motif opérateur invalide')
+        with self._transaction() as conn:
+            if conn.execute('SELECT repo,iid,state FROM runs WHERE id=?', (lease.run_id,)).fetchone() != (lease.repo, lease.iid, 'active'):
+                raise SlotError('run actif introuvable')
+            rows = conn.execute("SELECT id,state FROM attempts WHERE run=? AND state IN ('queued','active') ORDER BY ticket", (lease.run_id,)).fetchall()
+            attempts = tuple(Attempt(lease.run_id, ident) for ident, state in rows if state == 'active')
+            if revoke_and_verify(lease, attempts) is not True:
+                raise SlotError('terminaison non prouvée ; réservations conservées')
+            # Explicit operator schema addition supports earlier candidate registries.
+            conn.execute('CREATE TABLE IF NOT EXISTS reconciliation (seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), actor TEXT NOT NULL, reason TEXT NOT NULL, tickets TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+            conn.execute('INSERT INTO reconciliation(run,actor,reason,tickets) VALUES (?,?,?,?)', (lease.run_id, actor, reason, json.dumps(rows)))
+            conn.execute("UPDATE attempts SET state=CASE WHEN state='active' THEN 'done' ELSE 'cancelled' END WHERE run=? AND state IN ('active','queued')", (lease.run_id,))
+            conn.execute("UPDATE runs SET state='done' WHERE id=?", (lease.run_id,))
+
+    def reconciliation_log(self) -> list[tuple[str, ...]]:
+        with self._transaction() as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reconciliation'").fetchone() is None:
+                return []
+            return [tuple(str(value) for value in row) for row in conn.execute('SELECT run,actor,reason,tickets,at FROM reconciliation ORDER BY seq')]
+
     def counts(self) -> tuple[int, int, int]:
         with self._transaction() as conn:
             runs = conn.execute("SELECT count(*) FROM runs WHERE state='active'").fetchone()[0]

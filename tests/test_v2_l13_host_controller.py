@@ -312,7 +312,7 @@ def test_controller_claims_and_preserves_uncertain_worker(slots, tmp_path, fault
     else:
         assert controller.run(A, time.monotonic()+5) == 0
     assert backend.handle.started
-    assert slots.counts() == ((1,0,0) if fault == 'stop' else (0,0,0))
+    assert slots.counts() == ((1,0,0) if fault else (0,0,0))
     assert current() is None
 
 
@@ -493,3 +493,19 @@ def test_docker_recipe_reserves_both_and_retains_unconfirmed_token(tmp_path, mon
     # On a failure, the run cannot be released; inspect durable state directly.
     store = Slots(root / 'global-slots', SlotPolicy('fixture-only', ('ecc-fixture',), 1, 2))
     assert store.counts() == ((0,0,0) if cleanup_ok else (1,1,0))
+
+
+def test_host_poisoned_gate_retains_run_even_after_stop(slots, tmp_path):
+    _, context = make_context(pa_issue(iid=A.iid, repo=A.repo))
+    backend = WorkerBackend(slots)
+
+    def poisoned(deadline):
+        gate = current()
+        gate.poisoned = True
+        return 0
+
+    backend.handle.run = poisoned
+    controller = HostController(Coordinator(slots, layout(tmp_path, slots), context), backend)
+    with pytest.raises(SlotError):
+        controller.run(A, time.monotonic()+5)
+    assert slots.counts() == (1, 0, 0)

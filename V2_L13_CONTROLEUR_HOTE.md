@@ -33,3 +33,16 @@ La procédure précédente `python -m benchmarks.parity.ecc_docker ...` reste ap
 2. Workflow n8n de dispatch, identité réelle du tracker, corrections dont le parent reste `to_test`, admission et budgets observés puis approuvés, limites fournisseur effectivement observées et décision sur les requêtes internes du fournisseur.
 3. Qualification V2-L10A/L11A sur la VM, CI complète et audit indépendant. Mesures 13.3 uniquement après approbation des seuils, avec relecture n8n ; aucun gain chiffré annoncé.
 4. Retour arrière par revert du commit, sans supprimer/réinitialiser les registres ou solder une réservation non vérifiée.
+
+
+## CORR-G — rapprochement opérateur
+
+Les deux contrôleurs conservent un run non qualifié même après arrêt vérifié.
+`Slots.active_inventory()` et `reconciliation_log()` permettent de consulter les
+réservations et le journal. `Slots.reconcile_run` exige une action opérateur
+explicite (auteur, motif) et un vérificateur hôte indépendant qui révoque toutes
+les capacités de lancement et prouve la fin du superviseur et de ses descendants.
+Le règlement des tickets actifs et l'annulation des tickets en attente sont
+atomiques et journalisés ; l'identité du run n'est jamais réutilisable. Aucun
+lanceur réel ni preuve cgroup positive n'est ajouté. Ne jamais passer une lambda
+`True` en exploitation ; les callbacks de tests sont uniquement des doubles.

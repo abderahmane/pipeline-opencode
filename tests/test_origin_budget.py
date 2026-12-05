@@ -211,3 +211,37 @@ def test_existing_root_never_reassigned_as_correction(store):
     with pytest.raises(OriginError):
         reserve(store, chain=(1, 2), mode='log')
     assert store.usage(ROOT).calls == 0
+
+
+def test_sqlite_refuses_legacy_json(tmp_path):
+    ledger = Store(tmp_path)
+    ledger.legacy.write_text('old data')
+    with pytest.raises(OriginError, match='ancien registre'):
+        ledger.initialize()
+    assert ledger.legacy.read_text() == 'old data'
+    assert not ledger.path.exists()
+
+
+def test_operator_reconciliation_and_reset_preserve_identities(store):
+    assert reserve(store, duration=200).allowed
+    assert store.pending(ROOT) == [('run1:1', 200)]
+    with pytest.raises(OriginError):
+        store.reset(ROOT, actor='alice', reason='decision')
+    with pytest.raises(OriginError):
+        store.reconcile(ROOT, 'run1:1', actor='alice', reason='incident', verified_stopped=lambda *_: False)
+    assert store.usage(ROOT).pending == 1
+    store.reconcile(ROOT, 'run1:1', actor='alice', reason='incident', verified_stopped=lambda *_: True)
+    assert store.usage(ROOT).ai_ms == 200
+    store.reset(ROOT, actor='alice', reason='decision')
+    assert store.usage(ROOT).calls == 0
+    assert reserve(store, duration=200).duplicate
+    assert store.observation_usage(ROOT, 'run1').ai_ms == 200
+    assert [row[0] for row in store.audit(ROOT)] == ['enroll', 'reconcile', 'reset']
+
+
+def test_reconciliation_observed_duration(store):
+    assert reserve(store).allowed
+    store.reconcile(ROOT, 'run1:1', actor='alice', reason='observed', verified_stopped=lambda *_: True, observed_ms=250)
+    assert store.usage(ROOT).ai_ms == 250
+    with pytest.raises(OriginError):
+        store.reconcile(ROOT, 'run1:1', actor='alice', reason='again', verified_stopped=lambda *_: True, observed_ms=0)

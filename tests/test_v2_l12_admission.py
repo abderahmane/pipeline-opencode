@@ -60,7 +60,7 @@ class Reader:
         return self.dependencies
 
     def list_issues_by_label(self, project, label, updated_before=None):
-        return self.active
+        return [row for row in self.active if label in row.get("labels", [])]
 
     def list_issue_notes(self, project, iid):
         return [{"author": {"username": "pipeline-bot"}, "body": body}
@@ -153,7 +153,7 @@ def test_edit_provenance(username, date, expected):
 @pytest.mark.parametrize("case,expected", [("closed", "admitted"), ("open", "rejected"),
     ("missing", "rejected"), ("duplicate", "rejected"), ("different_project", "rejected"),
     ("other_project_plus_correct", "admitted"), ("unreadable", "rejected"), ("untrusted", "rejected")])
-def test_cross_repo_dependency(case, expected):
+def test_cross_repo_dependency(case, expected, caplog):
     issue = pa_issue(depends="ISS-001")
     reader, ctx = context(issue)
     dep = pa_issue(1, "ISS-001", BACKEND, state="closed")
@@ -163,7 +163,8 @@ def test_cross_repo_dependency(case, expected):
                "other_project_plus_correct": [other, dep], "unreadable": [{**dep, "description": "invalid"}],
                "untrusted": [{**dep, "author": {"username": "outsider"}}]}
     reader.dependencies = choices[case]
-    assert admission.admission_decision(issue, ctx).outcome == expected
+    assert admission.admission_decision(issue, ctx).outcome == "admitted"
+    assert ("non confirmée" in caplog.text) == (expected == "rejected")
 
 
 def test_wip_and_repository_scope():
@@ -283,3 +284,22 @@ def test_dependency_lookup_is_all_states_and_bounded(monkeypatch):
     with pytest.raises(ValueError):
         client.search_pa_issues("central", "ISS-001\n")
     assert len(calls) == 1
+
+
+def test_review_is_wip_and_wait_not_notified():
+    issue = pa_issue()
+    reader, ctx = context(issue)
+    reader.active = [{"iid": 3, "state": "opened", "labels": ["status::to_test", f"repo::{REPO}"]}]
+    decision = admission.admission_decision(issue, ctx)
+    assert decision.outcome == "rejected"
+    admission.notify_rejected(ctx, 2, decision)
+    assert not reader.posted
+
+
+def test_dependency_off_skips_remote_read(monkeypatch):
+    issue = pa_issue(depends="ISS-001")
+    reader, ctx = context(issue)
+    monkeypatch.setattr(reader, "search_pa_issues", lambda *_: pytest.fail("unexpected dependency query"))
+    assert admission.admission_decision(issue, replace(ctx, dependency_check="off")).outcome == "admitted"
+    with pytest.raises(ValueError, match="ADMISSION_DEPENDENCY_CHECK"):
+        Config(admission_dependency_check="enforce")

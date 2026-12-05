@@ -51,14 +51,16 @@ class HostController:
             raise SlotError('admission ou réservation refusée')
         gate = Gate(self.coordinator.slots, lease, handle.prepare_attempt, run_deadline=deadline)
         started = False
+        qualified = False
         try:
             if time.monotonic() >= deadline:
                 raise SlotError('échéance atteinte avant lancement')
             with bound(gate):
                 started = True
                 result = handle.run(deadline)
-            if gate.poisoned or time.monotonic() > deadline:
+            if type(result) is not int or gate.poisoned or time.monotonic() > deadline:
                 raise SlotError('run non qualifié ou hors délai')
+            qualified = True
             return result
         finally:
             if started:
@@ -71,7 +73,8 @@ class HostController:
             if not verified:
                 raise SlotError('arrêt du worker non prouvé ; réservation conservée')
             # Refused by the store if any attempt is still active or queued.
-            self.coordinator.slots.finish_run(lease, lambda _: True)
+            if qualified or not started:
+                self.coordinator.slots.finish_run(lease, lambda _: True)
 
 
 class IpcWorkerHandle(HostProof, Protocol):

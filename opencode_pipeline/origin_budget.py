@@ -5,14 +5,12 @@ historical baseline before admission can rely on this store. No money or tokens.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
+import sqlite3
 import stat
-import tempfile
-import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -27,7 +25,6 @@ _HEADER = re.compile(
     rf'Issue de correction automatique créée après le refus de la MR ![1-9][0-9]* dans `({_BRANCH})`\. '
     r'Issue d’origine : #([1-9][0-9]*)\.'
 )
-_MAX_BYTES = 16 * 1024 * 1024
 _MAX_COUNTER = 10**12
 _KINDS = frozenset({'dev', 'test', 'review', 'acceptance', 'technical', 'other'})
 _INTERNAL = frozenset({'test', 'review', 'acceptance'})
@@ -200,173 +197,136 @@ def _decode_unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _usage(root: dict) -> Usage:
-    totals = dict.fromkeys(('test', 'review', 'acceptance', 'technical', 'calls', 'ai_ms', 'reserved_ms', 'pending'), 0)
-    for event in root['events'].values():
-        kind = event['kind']
-        if kind in _INTERNAL or kind == 'technical':
-            totals[kind] += 1
-        totals['calls'] += 1
-        if event['actual_ms'] is None:
-            totals['reserved_ms'] += event['reserved_ms']
-            totals['pending'] += 1
-        else:
-            totals['ai_ms'] += event['actual_ms']
-    return Usage(**totals, external=len(root['external']))
-
-
-def _validate(data: object) -> dict:
-    if not isinstance(data, dict) or set(data) != {'schema', 'roots'} or type(data['schema']) is not int or data['schema'] != 1:
-        raise OriginError('schéma registre inconnu')
-    roots = data['roots']
-    if not isinstance(roots, dict):
-        raise OriginError('registre invalide')
-    seen_events: set[str] = set()
-    seen_corrections: set[tuple[str, str, str, int]] = set()
-    root_identities: set[tuple[str, str, str, int]] = set()
-    for key, row in roots.items():
-        identity = json.loads(key)
-        if not isinstance(identity, list) or len(identity) != 4 or RootKey(*identity).encoded() != key:
-            raise OriginError('identité racine invalide')
-        root_identities.add((identity[0], identity[1], identity[2], identity[3]))
-        if not isinstance(row, dict) or set(row) != {'enrollment', 'external', 'events'}:
-            raise OriginError('racine invalide')
-        _identifier(row['enrollment'])
-        external, events = row['external'], row['events']
-        if not isinstance(external, list) or not isinstance(events, dict):
-            raise OriginError('événements invalides')
-        for iid in external:
-            _count(iid, positive=True)
-            scope = (identity[0], identity[1], identity[2], iid)
-            if iid == identity[3] or scope in seen_corrections:
-                raise OriginError('correction dupliquée ou réattribuée')
-            seen_corrections.add(scope)
-        for event_id, event in events.items():
-            if (not isinstance(event, dict) or set(event) != {'kind', 'reserved_ms', 'actual_ms'}
-                    or not isinstance(event['kind'], str) or event['kind'] not in _KINDS):
-                raise OriginError('événement invalide')
-            _identifier(event_id)
-            if event_id in seen_events:
-                raise OriginError('événement réattribué')
-            seen_events.add(event_id)
-            _count(event['reserved_ms'], positive=True)
-            if event['actual_ms'] is not None:
-                _count(event['actual_ms'])
-    if root_identities & seen_corrections:
-        raise OriginError('une correction ne peut pas devenir une racine')
-    return data
-
-
 class Store:
-    """Single-host JSON store; no automatic creation, reset, or crash refund.
+    """Normalized SQLite ledger on a private, trusted local filesystem.
 
-    Parent directory must be operator-owned/trusted and on a local filesystem.
-    Reservations are durable before use; pending events count against limits.
-    Event IDs must be globally unique (run ID + call ordinal).
+    A legacy JSON ledger is never silently replaced. Event identities and root
+    membership survive resets. Only the host may attest an orphan's cleanup.
     """
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
-        self.path = directory / '.pipeline-origin-budget.json'
-        self.lock = directory / '.pipeline-origin-budget.lock'
+        self.path = directory / '.pipeline-origin-budget.sqlite3'
+        self.legacy = directory / '.pipeline-origin-budget.json'
+
+    def _check(self, *, initial: bool = False) -> None:
+        info = self.directory.stat()
+        if (not self.directory.is_absolute() or self.directory.resolve() != self.directory
+                or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+            raise OriginError('répertoire registre non privé')
+        if os.path.lexists(self.legacy):
+            raise OriginError('ancien registre JSON présent : migration explicite requise')
+        for suffix in ('', '-journal', '-wal', '-shm'):
+            path = self.path.with_name(self.path.name + suffix)
+            if (suffix or initial) and not os.path.lexists(path):
+                continue
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise OriginError('registre ou journal non fiable')
 
     @contextmanager
-    def _locked(self) -> Iterator[None]:
-        if not self.directory.is_dir() or self.directory.is_symlink():
-            raise OriginError('répertoire registre invalide')
-        fd = os.open(self.lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    def _transaction(self, *, initial: bool = False) -> Iterator[sqlite3.Connection]:
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise OriginError('verrou invalide')
-            deadline = time.monotonic() + 2
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError as exc:
-                    if time.monotonic() >= deadline:
-                        raise OriginError('registre occupé') from exc
-                    time.sleep(0.01)
-            yield
-        finally:
-            os.close(fd)
-
-    def _load(self) -> dict:
-        try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, 'rb') as stream:
-                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                    raise OriginError('registre non régulier')
-                raw = stream.read(_MAX_BYTES + 1)
-            if len(raw) > _MAX_BYTES:
-                raise OriginError('registre trop volumineux')
-            return _validate(json.loads(raw, object_pairs_hook=_decode_unique))
-        except (OSError, ValueError, TypeError, RecursionError) as exc:
-            raise OriginError('registre absent ou non fiable') from exc
-
-    def _save(self, data: dict) -> None:
-        _validate(data)
-        raw = json.dumps(data, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-        if len(raw) > _MAX_BYTES:
-            raise OriginError('registre trop volumineux')
-        fd, temp = tempfile.mkstemp(prefix='.origin-budget-', dir=self.directory)
-        try:
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, self.path)
-            parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            self._check()
+            conn = sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True, timeout=2, isolation_level=None)
             try:
-                os.fsync(parent)
+                conn.execute('PRAGMA foreign_keys=ON')
+                conn.execute('PRAGMA synchronous=FULL')
+                conn.execute('BEGIN IMMEDIATE')
+                if not initial and conn.execute('SELECT schema_version FROM meta').fetchall() != [(1,)]:
+                    raise OriginError('schéma registre inconnu')
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
             finally:
-                os.close(parent)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
+                conn.close()
+        except (OSError, sqlite3.Error) as exc:
+            raise OriginError('registre absent, occupé ou non fiable') from exc
 
     def initialize(self) -> None:
-        """Explicit operator bootstrap only; never from a missing-store fallback."""
-        with self._locked():
-            if os.path.lexists(self.path):
-                raise OriginError('registre déjà présent')
-            self._save({'schema': 1, 'roots': {}})
-
-    def enroll(self, root: RootKey, evidence: str) -> None:
-        """Only after an operator establishes a zero historical baseline."""
-        _identifier(evidence)
-        with self._locked():
-            data = self._load()
-            key = root.encoded()
-            if key in data['roots']:
-                raise OriginError('racine déjà inscrite')
-            data['roots'][key] = {'enrollment': evidence, 'external': [], 'events': {}}
-            self._save(data)
+        try:
+            self._check(initial=True)
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+        except OSError as exc:
+            raise OriginError('initialisation refusée') from exc
+        with self._transaction(initial=True) as conn:
+            conn.execute('CREATE TABLE meta (schema_version INTEGER NOT NULL)')
+            conn.execute('INSERT INTO meta VALUES (1)')
+            conn.execute('CREATE TABLE roots (key TEXT PRIMARY KEY, enrollment TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0)')
+            conn.execute('CREATE TABLE members (identity TEXT PRIMARY KEY, root TEXT NOT NULL REFERENCES roots(key), iid INTEGER NOT NULL, epoch INTEGER NOT NULL)')
+            conn.execute('CREATE INDEX member_root ON members(root,epoch)')
+            conn.execute("CREATE TABLE events (id TEXT PRIMARY KEY, root TEXT NOT NULL REFERENCES roots(key), epoch INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('dev','test','review','acceptance','technical','other')), reserved_ms INTEGER NOT NULL CHECK(reserved_ms>0), actual_ms INTEGER CHECK(actual_ms>=0))")
+            conn.execute('CREATE INDEX event_root ON events(root,epoch)')
+            conn.execute('CREATE TABLE audit (seq INTEGER PRIMARY KEY, root TEXT NOT NULL REFERENCES roots(key), action TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+        parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
 
     @staticmethod
-    def _row(data: dict, root: RootKey) -> dict:
-        row = data['roots'].get(root.encoded())
-        if not isinstance(row, dict):
+    def _epoch(conn: sqlite3.Connection, root: RootKey) -> int:
+        row = conn.execute('SELECT epoch FROM roots WHERE key=?', (root.encoded(),)).fetchone()
+        if row is None:
             raise OriginError('racine sans historique attesté')
-        return row
+        return _count(row[0])
+
+    @staticmethod
+    def _audit(conn: sqlite3.Connection, root: RootKey, action: str, actor: str, reason: str, detail: str) -> None:
+        _identifier(actor)
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000 or any(ord(c) < 32 for c in reason):
+            raise OriginError('motif opérateur invalide')
+        conn.execute('INSERT INTO audit(root,action,actor,reason,detail) VALUES (?,?,?,?,?)',
+                     (root.encoded(), action, actor, reason, detail))
+
+    def enroll(self, root: RootKey, evidence: str, *, actor: str = 'operator') -> None:
+        _identifier(evidence)
+        with self._transaction() as conn:
+            key = root.encoded()
+            conn.execute('INSERT INTO roots(key,enrollment) VALUES (?,?)', (key, evidence))
+            conn.execute('INSERT INTO members VALUES (?,?,?,0)', (key, key, root.iid))
+            self._audit(conn, root, 'enroll', actor, evidence, '')
+
+    @staticmethod
+    def _usage(conn: sqlite3.Connection, root: RootKey, epoch: int | None, observation: str | None = None) -> Usage:
+        where = 'root=?'
+        args: list[str | int] = [root.encoded()]
+        if epoch is not None:
+            where += ' AND epoch=?'
+            args.append(epoch)
+        if observation is not None:
+            # Exact prefix and decimal ordinal, no wildcard or SQL interpolation.
+            where += " AND substr(id,1,?)=? AND substr(id,? )<>'' AND substr(id,?) NOT GLOB '*[^0-9]*'"
+            prefix = observation + ':'
+            args.extend([len(prefix), prefix, len(prefix)+1, len(prefix)+1])
+        totals: dict[str, int] = dict.fromkeys(('test', 'review', 'acceptance', 'technical', 'calls', 'ai_ms', 'reserved_ms', 'pending'), 0)
+        for kind, calls, used, reserved, pending in conn.execute(
+                'SELECT kind,count(*),coalesce(sum(actual_ms),0),coalesce(sum(CASE WHEN actual_ms IS NULL THEN reserved_ms ELSE 0 END),0),sum(actual_ms IS NULL) FROM events WHERE ' + where + ' GROUP BY kind', args):
+            if kind in _INTERNAL or kind == 'technical':
+                totals[kind] += calls
+            totals['calls'] += calls
+            totals['ai_ms'] += used
+            totals['reserved_ms'] += reserved
+            totals['pending'] += pending
+        external = 0 if epoch is None else int(conn.execute('SELECT count(*) FROM members WHERE root=? AND epoch=? AND identity<>root', (root.encoded(), epoch)).fetchone()[0])
+        return Usage(**totals, external=external)
 
     def usage(self, root: RootKey) -> Usage:
-        with self._locked():
-            return _usage(self._row(self._load(), root))
+        with self._transaction() as conn:
+            return self._usage(conn, root, self._epoch(conn, root))
 
     def observation_usage(self, root: RootKey, observation_id: str) -> Usage:
-        """Read one observation, without creating or replaying any budget events."""
         _identifier(observation_id)
-        prefix = observation_id + ':'
-        with self._locked():
-            row = self._row(self._load(), root)
-            selected = {key: event for key, event in row['events'].items()
-                        if key.startswith(prefix) and key[len(prefix):].isdecimal()}
-            return _usage({'external': [], 'events': selected})
+        with self._transaction() as conn:
+            self._epoch(conn, root)
+            return self._usage(conn, root, None, observation_id)
 
     def reserve(self, origin: Origin, event_id: str, kind: str, duration_ms: int,
                 limits: Limits, *, mode: str) -> Decision:
-        """Atomic check + reservation. Duplicate is NEVER permission to execute again."""
         _identifier(event_id)
         _count(duration_ms, positive=True)
         if kind not in _KINDS or mode not in {'log', 'enforce'}:
@@ -376,43 +336,72 @@ class Store:
             raise OriginError('chaîne invalide')
         for iid in chain:
             _count(iid, positive=True)
-        with self._locked():
-            data = self._load()
-            row = self._row(data, origin.root)
-            for key, other in data['roots'].items():
-                if event_id in other['events']:
-                    if key != origin.root.encoded() or other['events'][event_id]['kind'] != kind or other['events'][event_id]['reserved_ms'] != duration_ms:
-                        raise OriginError('identité événement incohérente')
-                    return Decision(False, (), duplicate=True)
-            used = _usage(row)
-            external = sorted(set(row['external']) | set(chain[1:]))
-            projected = {
-                'internal': used.internal + int(kind in _INTERNAL),
-                'external': len(external),
-                'technical': used.technical + int(kind == 'technical'),
-                'ai_ms': used.ai_ms + used.reserved_ms + duration_ms,
-            }
+        root = origin.root
+        key = root.encoded()
+        with self._transaction() as conn:
+            epoch = self._epoch(conn, root)
+            old = conn.execute('SELECT root,kind,reserved_ms FROM events WHERE id=?', (event_id,)).fetchone()
+            if old is not None:
+                if old != (key, kind, duration_ms):
+                    raise OriginError('identité événement incohérente')
+                return Decision(False, (), duplicate=True)
+            members = [(RootKey(root.forge, root.instance, root.project, iid).encoded(), iid) for iid in chain[1:]]
+            new = 0
+            for ident, _ in members:
+                row = conn.execute('SELECT root,epoch FROM members WHERE identity=?', (ident,)).fetchone()
+                if row is not None and row[0] != key:
+                    raise OriginError('correction réattribuée')
+                if row is None or row[1] != epoch:
+                    new += 1
+            used = self._usage(conn, root, epoch)
+            projected = {'internal': used.internal + int(kind in _INTERNAL), 'external': used.external + new,
+                         'technical': used.technical + int(kind == 'technical'),
+                         'ai_ms': used.ai_ms + used.reserved_ms + duration_ms}
             exceeded = tuple(k for k, v in projected.items() if v > asdict(limits)[k])
-            row['external'] = external
-            _validate(data)
             if exceeded and mode == 'enforce':
                 return Decision(False, exceeded)
-            row['events'][event_id] = {'kind': kind, 'reserved_ms': duration_ms, 'actual_ms': None}
-            self._save(data)
+            for ident, iid in members:
+                conn.execute('INSERT INTO members VALUES (?,?,?,?) ON CONFLICT(identity) DO UPDATE SET epoch=excluded.epoch', (ident, key, iid, epoch))
+            conn.execute('INSERT INTO events VALUES (?,?,?,?,?,NULL)', (event_id, key, epoch, kind, duration_ms))
             return Decision(True, exceeded)
 
     def settle(self, root: RootKey, event_id: str, actual_ms: int) -> None:
-        """Idempotent settlement; conflicting replay is an error, not a refund."""
         _count(actual_ms)
-        with self._locked():
-            data = self._load()
-            row = self._row(data, root)
-            event = row['events'].get(event_id)
-            if event is None:
+        with self._transaction() as conn:
+            row = conn.execute('SELECT actual_ms FROM events WHERE root=? AND id=?', (root.encoded(), event_id)).fetchone()
+            if row is None:
                 raise OriginError('réservation inconnue')
-            if event['actual_ms'] is not None:
-                if event['actual_ms'] != actual_ms:
-                    raise OriginError('mesure contradictoire')
-                return
-            event['actual_ms'] = actual_ms
-            self._save(data)
+            if row[0] is not None and row[0] != actual_ms:
+                raise OriginError('mesure contradictoire')
+            conn.execute('UPDATE events SET actual_ms=? WHERE root=? AND id=?', (actual_ms, root.encoded(), event_id))
+
+    def pending(self, root: RootKey) -> list[tuple[str, int]]:
+        with self._transaction() as conn:
+            self._epoch(conn, root)
+            return [(str(event), int(ms)) for event, ms in conn.execute('SELECT id,reserved_ms FROM events WHERE root=? AND actual_ms IS NULL ORDER BY id', (root.encoded(),))]
+
+    def reconcile(self, root: RootKey, event_id: str, *, actor: str, reason: str,
+                  verified_stopped: Callable[[RootKey, str], bool], observed_ms: int | None = None) -> None:
+        """Host API only: no CLI boolean can stand in for independent proof."""
+        with self._transaction() as conn:
+            row = conn.execute('SELECT reserved_ms,actual_ms FROM events WHERE root=? AND id=?', (root.encoded(), event_id)).fetchone()
+            if row is None or row[1] is not None or verified_stopped(root, event_id) is not True:
+                raise OriginError('réservation orpheline non prouvée')
+            actual = _count(row[0] if observed_ms is None else observed_ms)
+            self._audit(conn, root, 'reconcile', actor, reason, json.dumps([event_id, actual]))
+            conn.execute('UPDATE events SET actual_ms=? WHERE root=? AND id=?', (actual, root.encoded(), event_id))
+
+    def reset(self, root: RootKey, *, actor: str, reason: str) -> None:
+        """Explicit baseline change, preserving all historical event IDs."""
+        with self._transaction() as conn:
+            epoch = self._epoch(conn, root)
+            usage = self._usage(conn, root, epoch)
+            if usage.pending:
+                raise OriginError('réservations non soldées')
+            self._audit(conn, root, 'reset', actor, reason, json.dumps(asdict(usage)))
+            conn.execute('UPDATE roots SET epoch=? WHERE key=?', (epoch+1, root.encoded()))
+
+    def audit(self, root: RootKey) -> list[tuple[str, ...]]:
+        with self._transaction() as conn:
+            self._epoch(conn, root)
+            return [tuple(str(value) for value in row) for row in conn.execute('SELECT action,actor,reason,detail,at FROM audit WHERE root=? ORDER BY seq', (root.encoded(),))]
