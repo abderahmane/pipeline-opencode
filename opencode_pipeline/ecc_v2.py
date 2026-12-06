@@ -17,6 +17,7 @@ from .prompt_rules import PATH_RULE
 # Fixed identifiers; issue text can never choose a role, model or command.
 READONLY = "pipeline-review"
 WRITER = "pipeline-develop"
+EDIT_ONLY = "pipeline-edit"
 PHASES = {
     "plan": (READONLY, "Établis un plan concret (fichiers, risques, tests, cas limites). Termine par PLAN_DEBUT, le plan (60 lignes maximum), puis PLAN_FIN sur des lignes dédiées."),
     "design-review": (READONLY, "Vérifie le plan contre le dépôt. Respecte le contrat VERDICT_CONCEPTION et les gravités précisés dans la demande de revue de conception."),
@@ -47,24 +48,28 @@ def _rule(action: str, effect: str) -> dict[str, str]:
 
 def profile_config(role: str, env: Mapping[str, str]) -> dict[str, Any]:
     """Build a fresh V2-only configuration with phase-specific hard denials."""
-    if role not in (READONLY, WRITER) or env.get(ap.OPENCODE_RUNTIME) != "v2":
+    if role not in (READONLY, WRITER, EDIT_ONLY) or env.get(ap.OPENCODE_RUNTIME) != "v2":
         raise ValueError("profil ECC natif V2 inconnu ou runtime incorrect")
     if env.get(ap.OPENCODE_INLINE_CONFIG):
         raise ValueError("configuration inline externe interdite")
     base = json.loads(ap.agent_permission_env(env)[ap.OPENCODE_INLINE_CONFIG])
     if not isinstance(base, dict):
         raise ValueError("configuration ECC V2 non structurée")
-    allowed = ["read", "glob", "grep"] + (["shell", "edit"] if role == WRITER else [])
-    denied = list(_BLOCKED) + (["shell", "edit"] if role == READONLY else [])
+    allowed = ["read", "glob", "grep"] + (["shell", "edit"] if role == WRITER else ["edit"] if role == EDIT_ONLY else [])
+    denied = list(_BLOCKED) + (["shell", "edit"] if role == READONLY else ["shell"] if role == EDIT_ONLY else [])
     # Last matching agent rule wins. Explicit allowlist, then secret/Git restrictions.
     rules = [_rule("*", "deny")] + [_rule(a, "allow") for a in allowed]
     rules += ap.v2_required_permissions(env) + [_rule(a, "deny") for a in denied]
     base["agents"] = {role: {
         "mode": "primary", "description": "Profil ECC natif du pipeline",
         "system": _SYSTEM + (" Lecture seule: aucun shell ni édition." if role == READONLY
+                             else " Édition limitée au dépôt; tests exécutés par le pipeline, aucun shell." if role == EDIT_ONLY
                              else " Édition limitée au dépôt; exécute les tests pertinents."),
         "permissions": rules,
     }}
+    if role == EDIT_ONLY:
+        base["permissions"] = [_rule("*", "deny")] + [_rule(a, "allow") for a in allowed]
+        base["permissions"] += ap.v2_required_permissions(env) + [_rule(a, "deny") for a in denied]
     base["default_agent"] = role
     # Hard policy applies even if a hostile repository defines an agent allow rule.
     base["policies"] += [{"action": "tool.use", "resource": a + ":*", "effect": "deny"}
@@ -122,7 +127,7 @@ class PreparedRequest:
 
 
 def prepare_request(phase: str, model: str, prompt: str, env: Mapping[str, str], *,
-                    staged_diff: str | None = None) -> PreparedRequest:
+                    staged_diff: str | None = None, edit_only: bool = False) -> PreparedRequest:
     """Prepare only; caller must supply a complete, redacted staged diff for reviews.
 
     No shell, template expansion, child agent, retries or model call here. The
@@ -135,6 +140,13 @@ def prepare_request(phase: str, model: str, prompt: str, env: Mapping[str, str],
     if phase in _DIFF_PHASES and not (staged_diff and staged_diff.strip()):
         raise ValueError("diff indexé complet et expurgé requis")
     role, instruction = PHASES[phase]
+    if edit_only:
+        if phase not in ("build-fix", "review-fix"):
+            raise ValueError("phase non autorisée sans shell")
+        role = EDIT_ONLY
+        instruction = ("Analyse les diagnostics ou constats fournis, corrige la cause minimale "
+                       "et ajoute les tests nécessaires. Ne lance aucune commande : les tests "
+                       "sont exécutés par le pipeline isolé. Ne prétends pas les avoir exécutés.")
     # JSON is data framing, not an injection security boundary. No command templates.
     data = json.dumps({"demande": prompt, "diff_indexe": staged_diff}, ensure_ascii=False)
     if len(data.encode("utf-8")) > _MAX_DATA_BYTES:

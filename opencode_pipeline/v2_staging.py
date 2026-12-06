@@ -35,22 +35,26 @@ def scanner_identity(scanner: Path, expected: str) -> str:
     return actual
 
 
-def scan_blobs(work: Path, blobs: Path, scanner: Path, expected_sha256: str, count: int) -> dict[str, Any]:
+def scan_blobs(work: Path, blobs: Path, scanner: Path, expected_sha256: str, count: int, *,
+               fingerprint: bool = False) -> dict[str, Any]:
     """Scan a host-owned neutral directory; never return finding contents."""
     scanner_identity(scanner, expected_sha256)
     config = work / 'gitleaks.toml'
     config.write_text('[extend]\nuseDefault = true\n')
     output = work / 'report.json'
     env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': str(work), 'LANG': 'C', 'LC_ALL': 'C'}
-    command = [str(scanner), 'dir', '--no-banner', '--redact', '--log-level', 'error',
+    command = [str(scanner), 'dir', '--no-banner', '--redact=0' if fingerprint else '--redact', '--log-level', 'error',
                '--config', str(config), '--ignore-gitleaks-allow', '--report-format', 'json',
                '--report-path', str(output), '--exit-code', '3', '--max-target-megabytes', '0', str(blobs)]
     result = subprocess.run(command, cwd=work, env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, timeout=120, check=False)
     scanner_identity(scanner, expected_sha256)
-    if output.is_symlink() or not output.is_file() or output.stat().st_size > 8 * 1024 * 1024:
-        raise ValueError('scanner-report-missing-or-invalid')
-    findings = json.loads(output.read_text())
+    try:
+        if output.is_symlink() or not output.is_file() or output.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError('scanner-report-missing-or-invalid')
+        findings = json.loads(output.read_text())
+    finally:
+        output.unlink(missing_ok=True)
     if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
         raise ValueError('scanner-report-shape')
     report: dict[str, Any] = {'scanner_sha256': expected_sha256, 'submitted_files': count, 'finding_count': len(findings)}
@@ -60,6 +64,28 @@ def scan_blobs(work: Path, blobs: Path, scanner: Path, expected_sha256: str, cou
         report['status'] = 'VIOLATION'
     else:
         raise ValueError('scanner-verdict-mismatch')
+    if fingerprint:
+        rows = []
+        for item in findings:
+            blob, rule, secret, line = (item.get(k) for k in ('File', 'RuleID', 'Secret', 'StartLine'))
+            if (not isinstance(blob, str) or not isinstance(rule, str) or not rule
+                    or not isinstance(secret, str) or not secret or type(line) is not int or line < 1):
+                raise ValueError('scanner-fingerprint-shape')
+            file = Path(blob)
+            if not file.is_absolute():
+                # Gitleaks may report paths relative to source or cwd.
+                if file.parent == Path('.'):
+                    file = blobs / file
+                else:
+                    file = work / file
+            if (file.resolve().parent != blobs.resolve() or file.is_symlink()
+                    or not file.is_file() or not re.fullmatch(r'b[0-9]{6}|metadata', file.name)):
+                raise ValueError('scanner-fingerprint-path')
+            with file.open('rb') as stream:
+                file_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+            rows.append({'blob': file.name, 'rule': rule, 'line': line,
+                         'file_sha256': file_sha, 'value_sha256': hashlib.sha256(secret.encode()).hexdigest()})
+        report['fingerprints'] = rows
     return report
 
 

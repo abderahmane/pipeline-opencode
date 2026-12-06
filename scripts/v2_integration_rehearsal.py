@@ -80,7 +80,7 @@ def rehearsal(root: Path) -> dict[str, Any]:
     (source/'.env').write_text('SYNTHETIC_ONLY_NOT_A_SECRET')
     raw, staged = pack_tree(source)
     checks['staging'] = staged['excluded_count'] == 2 and set(staged['manifest']) == {'canary.txt'}
-    export = inspect_export(raw, staged['manifest'])
+    export = inspect_export(raw, staged['manifest'], baseline_modes=staged['modes'])
     checks['export'] = export['ok'] is True and export['changed'] == [] and export['removed'] == []
     image, sec = 'sha256:'+'a'*64, 'b'*64
     plans = [v2_profile.parity_plan(image, 'fixture-dev', sec, '/synthetic/seccomp.json'),

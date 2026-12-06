@@ -40,7 +40,7 @@ from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_independent_sessions as independent
 from scripts import v2_run_boundary as boundary
 from scripts.v2_campaign_resume import inventory, write_json
-from scripts.v2_confined_run import EXPORT, INIT, LOAD, docker, json_result
+from scripts.v2_confined_run import EXPORT, INIT, LOAD, docker, docker_export, json_result
 from scripts.v2_confined_sessions import CAPTURE, MAX_CAPTURE, audit_capture
 from scripts.v2_host_witness import Witness
 from scripts.v2_isolated_recipe import base
@@ -462,11 +462,11 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
             report['capture_retained'] = (out / 'session-pages.json').is_file()
             if report['nonce_in_capture'] or report['token_in_capture'] or report['gateway']['runtime_canary_hits'] > 0:
                 report['status'] = 'VIOLATION'
-            exported = docker('run', '--rm', *helpers, '--user', '1000:1000', *mount[:-1],
-                              mount[-1]+',readonly', image, '-c', EXPORT).stdout
+            exported = docker_export(*helpers, '--user', '1000:1000', *mount[:-1],
+                                     mount[-1]+',readonly', image, '-c', EXPORT)
             if len(exported) > MAX_ARCHIVE:
                 raise ValueError('export-size')
-            guard = inspect_export(exported, staging['manifest'])
+            guard = inspect_export(exported, staging['manifest'], baseline_modes=staging['modes'])
             report['output'] = guard
             report['archive_sha256'] = hashlib.sha256(exported).hexdigest()
             if scanner is not None and scanner_sha256 is not None and guard.get('ok') is True:

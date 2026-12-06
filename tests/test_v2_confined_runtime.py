@@ -238,6 +238,7 @@ def test_host_orchestration_simulated(tmp_path, monkeypatch):
         raise AssertionError(args)
 
     monkeypatch.setattr(runtime,'docker',fake)
+    monkeypatch.setattr(runtime, 'docker_export', lambda *args: saved['archive'])
     monkeypatch.setattr(runtime,'json_result',inspect)
     report = runtime.case(image,tmp_path/'case','tdd',str(secpath),sh)
     assert report['status']=='INCONCLUSIVE', report

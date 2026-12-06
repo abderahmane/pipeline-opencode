@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from opencode_pipeline.v2_bounded_io import capture
 from opencode_pipeline.v2_confinement import (
     IMAGE_ENV,
     AgentProfile,
@@ -37,7 +38,9 @@ with tarfile.open(fileobj=sys.stdin.buffer,mode="r|*") as t:
   if m.isdir(): p.mkdir(mode=0o700,parents=True,exist_ok=True)
   elif m.isfile():
    p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-   with p.open('xb') as f: f.write(t.extractfile(m).read())
+   if m.mode not in (0o644,0o755): raise ValueError('unexpected file mode')
+   with p.open('xb') as f:
+    f.write(t.extractfile(m).read()); os.fchmod(f.fileno(),m.mode)
   else: raise ValueError('unexpected input')
 '''
 EXPORT = '''import os,sys,tarfile
@@ -132,6 +135,17 @@ def docker(*args, input_bytes=None, timeout=90, check=True):
     return subprocess.run(['docker', *args], input=input_bytes, capture_output=True, env=env, timeout=timeout, check=check)
 
 
+def docker_export(*args, timeout=90):
+    """Create a named export container and always remove it, including on overflow."""
+    name = 'lot9-export-' + secrets.token_hex(12)
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR') if k in os.environ}
+    docker('create', '--name', name, *args, timeout=timeout)
+    try:
+        return capture(['docker', 'start', '-a', name], limit=MAX_ARCHIVE, timeout=timeout, env=env)
+    finally:
+        docker('rm', '-f', name, timeout=30)
+
+
 def json_result(*args):
     return json.loads(docker(*args).stdout)
 
@@ -216,10 +230,10 @@ def main():
         report['docker_stopped'] = True
         report['checks'] = checks
         # Export from stopped agent's volume with separate read-only helper.
-        exported = docker('run', '--rm', *helpers, '--user', '1000:1000', *mount[:-1], mount[-1]+',readonly', image, '-c', EXPORT).stdout
+        exported = docker_export(*helpers, '--user', '1000:1000', *mount[:-1], mount[-1]+',readonly', image, '-c', EXPORT)
         if len(exported) > MAX_ARCHIVE:
             raise ValueError('export-size')
-        guard = inspect_export(exported, staging['manifest'])
+        guard = inspect_export(exported, staging['manifest'], baseline_modes=staging['modes'])
         report['output'] = guard
         report['archive_sha256'] = hashlib.sha256(exported).hexdigest()
         report['status'] = smoke_status(checks, guard)

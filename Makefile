@@ -307,3 +307,7 @@ opencode-v2-recipe:
 opencode-v2-capture:
 	@test -n "$(V2_REPORT)" && test -n "$(V2_CAPTURE)" || { echo 'V2_REPORT and V2_CAPTURE required' >&2; exit 1; }
 	python3 scripts/v2_runtime_capture.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --recipe "$(V2_REPORT)" --out "$(V2_CAPTURE)"
+
+.PHONY: opencode-v2-r10-test
+opencode-v2-r10-test:
+	python3 -m pytest -q tests/test_v2_r10*.py

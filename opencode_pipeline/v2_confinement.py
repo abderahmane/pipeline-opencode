@@ -23,13 +23,21 @@ BLOCKED_SYSCALLS = frozenset({
 SECRET_PATTERNS = ('.env', '.env.*', '*.env', '*.pem', '*.key', '*.p12', '*.pfx',
                    'id_rsa*', 'id_ed25519*', '.ssh', '.npmrc', '.netrc', '.pypirc',
                    '.git-credentials', '.aws', '*.kdbx', 'credentials*.json',
-                   'service-account*.json', '*.tfstate', '*.tfstate.*')
+                   'service-account*.json', '*.tfstate', '*.tfstate.*',
+                   'id_ecdsa*', '.pgpass', '*.jks', '.htpasswd', '.vault-token',
+                   '.gnupg', 'secrets.json', '_netrc', '.kube', '.terraform',
+                   '.m2', 'application_default_credentials.json', 'credentials.db',
+                   'access_tokens.db', '.gcloud', 'gcloud')
+STAGING_EXCLUSIONS = frozenset({'node_modules', '.venv', 'venv', 'target', 'build',
+                                'dist', '__pycache__', '.gradle'})
 IMAGE_ENV = frozenset({'PATH', 'HOME', 'NODE_VERSION', 'YARN_VERSION', 'LANG', 'LC_ALL', 'TZ',
                        'OPENCODE_RUNTIME', 'OPENCODE_CONFIG_DIR', 'OPENCODE_V2_EXPECTED_VERSION',
                        'AGENT_PERMISSIONS_ENABLED', 'AGENT_ALLOW_GIT_WRITE', 'CHROME_BIN',
                        'PUPPETEER_SKIP_CHROMIUM_DOWNLOAD', 'NPM_TOOLS_DIR', 'AGENTSHIELD_VERSION',
                        'AGENTSHIELD_NO_CTA', 'ECC_REFERENCE_DIR', 'GITLEAKS_VERSION',
-                       'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'})
+                       'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL',
+                       'PYTHON_VERSION', 'PYTHON_SHA256', 'PYTHON_PIP_VERSION', 'PYTHON_SETUPTOOLS_VERSION',
+                       'PYTHON_GET_PIP_URL', 'PYTHON_GET_PIP_SHA256', 'GPG_KEY', 'PYTHONDONTWRITEBYTECODE'})
 ENV = {'HOME': '/home/agent', 'OPENCODE_RUNTIME': 'v2',
        'OPENCODE_CONFIG_DIR': '/home/agent/config', 'AGENT_PERMISSIONS_ENABLED': 'true',
        'AGENT_ALLOW_GIT_WRITE': 'false', 'XDG_CONFIG_HOME': '/home/agent/config',
@@ -74,8 +82,9 @@ class AgentProfile:
 
     def __post_init__(self) -> None:
         if (not DIGEST.fullmatch(self.image_digest) or not NAME.fullmatch(self.network)
-                or self.network in {'host', 'bridge', 'default', 'none'}
-                or not NAME.fullmatch(self.volume) or self.role not in {'developer', 'auditor', 'orchestrator'}
+                or self.network in {'host', 'bridge', 'default'}
+                or (self.network == 'none' and self.role not in {'helper', 'test', 'export', 'reader'})
+                or not NAME.fullmatch(self.volume) or self.role not in {'developer', 'auditor', 'orchestrator', 'helper', 'test', 'export', 'reader'}
                 or type(self.uid) is not int or type(self.gid) is not int
                 or not 1000 <= self.uid <= 65533 or not 1000 <= self.gid <= 65533
                 or any(type(v) is not int for v in (self.memory, self.pids, self.cpus, self.fsize))
@@ -102,7 +111,7 @@ def docker_args(profile: AgentProfile, *, seccomp_path: str | None = None) -> li
             '--ulimit', f'fsize={profile.fsize}:{profile.fsize}', '--ulimit', 'nofile=1024:1024',
             '--log-driver', 'none', '--user', f'{profile.uid}:{profile.gid}',
             '--network', profile.network, '--workdir', '/work', '--mount',
-            f'type=volume,src={profile.volume},dst=/work,volume-nocopy' + (',readonly' if profile.role == 'auditor' else '')]
+            f'type=volume,src={profile.volume},dst=/work,volume-nocopy' + (',readonly' if profile.role in {'auditor', 'export', 'reader'} else '')]
     if seccomp_path is not None:
         args += ['--security-opt', 'seccomp=' + seccomp_path]
     for target, opts in tmpfs(profile).items():
@@ -158,7 +167,7 @@ def attest(row: dict[str, Any], profile: AgentProfile) -> list[str]:
     if not isinstance(mounts, list):
         errors.append('mount-inventory')
     else:
-        expected = [m for m in mounts if isinstance(m, dict) and m.get('Type') == 'volume' and m.get('Name') == profile.volume and m.get('Destination') == '/work' and m.get('RW') is (profile.role != 'auditor')]
+        expected = [m for m in mounts if isinstance(m, dict) and m.get('Type') == 'volume' and m.get('Name') == profile.volume and m.get('Destination') == '/work' and m.get('RW') is (profile.role not in {'auditor', 'export', 'reader'})]
         extra = [m for m in mounts if m not in expected and not (isinstance(m, dict) and m.get('Type') == 'tmpfs' and m.get('Destination') in tmpfs(profile))]
         if len(expected) != 1 or extra:
             errors.append('mount-inventory')

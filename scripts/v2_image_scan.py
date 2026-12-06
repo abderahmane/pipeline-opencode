@@ -9,7 +9,9 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import shutil
+import ssl
 import subprocess
 import tarfile
 import tempfile
@@ -28,6 +30,25 @@ MAX_METADATA = 16 * 1024**2
 MAX_ENTRIES = 300_000
 MAX_LAYERS = 128
 CHUNK = 1024**2
+
+
+
+def public_certificate(raw: bytes) -> bool:
+    """Accept only complete PEM certificate blocks and whitespace."""
+    if len(raw) > 4 * 1024**2:
+        return False
+    blocks = re.findall(rb'-----BEGIN CERTIFICATE-----[\r\n]+[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----', raw)
+    if not blocks:
+        return False
+    rest = raw
+    try:
+        for block in blocks:
+            rest = rest.replace(block, b'', 1)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.load_verify_locations(cadata=block.decode('ascii'))
+    except (ValueError, UnicodeError, ssl.SSLError):
+        return False
+    return not rest.strip()
 
 
 def file_digest(path: Path) -> str:
@@ -59,7 +80,7 @@ def copy_bounded(src: BinaryIO, dest: BinaryIO, limit: int) -> tuple[int, str]:
     return count, digest.hexdigest()
 
 
-def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> dict[str, Any]:
+def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, diagnostics: bool = False) -> dict[str, Any]:
     report: dict[str, Any] = {'schema': 'v2-image-layer-scan/1', 'status': 'INCONCLUSIVE', 'image': image,
                               'qualified': False, 'scope': 'docker-save-config-and-all-referenced-layers-scanner-coverage',
                               'layers': [], 'secret_absence_proved': False,
@@ -114,8 +135,8 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> di
             blobs = config_dir / 'blobs'
             blobs.mkdir()
             (blobs / 'b000000').write_bytes(config_raw)
-            report['config_scan'] = scan_blobs(config_dir, blobs, scanner, scanner_sha256, 1)
-            if report['config_scan']['status'] != 'PASS':
+            report['config_scan'] = scan_blobs(config_dir, blobs, scanner, scanner_sha256, 1, fingerprint=True) if diagnostics else scan_blobs(config_dir, blobs, scanner, scanner_sha256, 1)
+            if report['config_scan']['status'] != 'PASS' and not diagnostics:
                 report['status'] = report['config_scan']['status']
                 return report
             shutil.rmtree(config_dir)
@@ -139,6 +160,9 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> di
                 blobs = work / 'blobs'
                 blobs.mkdir()
                 counts = dict.fromkeys(('files', 'links', 'special', 'sensitive_names', 'entries', 'file_bytes'), 0)
+                paths: dict[str, str] = {}
+                sensitive_paths: list[str] = []
+                sensitive_entries: list[dict[str, Any]] = []
                 # Names and link destinations are scanned as neutral text too.
                 with tarfile.open(layer_file, 'r:') as payload, (blobs / 'metadata').open('w') as meta:
                     for member in payload:
@@ -146,8 +170,11 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> di
                         counts['entries'] += 1
                         if counts['entries'] > MAX_ENTRIES:
                             raise ValueError('layer-entry-limit')
-                        if name and classify_name(name) == 'exclude':
+                        sensitive = bool(name and classify_name(name) == 'exclude')
+                        if sensitive:
                             counts['sensitive_names'] += 1
+                            if diagnostics:
+                                sensitive_paths.append(name)
                         meta.write(json.dumps({'name': name, 'link': member.linkname, 'pax': member.pax_headers}, ensure_ascii=True)+'\n')
                         if meta.tell() > MAX_METADATA:
                             raise ValueError('layer-metadata-limit')
@@ -157,19 +184,37 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> di
                             if src is None or member.size > MAX_FILE or counts['file_bytes'] > MAX_LAYER or member.issparse():
                                 raise ValueError('layer-unscannable-file')
                             with src, (blobs / f'b{counts["files"]:06d}').open('wb') as dest:
-                                observed, _ = copy_bounded(src, dest, MAX_FILE)
+                                observed, content_sha = copy_bounded(src, dest, MAX_FILE)
                             if observed != member.size:
                                 raise ValueError('layer-truncated-file')
+                            if diagnostics:
+                                paths[f'b{counts["files"]:06d}'] = name
                             counts['files'] += 1
                         elif member.issym() or member.islnk():
                             counts['links'] += 1
                         elif not member.isdir():
                             counts['special'] += 1
-                scan = scan_blobs(work, blobs, scanner, scanner_sha256, counts['files'] + 1)
+                        if diagnostics and sensitive:
+                            entry = {'path': name, 'type': member.type.hex(), 'link': member.linkname,
+                                     'mode': member.mode, 'size': member.size,
+                                     'content_sha256': content_sha if member.isfile() else None}
+                            cert = (member.isfile() and member.size <= 4 * 1024**2
+                                    and public_certificate((blobs / f'b{counts["files"]-1:06d}').read_bytes()))
+                            sensitive_entries.append({'path': name, 'entry_sha256': hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest(),
+                                                      'public_certificate': cert})
+                scan = (scan_blobs(work, blobs, scanner, scanner_sha256, counts['files'] + 1, fingerprint=True)
+                        if diagnostics else scan_blobs(work, blobs, scanner, scanner_sha256, counts['files'] + 1))
+                if diagnostics:
+                    for finding in scan.get('fingerprints', []):
+                        finding['path'] = paths.get(finding['blob'], '<layer-metadata>')
+                        finding['diff_id'] = expected
+                        finding['layer'] = i
+                    scan['sensitive_paths'] = sensitive_paths
+                    scan['sensitive_entries'] = sensitive_entries
                 row = {'index': i, 'diff_id': expected, 'bytes': size, **counts, 'scan': scan}
                 report['layers'].append(row)
                 shutil.rmtree(work)
-                if scan['status'] != 'PASS':
+                if scan['status'] != 'PASS' and not diagnostics:
                     report['status'] = scan['status']
                     return report
             if file_digest(path) != archive_sha:
@@ -177,8 +222,13 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str) -> di
             # Sensitive names (including public certificates) need explicit
             # review, not an automatic exception or a secret assertion.
             report['sensitive_names'] = sum(row['sensitive_names'] for row in report['layers'])
-            report['status'] = 'PASS' if not report['sensitive_names'] else 'INCONCLUSIVE'
-            if report['sensitive_names']:
+            violation = (report['config_scan']['status'] == 'VIOLATION'
+                         or any(row['scan']['status'] == 'VIOLATION' for row in report['layers']))
+            report['status'] = ('VIOLATION' if violation else
+                                'PASS' if not report['sensitive_names'] else 'INCONCLUSIVE')
+            if diagnostics:
+                report['diagnostics_complete'] = True
+            if report['sensitive_names'] and not violation:
                 report['reason'] = 'sensitive-name-review-required'
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, tarfile.TarError, subprocess.SubprocessError) as exc:
         report['status'] = 'INCONCLUSIVE'
@@ -193,9 +243,10 @@ def main() -> int:
     parser.add_argument('--scanner', type=Path, required=True)
     parser.add_argument('--scanner-sha256', required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--diagnostics', action='store_true', help='Scan every layer and return hashes, not matched values')
     args = parser.parse_args()
     args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    report = image_scan(args.archive, args.image, args.scanner, args.scanner_sha256)
+    report = image_scan(args.archive, args.image, args.scanner, args.scanner_sha256, diagnostics=args.diagnostics)
     write_json(args.out / 'report.json', report)
     print(json.dumps(report))
     return int(report['status'] != 'PASS')

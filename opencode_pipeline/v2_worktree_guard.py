@@ -93,7 +93,7 @@ def inspect_tree(root: Path, *, max_entries: int = MAX_ENTRIES,
     return report
 
 
-def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
+def pack_tree(root: Path, *, exclude_generated: bool = False) -> tuple[bytes, dict[str, Any]]:
     """Copy a trusted staging root using opened descriptors, no path re-open.
 
     Reject links, mutation, aliases and special files; exclude secret names and
@@ -102,12 +102,13 @@ def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
     import io
     import tarfile
 
-    from .v2_confinement import canonical_component, classify_name
+    from .v2_confinement import STAGING_EXCLUSIONS, canonical_component, classify_name
     from .v2_output_guard import (
         MAX_ARCHIVE,
         MAX_ENTRIES,
         MAX_FILE,
         MAX_TOTAL,
+        file_modes,
         manifest,
         validate_archive,
     )
@@ -147,7 +148,7 @@ def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
                     seen.add(key)
                     path = f'{prefix}/{name}' if prefix else name
                     classification = classify_name(path)
-                    if classification == 'exclude':
+                    if classification == 'exclude' or (exclude_generated and key in STAGING_EXCLUSIONS):
                         excluded += 1
                         continue
                     if classification != 'keep':
@@ -168,6 +169,8 @@ def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
                         finally:
                             os.close(child)
                     elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        if item.mode not in (0o644, 0o755):
+                            raise ValueError('unsupported-file-mode')
                         if info.st_size > MAX_FILE or total + info.st_size > MAX_TOTAL:
                             raise ValueError('file-size')
                         child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
@@ -192,5 +195,5 @@ def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
         os.close(fd)
     raw = output.getvalue()
     entries = validate_archive(raw)
-    return raw, {'schema': 'v2-staging/1', 'manifest': manifest(entries), 'excluded_count': excluded,
+    return raw, {'schema': 'v2-staging/1', 'manifest': manifest(entries), 'modes': file_modes(entries), 'excluded_count': excluded,
                  'content_secret_scan_proved': False, 'runtime_confinement_proved': False}

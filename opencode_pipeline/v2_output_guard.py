@@ -47,7 +47,9 @@ def validate_archive(raw: bytes) -> tuple[Entry, ...]:
                         raise ValueError('name-alias')
                 if (member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
                         or member.linkname or member.sparse is not None or member.pax_headers
-                        or member.mode & ~0o777 or not 0 <= member.uid <= 65534 or not 0 <= member.gid <= 65534):
+                        or member.mode & ~0o777
+                        or (member.isfile() and member.mode not in (0o644, 0o755))
+                        or not 0 <= member.uid <= 65534 or not 0 <= member.gid <= 65534):
                     raise ValueError('forbidden-output-metadata')
                 if not 0 <= member.size <= MAX_FILE or (member.isdir() and member.size):
                     raise ValueError('file-size')
@@ -83,13 +85,24 @@ def manifest(entries: tuple[Entry, ...]) -> dict[str, str]:
     return {entry.name: hashlib.sha256(entry.data).hexdigest() for entry in entries if entry.data is not None}
 
 
-def inspect_export(raw: bytes, baseline: dict[str, str]) -> dict[str, object]:
+def file_modes(entries: tuple[Entry, ...]) -> dict[str, int]:
+    return {entry.name: entry.mode for entry in entries if entry.data is not None}
+
+
+def inspect_export(raw: bytes, baseline: dict[str, str], *,
+                   baseline_modes: dict[str, int] | None = None) -> dict[str, object]:
     try:
         entries = validate_archive(raw)
     except ValueError as exc:
         return {'ok': False, 'findings': [str(exc)], 'production_ready': False}
     current = manifest(entries)
+    modes = file_modes(entries)
+    if baseline_modes is not None and (set(baseline_modes) != set(baseline)
+                                       or any(v not in (0o644, 0o755) for v in baseline_modes.values())):
+        return {'ok': False, 'findings': ['invalid-baseline-modes'], 'production_ready': False}
     return {'ok': True, 'findings': [], 'manifest': current,
-            'changed': sorted(k for k, v in current.items() if baseline.get(k) != v),
+            'modes': modes, 'mode_comparison_proved': baseline_modes is not None,
+            'changed': sorted(k for k, v in current.items() if baseline.get(k) != v
+                              or (baseline_modes is not None and baseline_modes.get(k) != modes[k])),
             'removed': sorted(set(baseline) - set(current)),
             'content_secret_scan_proved': False, 'production_ready': False}

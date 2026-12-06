@@ -18,12 +18,14 @@ BASE_URL = "http://pipeline-budget:8080/v1"
 PROBE_PHASES = ("tdd", "code-review")
 
 
-def native_config(phase: str, env: Mapping[str, str]) -> dict[str, Any]:
+def native_config(phase: str, env: Mapping[str, str], *, edit_only: bool = False) -> dict[str, Any]:
     if phase not in ecc.PHASES:
         raise ValueError("phase inconnue")
     role, _ = ecc.PHASES[phase]
+    if edit_only and phase not in ("build-fix", "review-fix"):
+        raise ValueError("phase non autorisée sans shell")
     child = DEVELOPER if role == ecc.WRITER else AUDITOR
-    cfg = ecc.profile_config(role, env)
+    cfg = ecc.profile_config(ecc.EDIT_ONLY if edit_only else role, env)
     # Hard denials for all tools other than the intended single child and
     # normal file tools; no global subagent:* deny followed by accidental allow.
     cfg["policies"] = [p for p in cfg["policies"] if p != {
@@ -56,7 +58,8 @@ def native_config(phase: str, env: Mapping[str, str]) -> dict[str, Any]:
     }}
     for identifier, profile, alias, steps in ((DEVELOPER, ecc.WRITER, "developer", 16),
                                                 (AUDITOR, ecc.READONLY, "auditor", 10)):
-        spec = ecc.profile_config(profile, env)["agents"][profile]
+        selected = ecc.EDIT_ONLY if edit_only and profile == ecc.WRITER else profile
+        spec = ecc.profile_config(selected, env)["agents"][selected]
         spec.update(mode="subagent", description=f"Sous-agent {alias}",
                     model=f"{PROVIDER}/{alias}", steps=steps)
         agents[identifier] = spec
@@ -98,12 +101,12 @@ class NativeRequest:
 
 
 def prepare_native(phase: str, prompt: str, env: Mapping[str, str], *,
-                   staged_diff: str | None = None) -> NativeRequest:
+                   staged_diff: str | None = None, edit_only: bool = False) -> NativeRequest:
     # Preserve the lot 4 phase contracts and data limits, without executing CLI.
     prepared = ecc.prepare_request(phase, f"{PROVIDER}/orchestrator", prompt, env,
-                                   staged_diff=staged_diff)
-    cfg = native_config(phase, env)
-    child = DEVELOPER if prepared.role == ecc.WRITER else AUDITOR
+                                   staged_diff=staged_diff, edit_only=edit_only)
+    cfg = native_config(phase, env, edit_only=edit_only)
+    child = DEVELOPER if prepared.role in (ecc.WRITER, ecc.EDIT_ONLY) else AUDITOR
     msg = f"Transmets cette mission uniquement à {child}. Attends la fin de la session enfant.\n" + prepared.argv[-1]
     return NativeRequest(phase, child, ("opencode", "run", "--standalone", "--agent", PARENT,
                          "--model", f"{PROVIDER}/orchestrator", "--", msg), cfg)

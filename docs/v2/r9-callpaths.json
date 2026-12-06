@@ -1,0 +1,474 @@
+{
+  "schema": "r10-callpaths/1",
+  "sites": [
+    {
+      "column": 30,
+      "file": "debug_task.py",
+      "line": 33,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 46,
+      "file": "debug_task.py",
+      "line": 51,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 32,
+      "file": "debug_task.py",
+      "line": 191,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 28,
+      "file": "debug_task.py",
+      "line": 205,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 30,
+      "file": "main.py",
+      "line": 51,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 44,
+      "file": "main.py",
+      "line": 61,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 8,
+      "file": "main.py",
+      "line": 267,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 28,
+      "file": "main.py",
+      "line": 352,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 10,
+      "file": "opencode_pipeline/agent_runner.py",
+      "line": 30,
+      "name": "AGENT_RUNNER_URL",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 31,
+      "file": "opencode_pipeline/agent_server.py",
+      "line": 697,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 8,
+      "file": "opencode_pipeline/agent_server.py",
+      "line": 699,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 22,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 27,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 526,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 77,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 559,
+      "name": "AGENT_RUNNER_URL",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 11,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 819,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 54,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 819,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 16,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 822,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 10,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1364,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 19,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1369,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 45,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1370,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 39,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1372,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 7,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1447,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 11,
+      "file": "opencode_pipeline/config_check.py",
+      "line": 1701,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 29,
+      "file": "opencode_pipeline/ecc.py",
+      "line": 65,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 24,
+      "file": "opencode_pipeline/ecc.py",
+      "line": 453,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/ecc_parallel_supervisor.py",
+      "line": 16,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 53,
+      "file": "opencode_pipeline/ecc_parallel_supervisor.py",
+      "line": 114,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/ecc_parallel_worker.py",
+      "line": 14,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 29,
+      "file": "opencode_pipeline/ecc_parallel_worker.py",
+      "line": 18,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 15,
+      "file": "opencode_pipeline/ecc_parallel_worker.py",
+      "line": 49,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 19,
+      "file": "opencode_pipeline/ecc_parallel_worker.py",
+      "line": 63,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 21,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 27,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 38,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 15,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 105,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 23,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 106,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 7,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 113,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 15,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 114,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 66,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 319,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 19,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 325,
+      "name": "_run_ai",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 19,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 504,
+      "name": "_run_ai",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 8,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 685,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 8,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 686,
+      "name": "require_v1",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 23,
+      "file": "opencode_pipeline/opencode_runner.py",
+      "line": 779,
+      "name": "_run_ai",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 4,
+      "file": "opencode_pipeline/pipeline.py",
+      "line": 102,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 4,
+      "file": "opencode_pipeline/pipeline.py",
+      "line": 135,
+      "name": "run_task_e2e",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 36,
+      "file": "opencode_pipeline/pipeline.py",
+      "line": 342,
+      "name": "AGENT_RUNNER_URL",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 24,
+      "file": "opencode_pipeline/pipeline.py",
+      "line": 1422,
+      "name": "run_task",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 31,
+      "file": "opencode_pipeline/pipeline.py",
+      "line": 2211,
+      "name": "run_task_e2e",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/security_scan.py",
+      "line": 34,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 12,
+      "file": "opencode_pipeline/security_scan.py",
+      "line": 142,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 61,
+      "file": "opencode_pipeline/security_scan.py",
+      "line": 142,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 11,
+      "file": "opencode_pipeline/security_scan.py",
+      "line": 146,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 27,
+      "file": "opencode_pipeline/security_scan.py",
+      "line": 278,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 20,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 29,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 43,
+      "name": "probe_model",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 13,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 141,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 26,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 153,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 15,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 156,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 7,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 306,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 19,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 308,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 17,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 351,
+      "name": "probe_model",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 7,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 410,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 44,
+      "file": "opencode_pipeline/startup_check.py",
+      "line": 438,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 14,
+      "file": "opencode_pipeline/tests_runner.py",
+      "line": 14,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 11,
+      "file": "opencode_pipeline/tests_runner.py",
+      "line": 47,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 15,
+      "file": "opencode_pipeline/tests_runner.py",
+      "line": 51,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    },
+    {
+      "column": 42,
+      "file": "opencode_pipeline/tests_runner.py",
+      "line": 495,
+      "name": "agent_runner",
+      "status": "UNREACHABLE"
+    }
+  ]
+}

@@ -92,3 +92,28 @@ def test_refuse(tmp_path, scanner, monkeypatch, case):
         image = 'sha256:'+'0'*64
     report = v2_image_scan.image_scan(path, image, *scanner[:2])
     assert report['status'] == 'INCONCLUSIVE'
+
+
+def test_diagnostics_scan_all_layers_and_never_return_secret(tmp_path, scanner, monkeypatch):
+    from pathlib import Path
+
+    def run(cmd, **kwargs):
+        blobs = Path(cmd[-1])
+        rows = []
+        for p in blobs.iterdir():
+            if b'SYNTHETIC_CANARY' in p.read_bytes():
+                rows.append({'File': str(p), 'RuleID': 'fixture', 'StartLine': 1,
+                             'Secret': 'SYNTHETIC_CANARY'})
+        Path(cmd[cmd.index('--report-path')+1]).write_text(json.dumps(rows))
+        assert '--redact=0' in cmd
+        return subprocess.CompletedProcess(cmd, 3 if rows else 0)
+
+    monkeypatch.setattr(v2_staging.subprocess, 'run', run)
+    path = tmp_path/'image.tar'
+    image = make_image(path, [[('file.txt', b'SYNTHETIC_CANARY')], [('other.txt', b'SYNTHETIC_CANARY')]])
+    report = v2_image_scan.image_scan(path, image, *scanner[:2], diagnostics=True)
+    assert report['status'] == 'VIOLATION' and report['diagnostics_complete']
+    assert len(report['layers']) == 2
+    assert [row['scan']['fingerprints'][0]['path'] for row in report['layers']] == ['file.txt', 'other.txt']
+    assert 'SYNTHETIC_CANARY' not in json.dumps(report)
+    assert not report['qualified']
