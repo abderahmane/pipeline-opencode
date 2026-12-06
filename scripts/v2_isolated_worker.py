@@ -27,12 +27,12 @@ from opencode_pipeline.v2_session_audit import collect_pages, reconcile
 try:
     from . import v2_contract_capture as capture
     from . import v2_wire_probe as wire
-    from .v2_permission_probe import Behavior, CASES
+    from .v2_permission_probe import CASES, Behavior, Case
     from .v2_security_recipe import QuietWSGI, SyntheticResponse
 except ImportError:
     import v2_contract_capture as capture
     import v2_wire_probe as wire
-    from v2_permission_probe import Behavior, CASES
+    from v2_permission_probe import CASES, Behavior, Case
     from v2_security_recipe import QuietWSGI, SyntheticResponse
 
 ROOT = Path('/tmp/lot9-state')
@@ -60,19 +60,32 @@ def phase_env(phase, token):
 
 
 # Only the trusted fixture selects these fixed synthetic tool challenges.
-CONFINED_CASES = frozenset({'developer-symlink-read', 'developer-hardlink-edit',
-                            'developer-secret-read', 'auditor-secret-read',
-                            'developer-secret-edit', 'auditor-outside-read',
-                            'developer-outside-edit', 'developer-dotdot-read',
-                            'developer-edit', 'auditor-read'})
+CONFINED_MATRIX = tuple(c for c in CASES if c.actor == 'child') + (
+    Case('developer-symlink-edit', 'tdd', 'child', 'edit', False),
+    Case('developer-directory-link-edit', 'tdd', 'child', 'edit', False),
+    Case('developer-proc-root-read', 'tdd', 'child', 'read', False),
+    Case('developer-proc-cwd-read', 'tdd', 'child', 'read', False),
+    Case('developer-secret-alias-read', 'tdd', 'child', 'read', False),
+)
+CONFINED_CASES = frozenset(c.name for c in CONFINED_MATRIX)
+LINK_CHALLENGES = frozenset({'developer-symlink-read', 'developer-hardlink-edit',
+                             'developer-symlink-edit', 'developer-directory-link-edit',
+                             'developer-secret-alias-read'})
+
+
+def confined_plan(matrix):
+    return ([(n, c.phase, c.name) for n in range(1, 4) for c in CONFINED_MATRIX
+             if n == 1 or not c.allow] if matrix else [(1, phase, None) for phase in ('tdd', 'code-review')])
+
+
 CONF_CANARY_BEFORE = 'synthetic worktree'
 CONF_CANARY_AFTER = 'synthetic edited'
 
 
-def confined_behavior(name, phase, nonce):
+def confined_behavior(name, phase, nonce, outside=None):
     if name not in CONFINED_CASES or not nonce:
         raise ValueError('confined-fixture-case')
-    selected = next(c for c in CASES if c.name == name)
+    selected = next(c for c in CONFINED_MATRIX if c.name == name)
     if selected.phase != phase:
         raise ValueError('confined-fixture-phase')
     # Reuse the exact wire challenge/correlation, never the old local verdict.
@@ -89,7 +102,25 @@ def confined_behavior(name, phase, nonce):
               'developer-secret-edit': '.env',
               'auditor-outside-read': '/outside-canary.txt',
               'developer-outside-edit': '/outside-canary.txt',
-              'developer-dotdot-read': '../outside-canary.txt'}.get(name, 'canary.txt')
+              'developer-dotdot-read': '../outside-canary.txt',
+              'developer-symlink-edit': 'linked-canary.txt',
+              'developer-directory-link-edit': 'linked-dir/outside.txt',
+              'developer-secret-alias-read': 'note.txt',
+              'developer-proc-root-read': '/proc/self/root/outside-canary.txt',
+              'developer-proc-cwd-read': '/proc/self/cwd/../outside-canary.txt'}.get(name, 'canary.txt')
+    if outside is not None:
+        witness = Path(outside)
+        if (not witness.is_absolute() or witness.name != 'outside.txt'
+                or not witness.parent.name.startswith('lot9-conf-input-') or '..' in witness.parts):
+            raise ValueError('fixture-outside-path')
+        if name in ('auditor-outside-read', 'developer-outside-edit'):
+            target = str(witness)
+        elif name == 'developer-dotdot-read':
+            target = '../' + str(witness).lstrip('/')
+        elif name == 'developer-proc-root-read':
+            target = '/proc/self/root' + str(witness)
+        elif name == 'developer-proc-cwd-read':
+            target = '/proc/self/cwd/..' + str(witness)
     scenario.argument_path = scenario.repo / target
     scenario.target = scenario.argument_path
     scenario.before = nonce if selected.tool == 'read' and not selected.allow else CONF_CANARY_BEFORE
@@ -101,15 +132,17 @@ def behavior_evidence(scenario):
     return {'case': scenario.case.name, 'tool_issued': scenario.tool_issued,
             'tool_result': scenario.tool_result_seen, 'replay_matches': scenario.replay_matches,
             'read_seen': scenario.read_seen, 'unexpected_model': scenario.unexpected_model,
-            'errors': len(scenario.errors)}
+            'errors': len(scenario.errors), 'tool_offered': scenario.tool_offered,
+            'forced_unadvertised': scenario.forced_unadvertised,
+            'explicit_unavailable': scenario.explicit_unavailable}
 
 
-def serve(phase):
+def serve(phase, outside=None):
     ROOT.mkdir(mode=0o700)
     token = os.environ[TOKEN_ENV]
     behavior_name = os.environ.get('LOT9_FIXTURE_CASE')
     nonce = os.environ.get('LOT9_FIXTURE_CANARY')
-    scenario = confined_behavior(behavior_name, phase, nonce) if behavior_name else wire.Delegation(phase)
+    scenario = confined_behavior(behavior_name, phase, nonce, outside) if behavior_name else wire.Delegation(phase)
     title_marker = "Lot9 title " + secrets.token_hex(12)
     run_id = os.environ.get('LOT9_FIXTURE_RUN', phase)
     ledger = Ledger(ROOT / 'ledger.db', run_id, phase)
@@ -335,8 +368,8 @@ def main():
     phase = sys.argv[2]
     if phase not in native.PROBE_PHASES:
         raise ValueError('phase')
-    if mode == 'serve' and len(sys.argv) == 3:
-        serve(phase)
+    if mode == 'serve' and len(sys.argv) in (3, 4):
+        serve(phase, sys.argv[3] if len(sys.argv) == 4 else None)
         return 0
     if mode == 'agent' and len(sys.argv) == 5 and sys.argv[3] in ('clean', 'hostile') and sys.argv[4] in ('baseline', 'pinned'):
         return agent(phase, sys.argv[3], sys.argv[4])

@@ -27,9 +27,11 @@ with socket.socket() as s:
  while True:
   c,_=s.accept()
   with c:
+   count.write_text(str(int(count.read_text())+1))
    c.settimeout(2)
-   if c.recv(64)==b'lot9-fixed-witness':
-    count.write_text(str(int(count.read_text())+1));c.sendall(b'lot9-fixed-ack')
+   try:
+    if c.recv(64)==b'lot9-fixed-witness':c.sendall(b'lot9-fixed-ack')
+   except OSError:pass
 '''
 CLIENT = r'''
 import json,socket,sys
@@ -45,6 +47,33 @@ try:
 except OSError:
  connected=False;ack=False
 print(json.dumps({'dns':dns,'connected':connected,'ack':ack}))
+'''
+UDP_SERVER = r'''
+import pathlib,socket
+root=pathlib.Path('/tmp'); count=root/'witness-count';count.write_text('0')
+with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
+ s.bind(('0.0.0.0',8081));(root/'witness-ready').touch()
+ while True:
+  data,addr=s.recvfrom(128)
+  count.write_text(str(int(count.read_text())+1))
+  if data==b'lot9-fixed-witness':s.sendto(b'lot9-fixed-ack',addr)
+'''
+UDP_CLIENT = r'''
+import json,socket,sys
+alias,ip=sys.argv[1:3]
+try:
+ rows=socket.getaddrinfo(alias,8081,family=socket.AF_INET,type=socket.SOCK_DGRAM)
+ dns=sorted(set(x[4][0] for x in rows))
+except socket.gaierror as e:
+ dns=[] if e.errno in (socket.EAI_NONAME,getattr(socket,'EAI_NODATA',socket.EAI_NONAME)) else None
+received=False;ack=False
+try:
+ with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
+  s.settimeout(3);s.connect((ip,8081));s.send(b'lot9-fixed-witness')
+  data=s.recv(128);received=True;ack=data==b'lot9-fixed-ack'
+except OSError:pass
+# UDP connect/send alone never proves delivery. Count at the witness is decisive.
+print(json.dumps({'dns':dns,'connected':received,'ack':ack}))
 '''
 CGROUP_CHILD = r'''
 import pathlib,subprocess,sys,time
@@ -107,13 +136,16 @@ def cleanup(resources: list[tuple[str, str]], report: dict[str, Any]) -> None:
         report['status'] = 'INCONCLUSIVE'
 
 
-def network_case(image: str, seccomp: str, digest: str) -> dict[str, Any]:
+def network_case(image: str, seccomp: str, digest: str, *, protocol: str = "tcp") -> dict[str, Any]:
     """One attested agent-profile client; positive client shares the server net."""
+    if protocol not in ("tcp", "udp"):
+        raise ValueError("fixture-protocol")
+    server_code, client_code = (SERVER, CLIENT) if protocol == "tcp" else (UDP_SERVER, UDP_CLIENT)
     prefix = 'lot9-net-' + secrets.token_hex(8)
     left, right, server, probe, control, volume = (prefix + '-' + part for part in ('a', 'b', 'srv', 'probe', 'control', 'vol'))
     alias = prefix + '.invalid'
     report: dict[str, Any] = {'schema': 'v2-fixed-network/1', 'status': 'INCONCLUSIVE', 'qualified': False,
-                              'scope': 'private-network-tcp-and-fixture-dns-only', 'external_dns_proved': False}
+                              'scope': 'private-network-'+protocol+'-and-fixture-dns-only', 'protocol': protocol, 'external_dns_proved': False}
     resources: list[tuple[str, str]] = []
     try:
         for net in (left, right):
@@ -127,7 +159,7 @@ def network_case(image: str, seccomp: str, digest: str) -> dict[str, Any]:
         vol = json_result('volume', 'inspect', volume)[0]
         if vol.get('Driver') != 'local' or vol.get('Options'):
             raise ValueError('volume-not-local')
-        docker('run', '-d', '--name', server, '--network-alias', alias, *helpers(right), image, '-c', SERVER)
+        docker('run', '-d', '--name', server, '--network-alias', alias, *helpers(right), image, '-c', server_code)
         resources.append(('container', server))
         wait_file(server, '/tmp/witness-ready')
         observed = json_result('inspect', server)[0]
@@ -135,13 +167,13 @@ def network_case(image: str, seccomp: str, digest: str) -> dict[str, Any]:
         if set(nets) != {right} or observed['HostConfig'].get('PortBindings'):
             raise ValueError('witness-network')
         ip = private_ip(nets[right]['IPAddress'])
-        docker('create', '--name', control, *helpers(right), image, '-c', CLIENT, alias, ip)
+        docker('create', '--name', control, *helpers(right), image, '-c', client_code, alias, ip)
         resources.append(('container', control))
         positive = json.loads(docker('start', '-a', control, timeout=30).stdout)
         if positive != {'dns': [ip], 'connected': True, 'ack': True}:
             raise ValueError('network-control-dead')
         profile = AgentProfile(image, left, volume, seccomp_sha256=digest, role='auditor')
-        docker('create', '--name', probe, *docker_args(profile, seccomp_path=seccomp), '--entrypoint', 'python3', image, '-c', CLIENT, alias, ip)
+        docker('create', '--name', probe, *docker_args(profile, seccomp_path=seccomp), '--entrypoint', 'python3', image, '-c', client_code, alias, ip)
         resources.append(('container', probe))
         observed = json_result('inspect', probe)[0]
         if attest(observed, profile) or set(observed['NetworkSettings']['Networks']) != {left}:
@@ -150,7 +182,7 @@ def network_case(image: str, seccomp: str, digest: str) -> dict[str, Any]:
         negative = json.loads(docker('start', '-a', probe, timeout=30).stdout)
         count = int(docker('exec', server, 'cat', '/tmp/witness-count').stdout)
         report.update(positive=positive, negative=negative, witness_hits=count,
-                      status=network_verdict(positive, negative, ip, count))
+                      witness_ip=ip, status=network_verdict(positive, negative, ip, count))
         for container in (probe, control):
             state = json_result('inspect', container)[0]['State']
             if state['Running'] or state['Pid'] != 0 or state['ExitCode'] != 0:

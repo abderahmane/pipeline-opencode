@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import tarfile
 from pathlib import Path
@@ -15,6 +16,10 @@ from opencode_pipeline.v2_contract import inspect, parse_json
 
 NAMES = {"image-id.txt", "inputs.sha256", "contract.json", "exit-code.txt", "SHA256SUMS"}
 ROOT = Path(__file__).resolve().parents[1]
+# Only this exact, previously received WP1 archive may use the immutable
+# historical input copies. New captures must match the current sources.
+WP1_ARCHIVE_SHA256 = "454fcd4a6d02f705b533a0bf24fc4f5eb6d46ac4d7b1a3bf975b8f66095374aa"
+WP1_INPUTS = "docs/v2/evidence/lot9/2026-12-05/wp1-inputs"
 ENV = {"OPENCODE_RUNTIME": "v2", "AGENT_PERMISSIONS_ENABLED": "true", "AGENT_ALLOW_GIT_WRITE": "false"}
 
 
@@ -34,7 +39,12 @@ def manifest(raw: bytes) -> dict[str, str]:
 
 def read_capture(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     data: dict[str, bytes] = {}
-    with tarfile.open(path, "r:gz") as archive:
+    with path.open("rb") as stream:
+        raw_archive = stream.read(16 * 1024 * 1024 + 1)
+    if len(raw_archive) > 16 * 1024 * 1024:
+        raise ValueError("archive-too-large")
+    archive_sha = sha(raw_archive)
+    with tarfile.open(fileobj=io.BytesIO(raw_archive), mode="r:gz") as archive:
         for member in archive:
             name = member.name.removeprefix("./")
             if member.isdir() and name in ("", "."):
@@ -49,14 +59,22 @@ def read_capture(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise ValueError("archive-manifest-mismatch")
     inputs = manifest(data["inputs.sha256"])
     required = {"scripts/v2_wire_probe.py", "scripts/v2_contract_capture.py", "docker/npm-tools-v2/package-lock.json"}
-    if set(inputs) != required or any(sha((ROOT / name).read_bytes()) != inputs[name] for name in required):
+    if set(inputs) != required:
         raise ValueError("capture-input-mismatch")
+    current_match = all(sha((ROOT / name).read_bytes()) == inputs[name] for name in required)
+    if not current_match:
+        if archive_sha != WP1_ARCHIVE_SHA256 or not all(
+            sha((ROOT / WP1_INPUTS / (Path(name).name + ".txt")).read_bytes()) == inputs[name] for name in required
+        ):
+            raise ValueError("capture-input-mismatch")
     capture = parse_json(data["contract.json"])
     if not isinstance(capture, dict) or capture.get("schema") != "v2-contract-capture/1":
         raise ValueError("capture-schema")
     return capture, {"image_id_reported": data["image-id.txt"].decode().strip(),
                      "capture_exit": int(data["exit-code.txt"]), "manifest_verified": True,
-                     "inputs_verified": True, "archive_sha256": sha(path.read_bytes())}
+                     "inputs_verified": True, "archive_sha256": archive_sha,
+                     "inputs_scope": "current" if current_match else "historical-wp1-only",
+                     "current_inputs_match": current_match}
 
 
 def review(path: Path) -> dict[str, Any]:

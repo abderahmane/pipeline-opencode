@@ -362,3 +362,15 @@ def test_verified_remove_known_identity_requires_absence():
             return identifier if self.present else ''
 
     assert dual_v1.verified_remove(Docker(), 'name', identifier, time.monotonic() + 1)
+
+
+def test_missing_linux_bootstrap_constant_refused(monkeypatch):
+    monkeypatch.delattr(socket, 'MSG_CMSG_CLOEXEC', raising=False)
+    with pytest.raises(SlotError, match='atomic close-on-exec'):
+        dual_v1_wire.recv_fd(None)
+
+
+def test_missing_linux_peer_constant_refused(monkeypatch):
+    monkeypatch.delattr(socket, 'SO_PEERCRED', raising=False)
+    with pytest.raises(SlotError, match='peer credentials'):
+        dual_v1_wire.peer(None)

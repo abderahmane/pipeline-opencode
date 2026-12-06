@@ -2,18 +2,18 @@
 """V2 local-only wire observation. Does not qualify delegation or policies."""
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
-from pathlib import Path
 import re
 import secrets
-import sys
 import subprocess
+import sys
 import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 from opencode_pipeline import native_v2 as native
 

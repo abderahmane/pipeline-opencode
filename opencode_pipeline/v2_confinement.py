@@ -183,6 +183,8 @@ def restrict_seccomp(base: dict[str, Any]) -> dict[str, Any]:
     if base.get('defaultAction') != 'SCMP_ACT_ERRNO' or not isinstance(base.get('syscalls'), list):
         raise ValueError('seccomp-base-not-allowlist')
     result = json.loads(json.dumps(base))
+    if not isinstance(result, dict):
+        raise ValueError('seccomp-base-not-object')
     rules = []
     for rule in result['syscalls']:
         if not isinstance(rule, dict) or rule.get('action') not in {'SCMP_ACT_ALLOW', 'SCMP_ACT_ERRNO'} or not isinstance(rule.get('names'), list) or not all(isinstance(n, str) for n in rule['names']):

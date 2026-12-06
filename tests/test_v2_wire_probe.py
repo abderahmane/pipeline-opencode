@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from scripts.v2_wire_probe import TOKEN, MARKER, fixture, completion, tool_shape
+from scripts.v2_wire_probe import MARKER, TOKEN, completion, fixture, tool_shape
 
 
 @pytest.mark.parametrize('stream', [False, True])
@@ -180,6 +180,7 @@ def test_async_notification(variant, expected):
 
 def test_session_observation_redacted_and_not_qualified(monkeypatch, tmp_path):
     from types import SimpleNamespace
+
     from scripts.v2_wire_probe import Delegation, session_observation
     d = Delegation('tdd')
     routes = {r: {'get': {}} for r in ('/api/session', '/api/session/{sessionID}',
@@ -211,6 +212,7 @@ def test_session_observation_redacted_and_not_qualified(monkeypatch, tmp_path):
 
 def test_session_observation_missing_api(monkeypatch, tmp_path):
     from types import SimpleNamespace
+
     from scripts.v2_wire_probe import Delegation, session_observation
     def run(args, **kwargs):
         return SimpleNamespace(returncode=1)
@@ -224,6 +226,7 @@ def test_session_observation_missing_api(monkeypatch, tmp_path):
                                     'missing-detail', 'detail-mismatch', 'project', 'location', 'duplicate'])
 def test_session_linkage(variant):
     import copy
+
     from scripts.v2_wire_probe import Delegation, session_linkage
     d = Delegation('tdd')
     rows = [{'id': 'root', 'agent': 'pipeline-orchestrator',
@@ -232,16 +235,25 @@ def test_session_linkage(variant):
             {'id': 'child', 'parentID': 'root', 'agent': d.child,
              'model': {'id': d.model, 'providerID': 'pipeline-budget'},
              'projectID': 'project', 'location': {'directory': '/fixture'}}]
-    if variant == 'extra': rows.append(copy.deepcopy(rows[0]))
-    if variant == 'wrong-parent': rows[1]['parentID'] = 'other'
-    if variant == 'wrong-model': rows[1]['model']['id'] = 'auditor'
-    if variant == 'wrong-provider': rows[1]['model']['providerID'] = 'other'
-    if variant == 'project': rows[1]['projectID'] = 'other'
-    if variant == 'location': rows[1]['location']['directory'] = '/other'
-    if variant == 'duplicate': rows[1]['id'] = 'root'
+    if variant == 'extra':
+        rows.append(copy.deepcopy(rows[0]))
+    if variant == 'wrong-parent':
+        rows[1]['parentID'] = 'other'
+    if variant == 'wrong-model':
+        rows[1]['model']['id'] = 'auditor'
+    if variant == 'wrong-provider':
+        rows[1]['model']['providerID'] = 'other'
+    if variant == 'project':
+        rows[1]['projectID'] = 'other'
+    if variant == 'location':
+        rows[1]['location']['directory'] = '/other'
+    if variant == 'duplicate':
+        rows[1]['id'] = 'root'
     details = {r['id']: copy.deepcopy(r) for r in rows}
-    if variant == 'missing-detail': details.pop('child')
-    if variant == 'detail-mismatch': details['child']['agent'] = 'other'
+    if variant == 'missing-detail':
+        details.pop('child')
+    if variant == 'detail-mismatch':
+        details['child']['agent'] = 'other'
     assert session_linkage({'data': rows}, details, d)['ok'] is (variant == 'ok')
 
 
@@ -276,6 +288,7 @@ def test_message_trace_rejects_bad_shape(bad):
                                     'wrong-parent-result', 'wrong-order', 'missing-idle', 'extra-tool', 'missing-page'])
 def test_typed_session_chain(phase, variant):
     import copy
+
     from scripts.v2_wire_probe import Delegation, session_message_chain
     d = Delegation(phase)
     def model(mid):
@@ -296,21 +309,36 @@ def test_typed_session_chain(phase, variant):
     sub = [copy.deepcopy(idle), assistant(d.child, d.model, {'type': 'text', 'text': d.child_marker}),
            {'type': 'user', 'text': 'prefix ' + d.prompt}]
     pages = {root['id']: {'data': par}, child['id']: {'data': sub}}
-    if variant == 'wrong-call': call['id'] = 'other'
-    if variant == 'wrong-tool': call['name'] = 'read'
-    if variant == 'wrong-child': call['state']['metadata']['sessionID'] = 'other'
-    if variant == 'wrong-prompt': call['state']['input']['prompt'] = 'other'
-    if variant == 'wrong-notification': note['metadata']['childID'] = 'other'
-    if variant == 'wrong-notification-type': note['type'] = 'user'
-    if variant == 'duplicate-notification': par.append(copy.deepcopy(note))
-    if variant == 'wrong-child-author': sub[1]['agent'] = 'other'
-    if variant == 'wrong-child-provider': sub[1]['model']['providerID'] = 'other'
-    if variant == 'wrong-child-result': sub[1]['content'][0]['text'] = 'prefix ' + d.child_marker
-    if variant == 'wrong-parent-result': par[1]['content'][0]['text'] = 'other'
-    if variant == 'wrong-order': par[2], par[4] = par[4], par[2]
-    if variant == 'missing-idle': sub.pop(0)
-    if variant == 'extra-tool': par.append(copy.deepcopy(par[4]))
-    if variant == 'missing-page': pages.pop(child['id'])
+    if variant == 'wrong-call':
+        call['id'] = 'other'
+    if variant == 'wrong-tool':
+        call['name'] = 'read'
+    if variant == 'wrong-child':
+        call['state']['metadata']['sessionID'] = 'other'
+    if variant == 'wrong-prompt':
+        call['state']['input']['prompt'] = 'other'
+    if variant == 'wrong-notification':
+        note['metadata']['childID'] = 'other'
+    if variant == 'wrong-notification-type':
+        note['type'] = 'user'
+    if variant == 'duplicate-notification':
+        par.append(copy.deepcopy(note))
+    if variant == 'wrong-child-author':
+        sub[1]['agent'] = 'other'
+    if variant == 'wrong-child-provider':
+        sub[1]['model']['providerID'] = 'other'
+    if variant == 'wrong-child-result':
+        sub[1]['content'][0]['text'] = 'prefix ' + d.child_marker
+    if variant == 'wrong-parent-result':
+        par[1]['content'][0]['text'] = 'other'
+    if variant == 'wrong-order':
+        par[2], par[4] = par[4], par[2]
+    if variant == 'missing-idle':
+        sub.pop(0)
+    if variant == 'extra-tool':
+        par.append(copy.deepcopy(par[4]))
+    if variant == 'missing-page':
+        pages.pop(child['id'])
     listing = {'data': [root, child]}
     details = {r['id']: copy.deepcopy(r) for r in listing['data']}
     result = session_message_chain(listing, details, pages, d)

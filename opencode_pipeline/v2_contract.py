@@ -12,9 +12,9 @@ from typing import Any, TypeGuard
 
 CONTRACT_ID = "opencode-2.3.0/observed-1"
 MAX_JSON = 8 * 1024 * 1024
-BUILTINS = frozenset({"build", "plan", "explore", "general", "compaction", "summary", "title"})
-AGENT_KEYS = frozenset({"id", "name", "description", "mode", "hidden", "permissions", "request", "system", "model", "steps"})
-PROVIDER_KEYS = frozenset({"activation", "id", "integrationID", "name", "package", "settings"})
+BUILTINS: frozenset[str] = frozenset({"build", "plan", "explore", "general", "compaction", "summary", "title"})
+AGENT_KEYS: frozenset[str] = frozenset({"id", "name", "description", "mode", "hidden", "permissions", "request", "system", "model", "steps"})
+PROVIDER_KEYS: frozenset[str] = frozenset({"activation", "id", "integrationID", "name", "package", "settings"})
 REQUEST_EMPTY: dict[str, dict[str, Any]] = {"body": {}, "headers": {}, "settings": {}}
 
 
@@ -73,6 +73,12 @@ def valid_rules(value: Any) -> TypeGuard[list[dict[str, str]]]:
         isinstance(rule, dict) and set(rule) == {"action", "resource", "effect"}
         and all(isinstance(rule[k], str) and bool(rule[k]) for k in rule)
         and rule["effect"] in ("allow", "deny", "ask") for rule in value)
+
+
+def ordered_rules(rules: list[dict[str, str]], block: list[dict[str, str]]) -> bool:
+    starts = [i for i in range(len(rules) - len(block) + 1)
+              if exact(rules[i:i + len(block)], block)]
+    return len(starts) == 1 and all(r["effect"] == "deny" for r in rules[starts[0] + len(block):])
 
 
 def indexed(rows: Any) -> dict[str, dict[str, Any]]:
@@ -140,12 +146,10 @@ def inspect(sources: Any, agents: Any, providers: Any, expected: dict[str, Any],
             findings.append(f"{name}:model")
         rules = row.get("permissions")
         block = spec["permissions"]
-        if not valid_rules(rules):
+        if not valid_rules(rules) or not valid_rules(block):
             findings.append(f"{name}:rules-shape")
-        else:
-            starts = [i for i in range(len(rules) - len(block) + 1) if exact(rules[i:i + len(block)], block)]
-            if len(starts) != 1 or any(r["effect"] != "deny" for r in rules[starts[0] + len(block):]):
-                findings.append(f"{name}:rules-order")
+        elif not ordered_rules(rules, block):
+            findings.append(f"{name}:rules-order")
     for name in sorted(BUILTINS & set(by_id)):
         row = by_id[name]
         if set(row) - AGENT_KEYS or not valid_rules(row.get("permissions")) or row.get("request") != REQUEST_EMPTY:

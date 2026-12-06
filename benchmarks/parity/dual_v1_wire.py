@@ -33,7 +33,10 @@ def send_fd(sock: socket.socket, endpoint: socket.socket) -> None:
 
 def recv_fd(sock: socket.socket) -> socket.socket:
     size = array.array('i').itemsize
-    data, ancillary, flags, _ = sock.recvmsg(2, socket.CMSG_SPACE(size), socket.MSG_CMSG_CLOEXEC)
+    cloexec = getattr(socket, 'MSG_CMSG_CLOEXEC', None)
+    if not isinstance(cloexec, int):
+        raise SlotError('Linux atomic close-on-exec ancillary support required')
+    data, ancillary, flags, _ = sock.recvmsg(2, socket.CMSG_SPACE(size), cloexec)
     fds: list[int] = []
     try:
         for level, kind, value in ancillary:
@@ -62,7 +65,10 @@ def recv_fd(sock: socket.socket) -> socket.socket:
 
 def peer(sock: socket.socket) -> tuple[int, int, int]:
     ids = array.array('i')
-    ids.frombytes(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 3 * ids.itemsize))
+    peercred = getattr(socket, 'SO_PEERCRED', None)
+    if not isinstance(peercred, int):
+        raise SlotError('Linux peer credentials required')
+    ids.frombytes(sock.getsockopt(socket.SOL_SOCKET, peercred, 3 * ids.itemsize))
     return int(ids[0]), int(ids[1]), int(ids[2])
 
 

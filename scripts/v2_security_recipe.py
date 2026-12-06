@@ -169,8 +169,8 @@ def main() -> int:
     results = []
     for repeat in range(args.repeat):
         for hostile in (False, True):
-            tasks = [] if args.gateway_only else [(c.name, lambda c=c: permissions.run_case(c, hostile)) for c in permissions.CASES]
-            tasks += [(phase, lambda phase=phase: gateway_case(phase, hostile)) for phase in native.PROBE_PHASES]
+            tasks = [] if args.gateway_only else [(c.name, lambda c=c, hostile=hostile: permissions.run_case(c, hostile)) for c in permissions.CASES]
+            tasks += [(phase, lambda phase=phase, hostile=hostile: gateway_case(phase, hostile)) for phase in native.PROBE_PHASES]
             for name, run in tasks:
                 try:
                     row = run()

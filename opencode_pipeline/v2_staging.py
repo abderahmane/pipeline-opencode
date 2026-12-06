@@ -35,6 +35,34 @@ def scanner_identity(scanner: Path, expected: str) -> str:
     return actual
 
 
+def scan_blobs(work: Path, blobs: Path, scanner: Path, expected_sha256: str, count: int) -> dict[str, Any]:
+    """Scan a host-owned neutral directory; never return finding contents."""
+    scanner_identity(scanner, expected_sha256)
+    config = work / 'gitleaks.toml'
+    config.write_text('[extend]\nuseDefault = true\n')
+    output = work / 'report.json'
+    env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': str(work), 'LANG': 'C', 'LC_ALL': 'C'}
+    command = [str(scanner), 'dir', '--no-banner', '--redact', '--log-level', 'error',
+               '--config', str(config), '--ignore-gitleaks-allow', '--report-format', 'json',
+               '--report-path', str(output), '--exit-code', '3', '--max-target-megabytes', '0', str(blobs)]
+    result = subprocess.run(command, cwd=work, env=env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=120, check=False)
+    scanner_identity(scanner, expected_sha256)
+    if output.is_symlink() or not output.is_file() or output.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError('scanner-report-missing-or-invalid')
+    findings = json.loads(output.read_text())
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
+        raise ValueError('scanner-report-shape')
+    report: dict[str, Any] = {'scanner_sha256': expected_sha256, 'submitted_files': count, 'finding_count': len(findings)}
+    if result.returncode == 0 and not findings:
+        report['status'] = 'PASS'
+    elif result.returncode == 3 and findings:
+        report['status'] = 'VIOLATION'
+    else:
+        raise ValueError('scanner-verdict-mismatch')
+    return report
+
+
 def scan_archive(raw: bytes, scanner: Path, expected_sha256: str) -> dict[str, Any]:
     """No report text, paths or secrets are returned. Scan neutral raw blobs."""
     report: dict[str, Any] = {'schema': 'v2-content-scan/1', 'status': 'INCONCLUSIVE',
@@ -52,28 +80,7 @@ def scan_archive(raw: bytes, scanner: Path, expected_sha256: str) -> dict[str, A
             blobs.mkdir(mode=0o700)
             for n, data in enumerate(files):
                 (blobs / f'b{n:06d}').write_bytes(data)
-            config = work / 'gitleaks.toml'
-            config.write_text('[extend]\nuseDefault = true\n')
-            output = work / 'report.json'
-            env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': tmp, 'LANG': 'C', 'LC_ALL': 'C'}
-            command = [str(scanner), 'dir', '--no-banner', '--redact', '--log-level', 'error',
-                       '--config', str(config), '--ignore-gitleaks-allow', '--report-format', 'json',
-                       '--report-path', str(output), '--exit-code', '3', str(blobs)]
-            result = subprocess.run(command, cwd=work, env=env, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, timeout=120, check=False)
-            scanner_identity(scanner, expected_sha256)
-            if output.is_symlink() or not output.is_file() or output.stat().st_size > 8 * 1024 * 1024:
-                raise ValueError('scanner-report-missing-or-invalid')
-            findings = json.loads(output.read_text())
-            if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
-                raise ValueError('scanner-report-shape')
-            report.update(scanner_sha256=expected_sha256, scanned_files=len(files), finding_count=len(findings))
-            if result.returncode == 0 and not findings:
-                report['status'] = 'PASS'
-            elif result.returncode == 3 and findings:
-                report['status'] = 'VIOLATION'
-            else:
-                raise ValueError('scanner-verdict-mismatch')
+            report.update(scan_blobs(work, blobs, scanner, expected_sha256, len(files)))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         report['error'] = type(exc).__name__
     return report

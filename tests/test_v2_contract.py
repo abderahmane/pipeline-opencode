@@ -95,3 +95,17 @@ def test_review_rederives_expected_and_preserves_refusal():
     assert report["structural_fields_ok"] == 5
     assert report["qualified"] is False
     assert report["provenance"]["inputs_verified"] is True
+    assert report["provenance"]["inputs_scope"] == "historical-wp1-only"
+    assert report["provenance"]["current_inputs_match"] is False
+
+
+def test_repacked_wp1_cannot_use_historical_inputs(tmp_path):
+    import gzip
+
+    from scripts.v2_contract_review import read_capture
+
+    repacked = tmp_path / "repacked.tar.gz"
+    repacked.write_bytes(gzip.compress(gzip.decompress(EVIDENCE.read_bytes()), mtime=0))
+    assert repacked.read_bytes() != EVIDENCE.read_bytes()
+    with pytest.raises(ValueError, match="capture-input-mismatch"):
+        read_capture(repacked)

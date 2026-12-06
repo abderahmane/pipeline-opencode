@@ -140,7 +140,7 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
         for attempt in attempts.values():
             req, result = attempt['request'], attempt['result']
             alias = req['alias']
-            if alias not in ('orchestrator', child_alias) or result['status'] != 'ok':
+            if not isinstance(alias, str) or alias not in ('orchestrator', child_alias) or result['status'] != 'ok':
                 errors.append('ledger-attempt')
                 continue
             witnessed_texts[(alias, result['text_sha256'])] += 1

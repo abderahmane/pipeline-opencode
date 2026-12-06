@@ -1,0 +1,94 @@
+import gzip
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+
+import pytest
+
+from opencode_pipeline import v2_staging
+from scripts import v2_image_scan
+
+
+def tar_bytes(entries):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode='w') as tar:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return stream.getvalue()
+
+
+def make_image(path, layers, *, compress=False, corrupt=False, extra=()):
+    raw_layers = [tar_bytes(entries) for entries in layers]
+    config = json.dumps({'rootfs': {'type': 'layers', 'diff_ids': [
+        'sha256:'+hashlib.sha256(raw).hexdigest() for raw in raw_layers]}}).encode()
+    names = [f'layer{i}.tar' for i in range(len(layers))]
+    manifest = json.dumps([{'Config': 'config.json', 'Layers': names}]).encode()
+    stored = [gzip.compress(raw) if compress else raw for raw in raw_layers]
+    if corrupt:
+        stored[0] = tar_bytes([('different.txt', b'other')])
+    path.write_bytes(tar_bytes([('manifest.json', manifest), ('config.json', config),
+                                *zip(names, stored, strict=True), *extra]))
+    return 'sha256:'+hashlib.sha256(config).hexdigest()
+
+
+@pytest.fixture
+def scanner(tmp_path, monkeypatch):
+    path = tmp_path/'scanner'
+    path.write_text('scanner fixture')
+    path.chmod(0o700)
+    seen = []
+
+    def run(cmd, **kwargs):
+        from pathlib import Path
+
+        data = [p.read_bytes() for p in Path(cmd[-1]).iterdir()]
+        seen.extend(data)
+        findings = [{'Secret': 'NOT_FOR_REPORT'}] if any(b'SYNTHETIC_CANARY' in b for b in data) else []
+        Path(cmd[cmd.index('--report-path')+1]).write_text(json.dumps(findings))
+        assert '--max-target-megabytes' in cmd
+        return subprocess.CompletedProcess(cmd, 3 if findings else 0)
+
+    monkeypatch.setattr(v2_staging.subprocess, 'run', run)
+    return path, hashlib.sha256(path.read_bytes()).hexdigest(), seen
+
+
+@pytest.mark.parametrize('compress', [False, True])
+def test_all_layers(tmp_path, scanner, compress):
+    path = tmp_path/'image.tar'
+    image = make_image(path, [[('data/old.txt', b'old')], [('data/.wh.old.txt', b''), ('data/new.txt', b'new')]], compress=compress)
+    report = v2_image_scan.image_scan(path, image, *scanner[:2])
+    assert report['status'] == 'PASS' and len(report['layers']) == 2
+    assert b'old' in scanner[2] and b'new' in scanner[2]
+    assert report['secret_absence_proved'] is False and report['qualified'] is False
+
+
+def test_deleted_secret_detected(tmp_path, scanner):
+    path = tmp_path/'image.tar'
+    image = make_image(path, [[('file.txt', b'SYNTHETIC_CANARY')], [(' .wh.file.txt', b'')]])
+    report = v2_image_scan.image_scan(path, image, *scanner[:2])
+    assert report['status'] == 'VIOLATION'
+    assert 'NOT_FOR_REPORT' not in json.dumps(report)
+
+
+@pytest.mark.parametrize('case', ['wrong-id', 'wrong-layer', 'duplicate', 'traversal', 'sensitive-name', 'oversize'])
+def test_refuse(tmp_path, scanner, monkeypatch, case):
+    path = tmp_path/'image.tar'
+    entries = [('ordinary.txt', b'ok')]
+    extra = ()
+    if case == 'traversal':
+        entries = [('../bad', b'x')]
+    if case == 'sensitive-name':
+        entries = [('directory/.ENV', b'x')]
+    if case == 'duplicate':
+        extra = [('manifest.json', b'other')]
+    if case == 'oversize':
+        monkeypatch.setattr(v2_image_scan, 'MAX_FILE', 1)
+    image = make_image(path, [entries], corrupt=case == 'wrong-layer', extra=extra)
+    if case == 'wrong-id':
+        image = 'sha256:'+'0'*64
+    report = v2_image_scan.image_scan(path, image, *scanner[:2])
+    assert report['status'] == 'INCONCLUSIVE'

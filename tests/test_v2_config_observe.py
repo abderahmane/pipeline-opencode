@@ -3,8 +3,15 @@ import json
 import pytest
 
 from opencode_pipeline import agent_permissions as ap
-from scripts.v2_config_observe import (agent_summary, source_summary, model_shape, provider_summary,
-                                       model_matches, provider_binding, structural_problems)
+from scripts.v2_config_observe import (
+    agent_summary,
+    model_matches,
+    model_shape,
+    provider_binding,
+    provider_summary,
+    source_summary,
+    structural_problems,
+)
 
 
 @pytest.mark.parametrize("kind", ["list", "truncated", "mixed"])
@@ -90,11 +97,18 @@ def test_structural_check_does_not_accept_wrong_observations(variant):
     sources = [{'type': 'inline', 'info': expected}]
     a = {'id': 'a', **spec, 'hidden': False, 'model': {'providerID': 'pipeline-budget', 'id': 'developer'},
          'request': {'body': {}, 'headers': {}, 'settings': {}}}
-    if variant == 'missing-source': sources = []
-    if variant == 'duplicate-source': sources *= 2
-    if variant == 'bad-request': a['request']['headers'] = {'x': 'canary'}
-    if variant == 'bad-model': a['model']['id'] = 'wrong'
-    if variant == 'late-allow': a['permissions'] = [rule, {**rule, 'effect': 'allow'}]
-    if variant == 'hidden': a['hidden'] = True
-    if variant == 'bad-rule': a['permissions'] = [rule, {'effect': 'deny'}]
+    if variant == 'missing-source':
+        sources = []
+    if variant == 'duplicate-source':
+        sources *= 2
+    if variant == 'bad-request':
+        a['request']['headers'] = {'x': 'canary'}
+    if variant == 'bad-model':
+        a['model']['id'] = 'wrong'
+    if variant == 'late-allow':
+        a['permissions'] = [rule, {**rule, 'effect': 'allow'}]
+    if variant == 'hidden':
+        a['hidden'] = True
+    if variant == 'bad-rule':
+        a['permissions'] = [rule, {'effect': 'deny'}]
     assert bool(structural_problems(sources, [a], expected)) is (variant != 'ok')

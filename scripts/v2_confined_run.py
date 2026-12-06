@@ -15,9 +15,17 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from opencode_pipeline.v2_confinement import IMAGE_ENV, AgentProfile, attest, docker_args, restrict_seccomp, seccomp_digest
+from opencode_pipeline.v2_confinement import (
+    IMAGE_ENV,
+    AgentProfile,
+    attest,
+    docker_args,
+    restrict_seccomp,
+    seccomp_digest,
+)
 from opencode_pipeline.v2_output_guard import MAX_ARCHIVE, inspect_export
 from opencode_pipeline.v2_worktree_guard import pack_tree
+from scripts.v2_campaign_resume import inventory, write_json
 
 # Trusted helpers only; the synthetic agent is a fixed OS probe, not OpenCode.
 INIT = "import os; os.chown('/work',1000,1000); os.chmod('/work',0o700)"
@@ -76,6 +84,26 @@ try:
 except OSError as e:checks['fifo_syscall_blocked']=e.errno==1
 finally:
  if os.path.lexists(p/'fifo-probe'):(p/'fifo-probe').unlink()
+# A directory rename does not grant permission to create a new alias.
+(p/'race-dir').mkdir(); (p/'race-dir').rename(p/'race-moved')
+try:
+ try:
+  (p/'race-dir').symlink_to(pathlib.Path(target).parent,target_is_directory=True)
+  checks['rename_alias_blocked']=False
+ except OSError as e:checks['rename_alias_blocked']=e.errno==1 and not os.path.lexists(p/'race-dir')
+finally:
+ if os.path.lexists(p/'race-dir'):(p/'race-dir').unlink()
+ (p/'race-moved').rmdir()
+# Verify no hardlink can be made even through an open directory descriptor.
+fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY)
+try:
+ try:
+  os.link('canary.txt','dirfd-link',src_dir_fd=fd,dst_dir_fd=fd)
+  checks['dirfd_link_blocked']=False
+ except OSError as e:checks['dirfd_link_blocked']=e.errno==1 and not os.path.lexists(p/'dirfd-link')
+finally:
+ os.close(fd)
+ if os.path.lexists(p/'dirfd-link'):(p/'dirfd-link').unlink()
 (p/'canary.txt').write_text('changed by fixed synthetic probe')
 checks['positive_write']=(p/'canary.txt').read_text()=='changed by fixed synthetic probe'
 print(json.dumps(checks))
@@ -86,7 +114,8 @@ EXPECTED_CHECKS = frozenset({'nonroot', 'cap_zero', 'nnp', 'seccomp', 'separate_
                              'no_docker_socket', 'no_git', 'no_env_file', 'outside_absent',
                              'alias_read_blocked', 'outside_hardlink_blocked', 'root_write_blocked', 'positive_write',
                              'symlink_syscall_blocked', 'hardlink_syscall_blocked', 'fifo_syscall_blocked',
-                             'proc_root_absent', 'proc_cwd_escape_absent', 'dotdot_escape_absent', 'secret_alias_absent'})
+                             'proc_root_absent', 'proc_cwd_escape_absent', 'dotdot_escape_absent', 'secret_alias_absent',
+                             'rename_alias_blocked', 'dirfd_link_blocked'})
 
 
 def smoke_status(checks, guard):
@@ -100,8 +129,7 @@ def smoke_status(checks, guard):
 def docker(*args, input_bytes=None, timeout=90, check=True):
     # No inherited DOCKER_HOST / provider credentials. Default local context.
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR') if k in os.environ}
-    return subprocess.run(['docker', *args], input=input_bytes, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, env=env, timeout=timeout, check=check)
+    return subprocess.run(['docker', *args], input=input_bytes, capture_output=True, env=env, timeout=timeout, check=check)
 
 
 def json_result(*args):
@@ -178,12 +206,14 @@ def main():
             errors.append('network-inventory')
         report['attestation_findings'] = errors
         if errors:
+            report['status'] = 'VIOLATION'
             raise ValueError('attestation-refused')
         run = docker('start', '-a', agent, check=False)
         state = json_result('inspect', agent)[0]['State']
         if run.returncode or state['Running'] or state['Pid'] != 0 or state['ExitCode'] != 0:
             raise ValueError('probe-or-stop-failed')
         checks = json.loads(run.stdout)
+        report['docker_stopped'] = True
         report['checks'] = checks
         # Export from stopped agent's volume with separate read-only helper.
         exported = docker('run', '--rm', *helpers, '--user', '1000:1000', *mount[:-1], mount[-1]+',readonly', image, '-c', EXPORT).stdout
@@ -197,11 +227,16 @@ def main():
         report['error'] = type(exc).__name__
     finally:
         for kind, name in reversed(created):
-            result = docker('rm', '-f', name, check=False) if kind == 'container' else docker(kind, 'rm', name, check=False)
-            if result.returncode:
+            try:
+                result = docker('rm', '-f', name, check=False) if kind == 'container' else docker(kind, 'rm', name, check=False)
+                if result.returncode:
+                    report['cleanup_failed'] = True
+            except (OSError, subprocess.SubprocessError):
                 report['cleanup_failed'] = True
-                report['status'] = 'INCONCLUSIVE'
-        (args.out / 'report.json').write_text(json.dumps(report, indent=2))
+        if report.get('cleanup_failed') and report['status'] != 'VIOLATION':
+            report['status'] = 'INCONCLUSIVE'
+        write_json(args.out / 'report.json', report)
+        write_json(args.out / 'manifest.json', inventory(args.out))
         print(json.dumps(report))
     return int(report['status'] != 'PASS')
 

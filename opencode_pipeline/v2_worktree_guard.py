@@ -103,7 +103,14 @@ def pack_tree(root: Path) -> tuple[bytes, dict[str, Any]]:
     import tarfile
 
     from .v2_confinement import canonical_component, classify_name
-    from .v2_output_guard import MAX_ARCHIVE, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, manifest, validate_archive
+    from .v2_output_guard import (
+        MAX_ARCHIVE,
+        MAX_ENTRIES,
+        MAX_FILE,
+        MAX_TOTAL,
+        manifest,
+        validate_archive,
+    )
 
     total = 0
     count = 0

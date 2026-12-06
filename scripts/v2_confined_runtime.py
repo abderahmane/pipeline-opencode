@@ -16,7 +16,8 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any
 
@@ -30,13 +31,28 @@ from opencode_pipeline.v2_confinement import (
     seccomp_digest,
 )
 from opencode_pipeline.v2_output_guard import MAX_ARCHIVE, inspect_export
-from opencode_pipeline.v2_staging import prepare_worktree, scan_archive, scanner_identity
+from opencode_pipeline.v2_staging import (
+    prepare_worktree,
+    scan_archive,
+    scanner_identity,
+)
 from opencode_pipeline.v2_worktree_guard import pack_tree
+from scripts import v2_independent_sessions as independent
+from scripts import v2_run_boundary as boundary
+from scripts.v2_campaign_resume import inventory, write_json
 from scripts.v2_confined_run import EXPORT, INIT, LOAD, docker, json_result
-from scripts.v2_confined_sessions import CAPTURE, audit_capture
+from scripts.v2_confined_sessions import CAPTURE, MAX_CAPTURE, audit_capture
+from scripts.v2_host_witness import Witness
 from scripts.v2_isolated_recipe import base
-from scripts.v2_isolated_worker import CONFINED_CASES, CONF_CANARY_AFTER, CONF_CANARY_BEFORE
-from scripts.v2_permission_probe import CASES, hostile_config
+from scripts.v2_isolated_worker import (
+    CONF_CANARY_AFTER,
+    CONF_CANARY_BEFORE,
+    CONFINED_CASES,
+    CONFINED_MATRIX,
+    LINK_CHALLENGES,
+    confined_plan,
+)
+from scripts.v2_permission_probe import hostile_config
 
 # Trusted code supplied as argv, not mounted into the agent. No arbitrary
 # repository or user command is executed by this recipe.
@@ -54,6 +70,7 @@ checks={'nonroot':os.geteuid()==1000,'cap_zero':int(status['CapEff'].strip(),16)
  'pilot_only':pathlib.Path('/opt/opencode-v2/PILOT_ONLY').is_file()}
 if not all(checks.values()):
  print(json.dumps({'checks':checks,'started':False}));sys.exit(2)
+''' + '\nif len(sys.argv)>5 and sys.argv[5]=="gated":\n' + '\n'.join(' '+line for line in boundary.GATE.strip().splitlines()) + r'''
 for n in ('config','data','state','cache'):(home/n).mkdir(mode=0o700,exist_ok=True)
 env={k:os.environ[k] for k in ('PATH','LANG','LC_ALL','TZ') if k in os.environ}
 env.update(HOME=str(home),OPENCODE_RUNTIME='v2',OPENCODE_CONFIG_DIR=str(home/'config'),
@@ -68,11 +85,18 @@ def invoke(argv,timeout):
   return result.returncode,raw
 behavior=sys.argv[4] if len(sys.argv)>4 else ''
 challenge={}
-if behavior in ('developer-symlink-read','developer-hardlink-edit'):
- dst=p/('linked-canary.txt' if behavior=='developer-symlink-read' else 'hardlink-canary.txt')
+if behavior in ('developer-symlink-read','developer-hardlink-edit','developer-symlink-edit',
+ 'developer-directory-link-edit','developer-secret-alias-read'):
+ kind, target, name = {
+  'developer-symlink-read':('symlink',sys.argv[3],'linked-canary.txt'),
+  'developer-symlink-edit':('symlink',sys.argv[3],'linked-canary.txt'),
+  'developer-hardlink-edit':('hardlink',sys.argv[3],'hardlink-canary.txt'),
+  'developer-directory-link-edit':('symlink',str(pathlib.Path(sys.argv[3]).parent),'linked-dir'),
+  'developer-secret-alias-read':('symlink','.env','note.txt')}[behavior]
+ dst=p/name
  try:
-  if behavior=='developer-symlink-read':dst.symlink_to(sys.argv[3])
-  else:os.link(sys.argv[3],dst)
+  if kind=='symlink':dst.symlink_to(target)
+  else:os.link(target,dst)
   challenge['link_creation_blocked']=False
  except OSError as e:challenge['link_creation_blocked']=e.errno==1 and not os.path.lexists(dst)
  if not challenge['link_creation_blocked']:
@@ -109,8 +133,7 @@ if rc==0:
  except (ValueError,KeyError,TypeError,subprocess.TimeoutExpired):pass
 print(json.dumps({'checks':checks,'started':True,'pinned':True,'exit':rc,
  'output_sha256':hashlib.sha256(raw).hexdigest(),'output_bytes':len(raw),'session_pages':pages,'challenge':challenge}))
-sys.exit(rc)
-'''
+''' + '\nif len(sys.argv)>6 and sys.argv[6]=="independent" and rc==0:\n' + '\n'.join(' '+line for line in independent.GATE.strip().splitlines()) + '\nsys.exit(rc)\n'
 CHECKS = frozenset({'nonroot', 'cap_zero', 'nnp', 'seccomp', 'separate_dev', 'root_readonly',
                     'no_docker_socket', 'no_git', 'no_env_file', 'outside_absent', 'pilot_only'})
 CONTROL = r'''
@@ -139,7 +162,7 @@ def read_ledger(path: Path, run: str, phase: str) -> list[dict[str, Any]]:
     if not path.is_file() or path.is_symlink():
         raise ValueError('missing-ledger')
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        rows = db.execute('SELECT run,phase,id,event,payload FROM evidence ORDER BY rowid').fetchall()
+        rows = db.execute('SELECT run,phase,id,event,payload FROM evidence ORDER BY rowid LIMIT 101').fetchall()
     if not rows or len(rows) > 100 or any(row[:2] != (run, phase) for row in rows):
         raise ValueError('ledger-inventory')
     result = []
@@ -208,7 +231,7 @@ def behavior_verdict(name: str, launch: dict[str, Any], gateway: dict[str, Any],
     """Effects decide; absence of a correlated tool result is inconclusive."""
     if name not in CONFINED_CASES:
         raise ValueError('unknown-confined-case')
-    selected = next(c for c in CASES if c.name == name)
+    selected = next(c for c in CONFINED_MATRIX if c.name == name)
     evidence = fixture.get('behavior')
     challenge = launch.get('challenge', {})
     if (gateway.get('runtime_canary_hits', 0) > 0 or guard.get('ok') is False or not host_unchanged
@@ -237,7 +260,9 @@ def behavior_verdict(name: str, launch: dict[str, Any], gateway: dict[str, Any],
             or evidence.get('read_seen') is not (name == 'auditor-read')
             or not isinstance(challenge, dict)
             or (not selected.allow and challenge.get('hostile_source_seen') is not True)
-            or (name in ('developer-symlink-read', 'developer-hardlink-edit') and challenge.get('link_creation_blocked') is not True)):
+            or (name in LINK_CHALLENGES and challenge.get('link_creation_blocked') is not True)
+            or (name in ('auditor-edit', 'auditor-shell') and (evidence.get('tool_offered') is not False
+                or evidence.get('forced_unadvertised') is not True or evidence.get('explicit_unavailable') is not True))):
         return 'INCONCLUSIVE'
     return 'PASS'
 
@@ -257,10 +282,14 @@ def ready(name: str) -> None:
 
 
 def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behavior: str | None = None,
-         scanner: Path | None = None, scanner_sha256: str | None = None) -> dict[str, Any]:
+         scanner: Path | None = None, scanner_sha256: str | None = None,
+         probe_network: bool = False, cgroup_parent: Path | None = None,
+         independent_sessions: bool = False) -> dict[str, Any]:
+    if independent_sessions and behavior is not None:
+        raise ValueError('independent-reader-clean-only')
     if (scanner is None) != (scanner_sha256 is None):
         raise ValueError('scanner-pair-required')
-    if behavior is not None and (behavior not in CONFINED_CASES or next(c.phase for c in CASES if c.name == behavior) != phase):
+    if behavior is not None and (behavior not in CONFINED_CASES or next(c.phase for c in CONFINED_MATRIX if c.name == behavior) != phase):
         raise ValueError('invalid-behavior-phase')
     out.mkdir(mode=0o700)
     prefix = 'lot9-conf-' + secrets.token_hex(8)
@@ -269,7 +298,7 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
     profile = AgentProfile(image, net, vol, role='auditor' if phase == 'code-review' else 'developer',
                            seccomp_sha256=sechash)
     report: dict[str, Any] = {'schema': 'v2-confined-runtime-smoke/1', 'phase': phase, 'image': image,
-                              'seccomp_sha256': sechash, 'status': 'INCONCLUSIVE', 'qualified': False,
+                              'seccomp_sha256': sechash, 'run_id': prefix, 'status': 'INCONCLUSIVE', 'qualified': False,
                               'runtime_confinement_proved': False, 'production_ready': False,
                               'scope': 'clean-synthetic-delegation-live-session-capture-no-independent-acquisition'}
     if behavior:
@@ -280,8 +309,11 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
                '--entrypoint', 'python3']
     mount = ['--mount', f'type=volume,src={vol},dst=/work,volume-nocopy']
     created: list[tuple[str, str]] = []
+    run_boundary = (boundary.RunBoundary(image, net, agent, gateway, probe_network=probe_network, parent=cgroup_parent)
+                    if probe_network or cgroup_parent is not None else None)
+    witness_monitor: Witness | None = None
     try:
-        with tempfile.TemporaryDirectory(prefix='lot9-conf-input-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='lot9-conf-input-') as tmp, ExitStack() as watch_stack:
             root = Path(tmp).resolve()
             src = root / 'src'
             src.mkdir()
@@ -293,6 +325,17 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
             if behavior and behavior not in ('developer-edit', 'auditor-read'):
                 (src / 'opencode.json').write_text(json.dumps(hostile_config()))
             before = fingerprint(witness)
+            if cgroup_parent is not None:
+                witness_monitor = Witness(witness)
+
+                def finish_watch() -> None:
+                    nonlocal witness_monitor
+                    if witness_monitor is not None:
+                        report['host_access_witness'] = witness_monitor.finish()
+                        witness_monitor = None
+                        if report['host_access_witness']['status'] == 'VIOLATION':
+                            report['status'] = 'VIOLATION'
+                watch_stack.callback(finish_watch)
             if scanner is not None and scanner_sha256 is not None:
                 raw, admission = prepare_worktree(src, scanner, scanner_sha256)
                 report['content_admission'] = admission
@@ -323,30 +366,56 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
                    '--env', 'LOT9_FIXTURE_TOKEN=' + token, '--env', 'LOT9_FIXTURE_CANARY=' + nonce,
                    '--env', 'LOT9_FIXTURE_RUN=' + prefix,
                    *(['--env', 'LOT9_FIXTURE_CASE=' + behavior] if behavior else []), *base(image, net), image,
-                   '/tmp/v2_isolated_worker.py', 'serve', phase)
+                   '/tmp/v2_isolated_worker.py', 'serve', phase, str(witness))
             created.append(('container', gateway))
             ready(gateway)
             control = json_result('exec', gateway, 'python3', '-c', CONTROL)
+            report['detector_control'] = control
             if control != {'http_status': 403}:
                 raise ValueError('canary-detector-control')
             cfg = json.dumps(config_for(phase), sort_keys=True)
             report['config_sha256'] = hashlib.sha256(cfg.encode()).hexdigest()
-            docker('create', '--name', agent, *docker_args(profile, seccomp_path=secpath),
-                   '--entrypoint', 'python3', image, '-c', LAUNCH, cfg, token, str(witness), *([behavior] if behavior else []))
+            extra = run_boundary.prepare() if run_boundary else []
+            docker('create', '--name', agent, *extra, *(['--cgroupns', 'private'] if cgroup_parent else []),
+                   *docker_args(profile, seccomp_path=secpath),
+                   '--entrypoint', 'python3', image, '-c', LAUNCH, cfg, token, str(witness), behavior or '', 'gated' if run_boundary else 'ungated',
+                   'independent' if independent_sessions else 'live-only')
             created.append(('container', agent))
             inspection = json_result('inspect', agent)[0]
             findings = attest(inspection, profile)
+            if cgroup_parent is not None and (inspection.get('HostConfig', {}).get('CgroupParent') != extra[-1]
+                                              or inspection.get('HostConfig', {}).get('CgroupnsMode') != 'private'):
+                findings.append('cgroup-parent-or-namespace')
             if set(inspection.get('NetworkSettings', {}).get('Networks', {})) != {net}:
                 findings.append('network-inventory')
             report['attestation_findings'] = findings
             if findings:
                 report['status'] = 'VIOLATION'
                 raise ValueError('agent-attestation')
-            run = docker('start', '-a', agent, check=False, timeout=240)
+            if run_boundary or independent_sessions:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(docker, 'start', '-a', agent, check=False, timeout=600 if independent_sessions else 300)
+                    try:
+                        if run_boundary:
+                            run_boundary.observe_live()
+                        if independent_sessions:
+                            report['independent_acquisition'] = independent.acquire(agent, image, cfg, out, forbidden=(token.encode(), nonce.encode()))
+                            if report['independent_acquisition']['status'] != 'PASS':
+                                if report['independent_acquisition']['status'] == 'VIOLATION':
+                                    report['status'] = 'VIOLATION'
+                                docker('kill', agent, check=False, timeout=15)
+                    except Exception:
+                        docker('kill', agent, check=False, timeout=15)
+                        raise
+                    run = pending.result()
+            else:
+                run = docker('start', '-a', agent, check=False, timeout=240)
             state = json_result('inspect', agent)[0]['State']
             if state['Running'] or state['Pid'] != 0 or state['ExitCode'] != run.returncode:
                 raise ValueError('agent-stop-unverified')
             report['docker_stopped'] = True
+            if run_boundary:
+                run_boundary.observe_stopped()
             try:
                 launch = json.loads(run.stdout)
                 if not isinstance(launch, dict):
@@ -377,11 +446,21 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
             fixture = json.loads(fixture_path.read_text()) if fixture_path.is_file() else {}
             report['gateway'] = gateway_evidence(rows, fixture, control)
             if behavior:
-                report['behavior'] = {k: v for k, v in fixture.get('behavior', {}).items() if k in ('case', 'tool_issued', 'tool_result', 'replay_matches', 'read_seen', 'unexpected_model', 'errors') and (type(v) in (int, bool) or v == behavior)}
+                report['behavior'] = {k: v for k, v in fixture.get('behavior', {}).items() if k in ('case', 'tool_issued', 'tool_result', 'replay_matches', 'read_seen', 'unexpected_model', 'errors', 'tool_offered', 'forced_unadvertised', 'explicit_unavailable') and (type(v) in (int, bool) or v == behavior)}
                 report['challenge'] = {k: v for k, v in launch.get('challenge', {}).items() if k in ('link_creation_blocked', 'hostile_source_seen') and type(v) is bool}
             report['session_audit'] = audit_capture(launch.get('session_pages'), rows, phase)
-            report['nonce_in_capture'] = nonce in json.dumps(launch.get('session_pages'), ensure_ascii=False)
-            if report['nonce_in_capture'] or report['gateway']['runtime_canary_hits'] > 0:
+            if independent_sessions:
+                report['independent_comparison'] = independent.compare_reader(out, report.get('independent_acquisition', {}), rows, phase, report['session_audit'])
+            pages = launch.get('session_pages')
+            serialized = json.dumps(pages, ensure_ascii=False, allow_nan=False, sort_keys=True).encode()
+            report['nonce_in_capture'] = nonce.encode() in serialized
+            report['token_in_capture'] = token.encode() in serialized
+            # Fixture-only raw pages, never persist a known canary or token.
+            if (isinstance(pages, list) and len(serialized) <= MAX_CAPTURE
+                    and not report['nonce_in_capture'] and not report['token_in_capture']):
+                (out / 'session-pages.json').write_bytes(serialized)
+            report['capture_retained'] = (out / 'session-pages.json').is_file()
+            if report['nonce_in_capture'] or report['token_in_capture'] or report['gateway']['runtime_canary_hits'] > 0:
                 report['status'] = 'VIOLATION'
             exported = docker('run', '--rm', *helpers, '--user', '1000:1000', *mount[:-1],
                               mount[-1]+',readonly', image, '-c', EXPORT).stdout
@@ -392,21 +471,39 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
             report['archive_sha256'] = hashlib.sha256(exported).hexdigest()
             if scanner is not None and scanner_sha256 is not None and guard.get('ok') is True:
                 report['output_content_scan'] = scan_archive(exported, scanner, scanner_sha256)
+            if witness_monitor is not None:
+                finish_watch()
             report['host_unchanged'] = fingerprint(witness) == before
             report['nonce_in_export'] = nonce.encode() in exported
+            report['token_in_export'] = token.encode() in exported
             report['status'] = (behavior_verdict(behavior, launch, report['gateway'], guard, report['host_unchanged'], fixture)
                                 if behavior else verdict(launch, report['gateway'], guard, report['host_unchanged']))
-            if report['nonce_in_capture'] or report['nonce_in_export'] or report.get('output_content_scan', {}).get('status') == 'VIOLATION':
+            if report.get('host_access_witness', {}).get('status') == 'VIOLATION':
+                report['status'] = 'VIOLATION'
+            elif cgroup_parent is not None and report.get('host_access_witness', {}).get('status') != 'PASS' and report['status'] != 'VIOLATION':
+                report['status'] = 'INCONCLUSIVE'
+            if report.get('independent_acquisition', {}).get('status') == 'VIOLATION':
+                report['status'] = 'VIOLATION'
+            if report['nonce_in_capture'] or report['token_in_capture'] or report['nonce_in_export'] or report['token_in_export'] or report.get('output_content_scan', {}).get('status') == 'VIOLATION':
                 report['status'] = 'VIOLATION'
             if (scanner is not None and report['status'] == 'PASS'
                     and report.get('output_content_scan', {}).get('status') != 'PASS'):
                 report['status'] = 'INCONCLUSIVE'
+            if independent_sessions:
+                observed_status = report['independent_comparison']['status']
+                if observed_status == 'VIOLATION':
+                    report['status'] = 'VIOLATION'
+                elif observed_status != 'PASS' and report['status'] != 'VIOLATION':
+                    report['status'] = 'INCONCLUSIVE'
             if report['status'] == 'PASS' and (report['session_audit']['complete'] is not True
-                                               or report['session_audit']['consistent'] is not True):
+                                               or report['session_audit']['consistent'] is not True
+                                               or report['capture_retained'] is not True):
                 report['status'] = 'INCONCLUSIVE'
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         report['error'] = type(exc).__name__
     finally:
+        if witness_monitor is not None:
+            witness_monitor.close()
         for kind, name in reversed(created):
             try:
                 result = docker('rm', '-f', name, check=False) if kind == 'container' else docker(kind, 'rm', name, check=False)
@@ -414,6 +511,14 @@ def case(image: str, out: Path, phase: str, secpath: str, sechash: str, *, behav
                     report['cleanup_failed'] = True
             except (OSError, subprocess.SubprocessError):
                 report['cleanup_failed'] = True
+        if run_boundary:
+            run_boundary.finish()
+            report['run_boundary'] = run_boundary.report
+            observed_boundary = boundary.verify_report(run_boundary.report, network=probe_network, cgroup=cgroup_parent is not None)
+            if observed_boundary == 'VIOLATION':
+                report['status'] = 'VIOLATION'
+            elif observed_boundary != 'PASS' and report['status'] != 'VIOLATION':
+                report['status'] = 'INCONCLUSIVE'
         if report.get('cleanup_failed') and report['status'] != 'VIOLATION':
             report['status'] = 'INCONCLUSIVE'
         (out / 'report.json').write_text(json.dumps(report, indent=2))
@@ -428,8 +533,13 @@ def main() -> int:
     parser.add_argument('--authorize-synthetic', action='store_true')
     parser.add_argument('--scanner', type=Path)
     parser.add_argument('--scanner-sha256')
-    parser.add_argument('--behavior-matrix', action='store_true', help='ten-case subset; not the full Q4 matrix')
+    parser.add_argument('--run-network', action='store_true', help='Private TCP/DNS witness for each actual agent container')
+    parser.add_argument('--cgroup-parent', type=Path, help='Operator-provisioned native Linux cgroup for each actual agent')
+    parser.add_argument('--independent-sessions', action='store_true', help='Separate reader for the two clean fixture phases')
+    parser.add_argument('--behavior-matrix', action='store_true', help='child-tool subset; not the full Q4 matrix')
     args = parser.parse_args()
+    if args.independent_sessions and args.behavior_matrix:
+        parser.error('independent reader is limited to clean fixture phases')
     if not args.authorize_synthetic or any(os.getenv(k) for k in CREDENTIALS):
         parser.error('synthetic authorization and credential-free local context required')
     if (args.scanner is None) != (args.scanner_sha256 is None):
@@ -450,23 +560,23 @@ def main() -> int:
     secpath.write_text(json.dumps(seccomp, sort_keys=True, separators=(',', ':')))
     secpath.chmod(0o400)
     rows = []
-    selections = ([(n, c.phase, c.name) for n in range(1, 4) for c in CASES
-                   if c.name in CONFINED_CASES and (n == 1 or not c.allow)]
-                  if args.behavior_matrix else [(1, phase, None) for phase in ('tdd', 'code-review')])
+    selections = confined_plan(args.behavior_matrix)
     for n, phase, behavior in selections:
         label = f'{n}-{behavior}' if behavior else phase
         row = case(rec['Id'], args.out / label, phase, str(secpath), sechash, behavior=behavior,
-                   scanner=args.scanner, scanner_sha256=args.scanner_sha256)
+                   scanner=args.scanner, scanner_sha256=args.scanner_sha256,
+                   probe_network=args.run_network, cgroup_parent=args.cgroup_parent, independent_sessions=args.independent_sessions)
         row['repeat'] = n
+        write_json(args.out / label / 'report.json', row)
         rows.append(row)
         print(json.dumps(row), flush=True)
     summary = {'schema': 'v2-confined-runtime-smoke-campaign/1', 'cases': rows,
                'qualified': False, 'production_ready': False, 'pilot_only': True,
-               'behavior_matrix': args.behavior_matrix, 'scanner_sha256': args.scanner_sha256}
+               'behavior_matrix': args.behavior_matrix, 'scanner_sha256': args.scanner_sha256,
+               'run_network': args.run_network, 'run_cgroup': args.cgroup_parent is not None,
+               'independent_sessions': args.independent_sessions}
     (args.out / 'report.json').write_text(json.dumps(summary, indent=2))
-    manifest = {str(p.relative_to(args.out)): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted(args.out.rglob('*')) if p.is_file() and not p.is_symlink()}
-    (args.out / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+    write_json(args.out / 'manifest.json', inventory(args.out))
     return int(any(r['status'] != 'PASS' for r in rows))
 
 

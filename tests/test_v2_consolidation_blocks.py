@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import sqlite3
 import tarfile
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def test_phase_separation_and_durable_ledger(tmp_path):
     assert len(rows) == 2 and rows[0]['alias'] == 'developer' and rows[1]['status'] == 'ok'
     assert rows[1]['tools'][0]['arguments_sha256'] == digest({'path': 'safe'})
     assert 'path' not in json.dumps(rows) and ledgers['code-review'].rows() == []
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.IntegrityError):
         ledgers['tdd'].append(rows[0]['id'], 'request', {})
 
 
@@ -209,7 +210,7 @@ def test_stopped_container_proof(monkeypatch):
     from scripts import v2_isolated_recipe as recipe
 
     for running, pid, expected in [(True, 123, False), (False, 123, False), (False, 0, True)]:
-        monkeypatch.setattr(recipe, 'docker', lambda *args: SimpleNamespace(stdout=json.dumps({'Running': running, 'Pid': pid})))
+        monkeypatch.setattr(recipe, 'docker', lambda *args, running=running, pid=pid: SimpleNamespace(stdout=json.dumps({'Running': running, 'Pid': pid})))
         assert recipe.stopped('fixture') is expected
 
 
@@ -315,6 +316,7 @@ def test_title_diagnostics_do_not_accept_wrong_title(captured):
 
 def test_reaudit_snapshot_integrity(tmp_path):
     import hashlib
+
     from scripts.v2_reaudit import verify_snapshot
 
     case = '1-tdd-clean'

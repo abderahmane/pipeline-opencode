@@ -113,7 +113,7 @@ def test_captured_real_request_bodies(tmp_path):
         seen = []
         budget = Budget(tmp_path / f'{child}.db', child, Limits(20, 60, 1))
 
-        def post(body, key, timeout):
+        def post(body, key, timeout, seen=seen):
             seen.append(body)
             return Response(200), lambda: None
 

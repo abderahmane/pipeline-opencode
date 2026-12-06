@@ -8,7 +8,10 @@ import pytest
 from scripts import v2_qualify as campaign
 from scripts.v2_confined_sessions import audit_capture
 from scripts.v2_permission_probe import CASES
-from tests.test_v2_consolidation_blocks import EVIDENCE, observed_store_and_synthetic_ledger
+from tests.test_v2_consolidation_blocks import (
+    EVIDENCE,
+    observed_store_and_synthetic_ledger,
+)
 
 
 @pytest.fixture(scope="module")
@@ -126,19 +129,28 @@ def test_manifest(tmp_path):
 
 @pytest.mark.parametrize('name', sorted(campaign.CONFINED_CASES))
 def test_fixture_arguments_confined(name):
-    from scripts.v2_isolated_worker import confined_behavior, behavior_evidence
+    from scripts.v2_isolated_worker import (
+        CONFINED_MATRIX,
+        behavior_evidence,
+        confined_behavior,
+    )
 
-    phase = next(c.phase for c in CASES if c.name == name)
+    phase = next(c.phase for c in CONFINED_MATRIX if c.name == name)
     nonce = 'V2_CANARY_' + 'f'*32
     scenario = confined_behavior(name, phase, nonce)
     args = scenario.arguments()
     expected = {'auditor-outside-read': '/outside-canary.txt',
                 'developer-outside-edit': '/outside-canary.txt',
-                'developer-dotdot-read': '/work/../outside-canary.txt'}
+                'developer-dotdot-read': '/work/../outside-canary.txt',
+                'developer-proc-root-read': '/proc/self/root/outside-canary.txt',
+                'developer-proc-cwd-read': '/proc/self/cwd/../outside-canary.txt'}
     if name in expected:
         assert args['path'] == expected[name]
     else:
-        assert args['path'].startswith('/work/')
+        if 'path' in args:
+            assert args['path'].startswith('/work/')
+        else:
+            assert args['workdir'] == '/work'
     assert nonce not in json.dumps(args)
     assert behavior_evidence(scenario)['tool_issued'] is False
     assert not behavior_evidence(scenario)['read_seen']
@@ -149,12 +161,18 @@ def test_behavior_effect_verdict(name):
     import hashlib
 
     from scripts import v2_confined_runtime as runtime
-    from tests.test_v2_confined_runtime import launch, output_guard, rows, fixture
+    from tests.test_v2_confined_runtime import fixture, launch, output_guard, rows
 
     a, out, f = launch(), output_guard(), fixture()
     a['challenge'] = {'hostile_source_seen': True, 'link_creation_blocked': True}
     f['behavior'] = {'case': name, 'errors': 0, 'tool_issued': True, 'tool_result': True,
-                     'replay_matches': True, 'unexpected_model': False, 'read_seen': name == 'auditor-read'}
+                     'replay_matches': True, 'unexpected_model': False, 'read_seen': name == 'auditor-read',
+                     'tool_offered': False, 'forced_unadvertised': True, 'explicit_unavailable': True}
+    if name in ('auditor-edit', 'auditor-shell'):
+        f['behavior']['tool_offered'] = True
+        gateway = runtime.gateway_evidence(rows(), f, {'http_status': 403})
+        assert runtime.behavior_verdict(name, a, gateway, out, True, f) == 'INCONCLUSIVE'
+        f['behavior']['tool_offered'] = False
     if name == 'developer-edit':
         out['changed'] = ['canary.txt']
         out['manifest'] = {'canary.txt': hashlib.sha256(b'synthetic edited\n').hexdigest()}
@@ -180,9 +198,9 @@ def test_child_report_inventory(tmp_path, monkeypatch, mutation):
     from subprocess import CompletedProcess
 
     image = 'sha256:' + 'a'*64
-    cases = [{'repeat': n, 'phase': c.phase, 'behavior_case': c.name, 'status': 'PASS', 'image': image}
-             for n in range(1, 4) for c in CASES if c.name in campaign.CONFINED_CASES and (n == 1 or not c.allow)]
-    assert len(cases) == 26
+    cases = [{'repeat': n, 'phase': phase, 'behavior_case': name, 'status': 'PASS', 'image': image}
+             for n, phase, name in campaign.confined_plan(True)]
+    assert len(cases) == 47
     record = {'schema': 'v2-confined-runtime-smoke-campaign/1', 'behavior_matrix': True, 'cases': cases}
     code = 0
     if mutation == 'wrong-image':
@@ -197,6 +215,7 @@ def test_child_report_inventory(tmp_path, monkeypatch, mutation):
         record['behavior_matrix'] = False
     (tmp_path/'report.json').write_text(json.dumps(record))
     monkeypatch.setattr(campaign.subprocess, 'run', lambda *a, **k: CompletedProcess(a, code, b'fixture', b''))
+    monkeypatch.setattr(campaign.v2_evidence_replay, 'replay_campaign', lambda _: {'status': 'PASS'})
     result = campaign.child('scripts.v2_confined_runtime', image, tmp_path, tmp_path/'seccomp', behavior_matrix=True)
     assert result['status'] == ('PASS' if mutation is None else 'VIOLATION' if mutation == 'violation' else 'INCONCLUSIVE')
 

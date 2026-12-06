@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
-from opencode_pipeline import agent_permissions as ap, ecc_v2 as ecc, native_v2 as native
+from opencode_pipeline import agent_permissions as ap
+from opencode_pipeline import ecc_v2 as ecc
+from opencode_pipeline import native_v2 as native
 
 
 def model_matches(actual, expected):
