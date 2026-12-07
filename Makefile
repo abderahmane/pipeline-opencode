@@ -331,13 +331,16 @@ ecc-pipeline-v2:
 V2_CONFIG ?=
 PIPELINE_ARGS ?= --help
 V2_MONITOR_PORT ?= 8787
-.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor build-v1
+.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup build-v1
 pipeline:
 ifneq ($(strip $(V2_CONFIG)),)
 	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
 else
 	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
 endif
+
+pipeline-setup:
+	python3 -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
 
 pipeline-check:
 	python3 -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"

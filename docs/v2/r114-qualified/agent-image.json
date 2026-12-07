@@ -1,0 +1,915 @@
+{
+  "build_sha256": "5dba358131d923a289c11c13fe0d3be4063e388e9a89490828ab64a3c2d1b8ae",
+  "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+  "review": {
+    "automatic_public_certificates": 0,
+    "remaining": [],
+    "resolved": 122,
+    "status": "PASS",
+    "unresolved": 0
+  },
+  "review_sha256": "c35185d7c84d2b6ca73a787e34514cedce402acb8f906b80fbf3b8398fa80815",
+  "scan": {
+    "archive_sha256": "db0a234e48d8e4235758bba20f2b1e61d43cc65423480656f1df0e9a7384e664",
+    "config_scan": {
+      "finding_count": 0,
+      "fingerprints": [],
+      "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+      "status": "PASS",
+      "submitted_files": 1
+    },
+    "coverage_limit": "scanner-recognized-content-only-binary-and-nested-formats-not-proven",
+    "diagnostics_complete": true,
+    "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+    "layers": [
+      {
+        "bytes": 8587264,
+        "diff_id": "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9",
+        "entries": 519,
+        "file_bytes": 8297278,
+        "files": 87,
+        "index": 0,
+        "links": 335,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [
+            {
+              "entry_sha256": "ba89c53c2a07dbd257aaa008342452be00e6ab51c6501d5368a0241627bea053",
+              "path": "etc/ssl/cert.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ced8435804441e6b0a5b606ecaf286f849a87b568f845293ae51bf68d30a546c",
+              "path": "etc/ssl1.1/cert.pem",
+              "public_certificate": false
+            }
+          ],
+          "sensitive_paths": [
+            "etc/ssl/cert.pem",
+            "etc/ssl1.1/cert.pem"
+          ],
+          "status": "PASS",
+          "submitted_files": 88
+        },
+        "sensitive_names": 2,
+        "special": 0
+      },
+      {
+        "bytes": 16208896,
+        "diff_id": "sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988",
+        "entries": 896,
+        "file_bytes": 15696500,
+        "files": 220,
+        "index": 1,
+        "links": 574,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [
+            {
+              "entry_sha256": "f443966c3411c031cbee5255273501766a4e9022c0e22a042aefb868c818ad9e",
+              "path": "etc/ssl/cert.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "99cbd85244a732c77a8941e6966382bffb1c09f2f4bd4d1fdf732f5e1a814b75",
+              "path": "etc/ssl/certs/ca-cert-ACCVRAIZ1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c7d5fc0d17e07122477f8b9bb8867666d3e27aab5914d2043423096c0cae9c77",
+              "path": "etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "a86c214142f03f4314cd87a35cbd056ed29891d45d2f92b2d41410fbf1256e24",
+              "path": "etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "0873765c44d64af597a199f1d554a1a689e04398b9e59897e5fd384236b3f7b4",
+              "path": "etc/ssl/certs/ca-cert-ANF_Secure_Server_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "2fc739d37c2e8dddbf566b2c78cc70b64ebcc98a658d66f5ceb84e1496b513d9",
+              "path": "etc/ssl/certs/ca-cert-Actalis_Authentication_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c82c16c9e486fdf0a8ce2a8333d64b66d2f5de4020405114993c603dcf47e960",
+              "path": "etc/ssl/certs/ca-cert-Amazon_Root_CA_1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "56fa70ae63dc22e6f2247660b96bc28b274cfc09432dbb5104feb329f481ffd0",
+              "path": "etc/ssl/certs/ca-cert-Amazon_Root_CA_2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "37bb29f481317933a8feb3af1bfa7db69fb525bf91615377370acfa559dc0c5c",
+              "path": "etc/ssl/certs/ca-cert-Amazon_Root_CA_3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "70a8df7cda829f55549989e06a362325de0316db25408d1b4676fe99005a3411",
+              "path": "etc/ssl/certs/ca-cert-Amazon_Root_CA_4.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "4bc69147c933c759db91f14cf2c254b88de9dc92ab1fd00cdcb66e1f4c339112",
+              "path": "etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "8948e222d4aeffebc4945b1985c3eb870ffe6e57e976f654447af61244593d4e",
+              "path": "etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "5e9e0e2394d50f7695282673d301fbb601b67bd0c2ea6955d0c93687f8f0e7fa",
+              "path": "etc/ssl/certs/ca-cert-Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "6024294dcbad37f11a85346ff372a815f9247ac4efea7f259810510c57f25a09",
+              "path": "etc/ssl/certs/ca-cert-BJCA_Global_Root_CA1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "0d1990db4ad34f7768ee470224a0193ddae4d92e90dfc1c12a17e8932682311d",
+              "path": "etc/ssl/certs/ca-cert-BJCA_Global_Root_CA2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "33298da72e67103e0bc32c50c12590c9933125ae1a0c03f3372140b6d369d8b4",
+              "path": "etc/ssl/certs/ca-cert-Buypass_Class_2_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "b51f546c132535956611c637360aac67eaa9cf76165ecb2dc288f54675b5c402",
+              "path": "etc/ssl/certs/ca-cert-Buypass_Class_3_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "d8e776f284e21e80c32111af7050865d7c9af29fe9b52eb3ef9596dbd0149984",
+              "path": "etc/ssl/certs/ca-cert-CA_Disig_Root_R2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "5a3d0d030dfb7ea6426316a61c728c1b8d10f87605e6e865ab7caf7b71be07d1",
+              "path": "etc/ssl/certs/ca-cert-CFCA_EV_ROOT.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "1a066e685e31db976866be46069fb68a08cc47af8ad93ace7704867d805f1fbf",
+              "path": "etc/ssl/certs/ca-cert-COMODO_ECC_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "e65e1050d321d3e6537111302d9249a0e375e27b9acbb96517b5ec8a90e9deb9",
+              "path": "etc/ssl/certs/ca-cert-COMODO_RSA_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "944c086b9d1e06ee869aee7fe6d4ab48e3798b6ae280923de5b4c6f84711ed33",
+              "path": "etc/ssl/certs/ca-cert-Certainly_Root_E1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "db5f49e7b3ead525a5d0ccb0cbadceff845ed3b67f12fee8bbf31e925790afff",
+              "path": "etc/ssl/certs/ca-cert-Certainly_Root_R1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "540fbe4be15cb308a50b0087ccf156d81ef9f768e6a4435ee6bce97f460cb59b",
+              "path": "etc/ssl/certs/ca-cert-Certigna_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "640d8fcb6f518c4027433d3c56972313ee3357077e803c01ea501348ed593ef5",
+              "path": "etc/ssl/certs/ca-cert-Certum_EC-384_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "b7c5375a4f0fd0aedd2236ccfd75ec19010fe2e055f2d39e87582a98560be43e",
+              "path": "etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "9a9bd759eb3c28e8b61762df54790a5ab0fe33fc0498e9b5719264e0fe689a84",
+              "path": "etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA_2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "6a2c24ab2d722c914d0f2f7e25a717ed2c0a05980d340f68ccd4c05841dbf7df",
+              "path": "etc/ssl/certs/ca-cert-Certum_Trusted_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "3498c3cac68b232b38e558d69a0d49fc0872584a4108c44820e8c1edc20a5415",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_1_2020.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "eda8892a3cced7cff579abaac518e9de89dafa8c72e7112fc9c2c628dfa3328e",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_2_2023.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "44a7e8c02b5069655cfd6103feca1817b2278d12d4260ce908800f1d1b28f34e",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_1_2020.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ee8fb2371a54f3f2b05884a40e0b1b0dc1115ba4a65f2fb23728ed5c161d503b",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_2_2023.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "76c85623bd2abd9e9b25624648944aa409475291d72ebe232816c5aa36f439b3",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_2009.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "01e3bd04c194cb68d80f616e8e92d81deaad1d764cf7e9c9308344773786b8b7",
+              "path": "etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_EV_2009.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "0568e5612418faf4d050ced59a386837ecd2fb2f166f0ee4d21b01195d3af03a",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c8cabe2eb4aee7ad42da323369458a4f5133b3b415069f02c9ceb8eec0e5a36e",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "5913b8e73884990b635a43efb76d399e457670ff25303ccf410290747cab01f0",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_Global_Root_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "fba6ccb7313032b006f097e624b6902f5e7b02cadf66e19bbdd52929b778aeaa",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_Global_Root_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "b7e149c06128743ed4c8ac296c3092ae86e40bb3d81c18bba9bc059757defd4e",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_TLS_ECC_P384_Root_G5.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "177a4b14cae5b6dac5c9b3571d4c0a21c52a5d1b37944fd7b414091289d9ba59",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_TLS_RSA4096_Root_G5.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "f5aa5c876b936c950bf9e675e00490aa6be86835696f7bd140444fab163269c8",
+              "path": "etc/ssl/certs/ca-cert-DigiCert_Trusted_Root_G4.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "bddf6c60caf47f00209a89c7a17a63aef4321a947071b76d788bf4bf91426379",
+              "path": "etc/ssl/certs/ca-cert-GDCA_TrustAUTH_R5_ROOT.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "1d53ce32f33cd20c6a3dcf753d0575d844184a397fce2eae7501db6e92b2fc48",
+              "path": "etc/ssl/certs/ca-cert-GTS_Root_R1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "931de899cb33163d0721e0dc65af857494429be7615ad574029a94a7c0a101e2",
+              "path": "etc/ssl/certs/ca-cert-GTS_Root_R3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "8e71317062880ea9150f3025fb69dd7a060795cd34ed533b1a691c25a28c7ab6",
+              "path": "etc/ssl/certs/ca-cert-GTS_Root_R4.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "a78bfb75ce4bbed69e1b03f6e8790a9aa1493b77f47a85ba75e61869d706a700",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R4.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "00444024e8824a978c84f9b529d2ba27d51493914564474939f9b39c4f7554ad",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R5.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "109f1afbeb85f3157f5d2a6f748760b41a8077e76e95a3de679d11f19abe095b",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "9d618bf5402fac9433c730eccbd6f7272b61800226dbcfd77b2d7f92274b0572",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R6.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "818b89b78e6847e54bffed5ea1c6f7b67a9a5db683b0184cc278522c1b9f57b9",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_Root_E46.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "d84491d7e5f8fc4b41c3b6d9d30a6fdc98b3ceb7d7af45e663dcc4f7f294d814",
+              "path": "etc/ssl/certs/ca-cert-GlobalSign_Root_R46.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "1ba7cc05f6c150149163e44928feea92222c064cef1e3e68c58bbc458f5027d9",
+              "path": "etc/ssl/certs/ca-cert-Go_Daddy_Root_Certificate_Authority_-_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "aa101d5ed0028ba88692cb1e3b7f41532bcdd22a3902e11a8c820a23876ddf17",
+              "path": "etc/ssl/certs/ca-cert-HARICA_TLS_ECC_Root_CA_2021.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ce59c8b41d5dfc2b3918d2210adb1729396de510f57bba46602e589e15ad79ef",
+              "path": "etc/ssl/certs/ca-cert-HARICA_TLS_RSA_Root_CA_2021.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "4c74f613977eb8dd369fef8eda890b61b72e94a6c6e3f18970c855bb92d1430b",
+              "path": "etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ebbf0950ce1e4557184b50ea753dae1f3fc2536636c20c9d662d3b020ea8b2c1",
+              "path": "etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "4a895db16e71f969a0bffa53e9f584ae6daeb0c2236e07b3c6ac83ae8bdcc01b",
+              "path": "etc/ssl/certs/ca-cert-HiPKI_Root_CA_-_G1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "bbcc4d129cd7630060a0ff67a180b79fabcc19ea2c177d42e086b0647f3284e9",
+              "path": "etc/ssl/certs/ca-cert-Hongkong_Post_Root_CA_3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "14c05314bd84311ae67f36e3c8819bf91817d94ff8239ac453b2d937855d7e8d",
+              "path": "etc/ssl/certs/ca-cert-ISRG_Root_X1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "e96d1f50a5f5cb6db9ab063ea05d67f923e3abbfc5264b47b7dd377729ed833c",
+              "path": "etc/ssl/certs/ca-cert-ISRG_Root_X2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "e595207b071c0ae1de1aa2bb025fe8024cdc075a5b6b39ae09ef1d7f4754c35a",
+              "path": "etc/ssl/certs/ca-cert-IdenTrust_Commercial_Root_CA_1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c667afa19139d88428667950272f2417d17ec96a50f3b3202e2b3c966fd29e12",
+              "path": "etc/ssl/certs/ca-cert-IdenTrust_Public_Sector_Root_CA_1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ada36f1b24cba3fdc0b64fa1613ecc97b932e424c7d907dcea349ee5131b615d",
+              "path": "etc/ssl/certs/ca-cert-Izenpe.com.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "698dc6bf8a399cf8a09fa0a977ceb3e3c968463a1a19cb379b7916d8a638146d",
+              "path": "etc/ssl/certs/ca-cert-Microsec_e-Szigno_Root_CA_2009.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "e682e9821e9d9796ef0c547e6360888d0efb0574c00091d8a757044f8e7d204f",
+              "path": "etc/ssl/certs/ca-cert-Microsoft_ECC_Root_Certificate_Authority_2017.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "bfdeaf9f3e766bdec5bf98538ad0fa6ef52c238828187aec2090f415ed627b7f",
+              "path": "etc/ssl/certs/ca-cert-Microsoft_RSA_Root_Certificate_Authority_2017.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "526b477956d89a1a04c8a253a38e28fa191ce14a3f6ba66e2016d548b5cbc2a6",
+              "path": "etc/ssl/certs/ca-cert-NAVER_Global_Root_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "49d5bf1ba695e7eeeed3478fbbf473861a0495e73b67b3064a6700e24f5ac205",
+              "path": "etc/ssl/certs/ca-cert-NetLock_Arany_=Class_Gold=_F\u0151tan\u00fas\u00edtv\u00e1ny.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "8d37a2a927fac8146719a6ab240c0e3304b6069fbe84619ca38b83610e02c95b",
+              "path": "etc/ssl/certs/ca-cert-OISTE_Server_Root_ECC_G1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "a5e8175a57cb5f735a8052ecd5a7a12f662e8d3930473b9d218ca16973636449",
+              "path": "etc/ssl/certs/ca-cert-OISTE_Server_Root_RSA_G1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "eb2aa54537f9abaa6b803ef20a162f11227bdb141253a28a9c615131ca520336",
+              "path": "etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GB_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "9c8ab582f85d4156585f302f0634d35597b07d28fec4770ce1586bebb2ce1989",
+              "path": "etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GC_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "633a0dd1356432941e4ebbc861c5d0ab34bb37e677b26cad99083ead8f4cdcfb",
+              "path": "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_1_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "8589e66eedeea69704dc157a98af77a4ea64e25239d1c5b29eb42e384c1f0cb7",
+              "path": "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_2_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "d7d0fe7149166fa5687b6e634677d5fa5da8bc5e7942d8f7cb0bdbd2d40e7cf5",
+              "path": "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_3_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "bd786f19971319471248e52ec1634c734907c4774e76adb549c0f3c7a8f72b52",
+              "path": "etc/ssl/certs/ca-cert-SECOM_TLS_ECC_Root_CA_2024.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "7ef4770be91617d61fefc72b231a868dea8c5e37e26010ebf099cf68cd497a53",
+              "path": "etc/ssl/certs/ca-cert-SECOM_TLS_RSA_Root_CA_2024.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "61331759eb217fa309f770c66d9ae4060b5904617b130d1b511b7b69e407ce12",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_ECC.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c224b54d29b4421a71b24d8522283ec831c3efc2c616261b49242930cf37534d",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_RSA_R2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "7762aeac9e9188a3f9e0d7a270644c8d497466b8d681013cfa721e6bc66091ee",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_ECC.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "73f3f390f6515d7e9061911704178250b8a8c9a77008a9cc1c5c0ac0e2f59a46",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_RSA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "55194c22ab153ab54c7aff0650c06086836714388c69ea56edccdaad66df02e7",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_TLS_ECC_Root_CA_2022.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "695696e20944c4d4d2017b7fe569bea8807d286ae6d49198213dea50e663bdb7",
+              "path": "etc/ssl/certs/ca-cert-SSL.com_TLS_RSA_Root_CA_2022.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "b8dcd87ddcdbccf69c797bda316c3f1d3836e4a99fa49520643749f3eda2fb19",
+              "path": "etc/ssl/certs/ca-cert-SZAFIR_ROOT_CA2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "8bea17690f903f133a050fc6c741467fd1fa146c06bf8e752057cff1cd1477c2",
+              "path": "etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_E46.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "49b9d4a318e81676994369b0e9eb53854da1d0cdeb2e592d6ef1995e5364d816",
+              "path": "etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_R46.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "d2f6e0e9767e2a35a48d8a3ec374a86c93be5cc25ee75625d4bb05f263552562",
+              "path": "etc/ssl/certs/ca-cert-SecureSign_Root_CA14.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "f9792b62726268ec29d6bdd629d6237266794eab500ef4d7a407db243e7599b2",
+              "path": "etc/ssl/certs/ca-cert-SecureSign_Root_CA15.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "173f7089c8c382ba976e2e14064d65b182a8ccb0ba1a3163e103b3a4466f9c86",
+              "path": "etc/ssl/certs/ca-cert-Security_Communication_ECC_RootCA1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "5c8d1d43cbf0ff6dc40264345805c584ed500d034c834d4e413c392b280fc743",
+              "path": "etc/ssl/certs/ca-cert-Security_Communication_RootCA2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "3e2c87160a8bd0c7f1723b1f66fbf9fe3c6ab4cfa3084234b054e8be866a0307",
+              "path": "etc/ssl/certs/ca-cert-Starfield_Root_Certificate_Authority_-_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "fffdb4826cbda058abded27e0559a45bfd9c6682455b1f26490c65e7fa93821f",
+              "path": "etc/ssl/certs/ca-cert-Starfield_Services_Root_Certificate_Authority_-_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "6b4dc4da413655569ccc3a813494d4748de6c548cb27709b1607a955c4dd1efe",
+              "path": "etc/ssl/certs/ca-cert-SwissSign_RSA_TLS_Root_CA_2022_-_1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c0d10cf5f7495cc09c4bf916ac69618c3ed504a4c5849e04b77b9e3064469d41",
+              "path": "etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "324c2265473aea0cfdbf7436fe9a3c1ced69e73a285074d0c35419df4f558647",
+              "path": "etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "efe6383fb55a049b247f65fa1127687312e00978b8f1de3dc50b10827a2611a4",
+              "path": "etc/ssl/certs/ca-cert-TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "0232b99866a4b198b8530826e9d72c2d95b5e160755b4f96309db1e8066af5df",
+              "path": "etc/ssl/certs/ca-cert-TWCA_CYBER_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "84f5b4e1a1e76d2edc243b6c86f12e2b7e8a4867c967868b15ab756b5420d9d5",
+              "path": "etc/ssl/certs/ca-cert-TWCA_Global_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "7c0b764e8e940ec1b2d2e89d8db5022c82359d6466d5e4b31759c37ce100d85c",
+              "path": "etc/ssl/certs/ca-cert-TWCA_Root_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "998b7361e4b17891df3c652d27ca8f5ad2dfd5030846490d62bb639c81a956af",
+              "path": "etc/ssl/certs/ca-cert-Telekom_Security_TLS_ECC_Root_2020.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "7b301a97236c9016adb8c82f2f5a5a1d8385f238fac77614e73651f750f8627c",
+              "path": "etc/ssl/certs/ca-cert-Telekom_Security_TLS_RSA_Root_2023.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "09aab1612c248464c55030e19a541a0d49fc7dcc3c24b961657828f94bb25265",
+              "path": "etc/ssl/certs/ca-cert-Telia_EC_TLS_Root_CA_v3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "9f988695890916322c1e9ac61dd05266c1fee2834be7c49751ab73b5a66030b6",
+              "path": "etc/ssl/certs/ca-cert-Telia_RSA_TLS_Root_CA_v3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "2cff185fa6edbfe479b791dc6fe591b4a065d2b44669e35321cf5c65642e5908",
+              "path": "etc/ssl/certs/ca-cert-Telia_Root_CA_v2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "2e7a16c2fe39a9e7c83eef3a187f0a3afaec4b2430c9e24b423a23f15dc0a359",
+              "path": "etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G3.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "069f581de9459460b98d98e73e1749fddbb521c0a69e9a6af6975c43a7b19407",
+              "path": "etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G4.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "f4b0ab3c1eaa7a43ddd3c07ba4e8b49c96b01b5df3eed1be035ffa5986b092bd",
+              "path": "etc/ssl/certs/ca-cert-TrustAsia_TLS_ECC_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "42d6ab78b0f018e4029bbbd41ba385a8087187e86a1f3b148995c2cc5b544484",
+              "path": "etc/ssl/certs/ca-cert-TrustAsia_TLS_RSA_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "54b8c2aff132deedd1813803278e13ed2f1396d4d762006e128d15022e93fd5e",
+              "path": "etc/ssl/certs/ca-cert-TunTrust_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "43440bf15869307eee18bf26765e4056ea5e9309f61a716f70e5655b9299340f",
+              "path": "etc/ssl/certs/ca-cert-UCA_Extended_Validation_Root.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ebf6506c0c084a3fa8f53f2d1880ebaedaa0789f29b2b903ae7ecad2413df5eb",
+              "path": "etc/ssl/certs/ca-cert-UCA_Global_G2_Root.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "9f49782f16a36be0bb75055426d5b3099cf047d64f4d96dae7a7aa62f79445fa",
+              "path": "etc/ssl/certs/ca-cert-USERTrust_ECC_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "992ef7cd2d37c94bf99e033f157be9f839288ef6e1c971e42088a4ed1cb36b7c",
+              "path": "etc/ssl/certs/ca-cert-USERTrust_RSA_Certification_Authority.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "dce7105698fd57105c30cf0be798bb4cfbfca315aad13729256fa360bc3f31ba",
+              "path": "etc/ssl/certs/ca-cert-certSIGN_Root_CA_G2.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "c75ce073dee314e6851e2581fcf583f6461021878f993be9192dce82c6efdfd7",
+              "path": "etc/ssl/certs/ca-cert-e-Szigno_Root_CA_2017.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "3fc552f2315faf653e4e89864c6fa24502eff8b8199060f5ce7c7f6a8a995d1a",
+              "path": "etc/ssl/certs/ca-cert-e-Szigno_TLS_Root_CA_2023.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "86fe7f94f9b8250006ce48647b66a74874ba18d6e6ae2d548db336394de439c1",
+              "path": "etc/ssl/certs/ca-cert-emSign_Root_CA_-_G1.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "fc64075f7e428b591e309b474dd7bab073525c8d319b0ec98392be18ea2dd3d1",
+              "path": "etc/ssl/certs/ca-cert-vTrus_ECC_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ae203567b5273f7d6648a2c64a6b5ad17e360c8fc66b92a7eb433cd9e76736e5",
+              "path": "etc/ssl/certs/ca-cert-vTrus_Root_CA.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "1e2c1d24778e2d671f06ba0c77c3cd1f3a4301da73e8b9e869bfd614112d33b0",
+              "path": "etc/ssl1.1/cert.pem",
+              "public_certificate": false
+            }
+          ],
+          "sensitive_paths": [
+            "etc/ssl/cert.pem",
+            "etc/ssl/certs/ca-cert-ACCVRAIZ1.pem",
+            "etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM.pem",
+            "etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem",
+            "etc/ssl/certs/ca-cert-ANF_Secure_Server_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-Actalis_Authentication_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-Amazon_Root_CA_1.pem",
+            "etc/ssl/certs/ca-cert-Amazon_Root_CA_2.pem",
+            "etc/ssl/certs/ca-cert-Amazon_Root_CA_3.pem",
+            "etc/ssl/certs/ca-cert-Amazon_Root_CA_4.pem",
+            "etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem",
+            "etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem",
+            "etc/ssl/certs/ca-cert-Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem",
+            "etc/ssl/certs/ca-cert-BJCA_Global_Root_CA1.pem",
+            "etc/ssl/certs/ca-cert-BJCA_Global_Root_CA2.pem",
+            "etc/ssl/certs/ca-cert-Buypass_Class_2_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-Buypass_Class_3_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-CA_Disig_Root_R2.pem",
+            "etc/ssl/certs/ca-cert-CFCA_EV_ROOT.pem",
+            "etc/ssl/certs/ca-cert-COMODO_ECC_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-COMODO_RSA_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-Certainly_Root_E1.pem",
+            "etc/ssl/certs/ca-cert-Certainly_Root_R1.pem",
+            "etc/ssl/certs/ca-cert-Certigna_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-Certum_EC-384_CA.pem",
+            "etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA.pem",
+            "etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA_2.pem",
+            "etc/ssl/certs/ca-cert-Certum_Trusted_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_1_2020.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_2_2023.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_1_2020.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_2_2023.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_2009.pem",
+            "etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_EV_2009.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G2.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G3.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_Global_Root_G2.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_Global_Root_G3.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_TLS_ECC_P384_Root_G5.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_TLS_RSA4096_Root_G5.pem",
+            "etc/ssl/certs/ca-cert-DigiCert_Trusted_Root_G4.pem",
+            "etc/ssl/certs/ca-cert-GDCA_TrustAUTH_R5_ROOT.pem",
+            "etc/ssl/certs/ca-cert-GTS_Root_R1.pem",
+            "etc/ssl/certs/ca-cert-GTS_Root_R3.pem",
+            "etc/ssl/certs/ca-cert-GTS_Root_R4.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R4.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R5.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R3.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R6.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_Root_E46.pem",
+            "etc/ssl/certs/ca-cert-GlobalSign_Root_R46.pem",
+            "etc/ssl/certs/ca-cert-Go_Daddy_Root_Certificate_Authority_-_G2.pem",
+            "etc/ssl/certs/ca-cert-HARICA_TLS_ECC_Root_CA_2021.pem",
+            "etc/ssl/certs/ca-cert-HARICA_TLS_RSA_Root_CA_2021.pem",
+            "etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem",
+            "etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem",
+            "etc/ssl/certs/ca-cert-HiPKI_Root_CA_-_G1.pem",
+            "etc/ssl/certs/ca-cert-Hongkong_Post_Root_CA_3.pem",
+            "etc/ssl/certs/ca-cert-ISRG_Root_X1.pem",
+            "etc/ssl/certs/ca-cert-ISRG_Root_X2.pem",
+            "etc/ssl/certs/ca-cert-IdenTrust_Commercial_Root_CA_1.pem",
+            "etc/ssl/certs/ca-cert-IdenTrust_Public_Sector_Root_CA_1.pem",
+            "etc/ssl/certs/ca-cert-Izenpe.com.pem",
+            "etc/ssl/certs/ca-cert-Microsec_e-Szigno_Root_CA_2009.pem",
+            "etc/ssl/certs/ca-cert-Microsoft_ECC_Root_Certificate_Authority_2017.pem",
+            "etc/ssl/certs/ca-cert-Microsoft_RSA_Root_Certificate_Authority_2017.pem",
+            "etc/ssl/certs/ca-cert-NAVER_Global_Root_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-NetLock_Arany_=Class_Gold=_F\u0151tan\u00fas\u00edtv\u00e1ny.pem",
+            "etc/ssl/certs/ca-cert-OISTE_Server_Root_ECC_G1.pem",
+            "etc/ssl/certs/ca-cert-OISTE_Server_Root_RSA_G1.pem",
+            "etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GB_CA.pem",
+            "etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GC_CA.pem",
+            "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_1_G3.pem",
+            "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_2_G3.pem",
+            "etc/ssl/certs/ca-cert-QuoVadis_Root_CA_3_G3.pem",
+            "etc/ssl/certs/ca-cert-SECOM_TLS_ECC_Root_CA_2024.pem",
+            "etc/ssl/certs/ca-cert-SECOM_TLS_RSA_Root_CA_2024.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_ECC.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_RSA_R2.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_ECC.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_RSA.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_TLS_ECC_Root_CA_2022.pem",
+            "etc/ssl/certs/ca-cert-SSL.com_TLS_RSA_Root_CA_2022.pem",
+            "etc/ssl/certs/ca-cert-SZAFIR_ROOT_CA2.pem",
+            "etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_E46.pem",
+            "etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_R46.pem",
+            "etc/ssl/certs/ca-cert-SecureSign_Root_CA14.pem",
+            "etc/ssl/certs/ca-cert-SecureSign_Root_CA15.pem",
+            "etc/ssl/certs/ca-cert-Security_Communication_ECC_RootCA1.pem",
+            "etc/ssl/certs/ca-cert-Security_Communication_RootCA2.pem",
+            "etc/ssl/certs/ca-cert-Starfield_Root_Certificate_Authority_-_G2.pem",
+            "etc/ssl/certs/ca-cert-Starfield_Services_Root_Certificate_Authority_-_G2.pem",
+            "etc/ssl/certs/ca-cert-SwissSign_RSA_TLS_Root_CA_2022_-_1.pem",
+            "etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_2.pem",
+            "etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_3.pem",
+            "etc/ssl/certs/ca-cert-TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem",
+            "etc/ssl/certs/ca-cert-TWCA_CYBER_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-TWCA_Global_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-TWCA_Root_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-Telekom_Security_TLS_ECC_Root_2020.pem",
+            "etc/ssl/certs/ca-cert-Telekom_Security_TLS_RSA_Root_2023.pem",
+            "etc/ssl/certs/ca-cert-Telia_EC_TLS_Root_CA_v3.pem",
+            "etc/ssl/certs/ca-cert-Telia_RSA_TLS_Root_CA_v3.pem",
+            "etc/ssl/certs/ca-cert-Telia_Root_CA_v2.pem",
+            "etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G3.pem",
+            "etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G4.pem",
+            "etc/ssl/certs/ca-cert-TrustAsia_TLS_ECC_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-TrustAsia_TLS_RSA_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-TunTrust_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-UCA_Extended_Validation_Root.pem",
+            "etc/ssl/certs/ca-cert-UCA_Global_G2_Root.pem",
+            "etc/ssl/certs/ca-cert-USERTrust_ECC_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-USERTrust_RSA_Certification_Authority.pem",
+            "etc/ssl/certs/ca-cert-certSIGN_Root_CA_G2.pem",
+            "etc/ssl/certs/ca-cert-e-Szigno_Root_CA_2017.pem",
+            "etc/ssl/certs/ca-cert-e-Szigno_TLS_Root_CA_2023.pem",
+            "etc/ssl/certs/ca-cert-emSign_Root_CA_-_G1.pem",
+            "etc/ssl/certs/ca-cert-vTrus_ECC_Root_CA.pem",
+            "etc/ssl/certs/ca-cert-vTrus_Root_CA.pem",
+            "etc/ssl1.1/cert.pem"
+          ],
+          "status": "PASS",
+          "submitted_files": 221
+        },
+        "sensitive_names": 120,
+        "special": 0
+      },
+      {
+        "bytes": 252887552,
+        "diff_id": "sha256:36b2625bac500bfa3f24ffa55ab5794b0b9de65cb9b9693253744e9cd2266a4d",
+        "entries": 4,
+        "file_bytes": 252884392,
+        "files": 1,
+        "index": 2,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 2
+        },
+        "sensitive_names": 0,
+        "special": 0
+      },
+      {
+        "bytes": 8192,
+        "diff_id": "sha256:0f327a69ed2e1a991bc2ae5dd8d293d912b4678575e79a0f9eaebbf6f44ff529",
+        "entries": 4,
+        "file_bytes": 4793,
+        "files": 2,
+        "index": 3,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 3
+        },
+        "sensitive_names": 0,
+        "special": 0
+      },
+      {
+        "bytes": 2560,
+        "diff_id": "sha256:41354bf8110072c134ee893747ad9eb5427557ca3dc0ce313b458a3b3bb83f7c",
+        "entries": 3,
+        "file_bytes": 0,
+        "files": 1,
+        "index": 4,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 2
+        },
+        "sensitive_names": 0,
+        "special": 0
+      },
+      {
+        "bytes": 261437952,
+        "diff_id": "sha256:16b839f09bfbdd6649648ce044d9bdc1732117c267428d892cb03e481da2fb60",
+        "entries": 30,
+        "file_bytes": 261420572,
+        "files": 9,
+        "index": 5,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 10
+        },
+        "sensitive_names": 0,
+        "special": 0
+      },
+      {
+        "bytes": 2048,
+        "diff_id": "sha256:c8b9f319d131e6ab39be500de03ebd39e97f2c537cadeda33f08c21fdf867d72",
+        "entries": 2,
+        "file_bytes": 0,
+        "files": 1,
+        "index": 6,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 2
+        },
+        "sensitive_names": 0,
+        "special": 0
+      }
+    ],
+    "qualified": false,
+    "reason": "sensitive-name-review-required",
+    "schema": "v2-image-layer-scan/1",
+    "scope": "docker-save-config-and-all-referenced-layers-scanner-coverage",
+    "secret_absence_proved": false,
+    "sensitive_names": 122,
+    "status": "INCONCLUSIVE"
+  },
+  "smoke": {
+    "attestation_sha256": "43c3769878e9933d6995a510d8f452b293f84c5c46964e8532e70744617d8432",
+    "role": "agent",
+    "status": "PASS"
+  }
+}

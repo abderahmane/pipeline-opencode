@@ -15,6 +15,21 @@ PATHS = frozenset({'source', 'out', 'task_file', 'lock', 'seccomp', 'scanner', '
 STRINGS = frozenset({'commit', 'scanner_sha256', 'network', 'provider', 'model'})
 REQUIRED = PATHS | STRINGS | {'allow', 'provider_port', 'schema'}
 OPTIONAL = {'seconds', 'test_timeout'}
+# Fixed public codes only: never echo arbitrary exceptions or command contents.
+PUBLIC_REASONS = frozenset({
+    'scanner-identity', 'scanner-untrusted-mode', 'scanner-digest-mismatch',
+    'image-lock-invalid', 'image-lock-content', 'image-role-unqualified',
+    'image-evidence-changed', 'image-evidence-mismatch', 'not-regular-file',
+    'docker-not-local', 'docker-command-failed:image', 'image-identity-or-volumes',
+    'dedicated-local-network-required', 'provider-must-be-alone-on-private-internal-network',
+    'provider-address', 'local-provider-limits', 'task-size',
+    'fresh-output-outside-source-required', 'fresh-separate-monitor-required',
+    'allowed-existing-files-required', 'repository-runtime-config-refused',
+    'test-files-protected', 'real-git-commit', 'real-git-empty',
+    'profile-schema', 'profile-size', 'profile-string', 'profile-absolute-path-required',
+    'profile-allow', 'profile-limit', 'local-provider-authorization-required',
+    'ambient-provider-or-docker-credentials', 'output-secret-scan',
+})
 
 
 def load_config(path: Path) -> argparse.Namespace:
@@ -92,7 +107,11 @@ def main() -> int:
         return int(result['status'] != 'PASS')
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         # Never print raw task/config contents or subprocess arguments.
-        print(json.dumps({'status': 'BLOCKED', 'error_type': type(exc).__name__, 'production_ready': False}))
+        reason = str(exc) if str(exc) in PUBLIC_REASONS else 'preflight-failed'
+        if isinstance(exc, FileNotFoundError):
+            reason = 'required-file-or-executable-missing'
+        print(json.dumps({'status': 'BLOCKED', 'error_type': type(exc).__name__, 'reason': reason,
+                          'production_ready': False}))
         return 1
 
 
