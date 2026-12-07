@@ -145,7 +145,7 @@ def discover(row: dict[str, Any], *, home: Path | None = None) -> tuple[dict[str
         docker = None
         blocked('docker-unavailable-or-not-local')
     if docker is not None:
-        images = {'ecc': local.IMAGE}
+        images = {'ecc': local.candidate_image()}
         if lock is not None:
             images.update({role: item['image_id'] for role, item in lock['images'].items()})
         observed['images_present'] = []

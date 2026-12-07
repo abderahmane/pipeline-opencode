@@ -16,6 +16,7 @@ import secrets
 import selectors
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -38,6 +39,19 @@ NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native
 
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
+
+
+# Exact candidate IDs only. The Linux rebuild is an offline-tested candidate,
+# not a G1-qualified image or a grant to use the production Gateway.
+LINUX_IMAGE = 'sha256:c9a5a17d4ef5b02ae381e41d94cff628f8dbcebaea13844643937b28d64e177c'
+
+
+def candidate_image() -> str:
+    if sys.platform == 'linux':
+        return LINUX_IMAGE
+    if sys.platform == 'darwin':
+        return IMAGE
+    raise ValueError('ecc-candidate-platform-unsupported')
 
 
 class NativeIncomplete(ValueError):
@@ -179,6 +193,8 @@ def receive(name: str, children: ChildProgress, seconds: int) -> bytes:
 def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[str, ...],
              docker: Docker, network: str, provider: str, port: int, model: str, seccomp: Path,
              children: ChildProgress, seconds: int) -> Path:
+    image = candidate_image()
+    docker.image(image)
     cid, address = endpoint(docker, network, provider)
     name = 'pl2-r111-' + secrets.token_hex(12)
     created = False
@@ -208,14 +224,14 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
                 '--log-driver', 'none', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,mode=1777,size=536870912',
                 '--tmpfs', '/home/node:rw,exec,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=536870912',
                 '--mount', f'type=bind,source={context},target=/r111-input,readonly',
-                '--entrypoint', 'python3', IMAGE, '-I', '/r111-input/local_runner.py')
+                '--entrypoint', 'python3', image, '-I', '/r111-input/local_runner.py')
             created = True
             row = docker.inspect('inspect', name)
             host = row['HostConfig']
             mounts = [m for m in row['Mounts'] if m['Type'] != 'tmpfs']
             opts = host.get('SecurityOpt') or []
             profiles = [o[8:] for o in opts if o.startswith('seccomp=')]
-            if (row['Image'] != IMAGE or row['Config']['User'] != '1000:1000' or host['NetworkMode'] != network
+            if (row['Image'] != image or row['Config']['User'] != '1000:1000' or host['NetworkMode'] != network
                     or host['ReadonlyRootfs'] is not True or host['Privileged'] is not False or host['CapDrop'] != ['ALL']
                     or host.get('CapAdd') or host.get('Devices') or host.get('DeviceRequests') or host.get('PortBindings')
                     or host.get('VolumesFrom') or host.get('PublishAllPorts') or host.get('PidMode') not in ('', 'private')
@@ -261,7 +277,7 @@ def preflight(a: argparse.Namespace) -> tuple[str, Path, Path, Path, Path, Path,
     docker = Docker()
     for row in admission['images'].values():
         docker.image(row['image_id'])
-    docker.image(IMAGE)
+    docker.image(candidate_image())
     endpoint(docker, a.network, a.provider)
     scan_output(task.encode(), scanner, a.scanner_sha256)
     return task, source, out, lock, seccomp, scanner, allowed, docker, monitor

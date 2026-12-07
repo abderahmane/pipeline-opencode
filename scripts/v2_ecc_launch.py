@@ -29,6 +29,7 @@ PUBLIC_REASONS = frozenset({
     'profile-schema', 'profile-size', 'profile-string', 'profile-absolute-path-required',
     'profile-allow', 'profile-limit', 'local-provider-authorization-required',
     'ambient-provider-or-docker-credentials', 'output-secret-scan',
+    'ecc-candidate-platform-unsupported',
 })
 
 
