@@ -119,6 +119,7 @@ class Gateway:
         self.budget, self.routes, self.token, self.key = budget, routes, token, upstream_key
         self.allowed = frozenset(("orchestrator", child_role))
         self.post = post
+        self.title_alias = "orchestrator"
         self.ledger = ledger
         if (canaries and ledger is None) or len(canaries) > 64 or any(
                 not isinstance(n, str) or not re.fullmatch(r"V2_CANARY_[a-f0-9]{32}", n) for n in canaries):
@@ -196,7 +197,7 @@ class Gateway:
             if self.ledger is not None:
                 self.ledger.append(rid, "request", {"alias": alias, "upstream_model": admission.model,
                     "body_sha256": digest(body), "has_tools": bool(body.get("tools")),
-                    "title_prompt_sha256": title_prompt_digest(body)})
+                    "title_prompt_sha256": title_prompt_digest(body, alias=self.title_alias)})
             deadline = time.monotonic() + admission.timeout_seconds
             try:
                 response, close_session = self.post({**body, "model": admission.model}, self.key,

@@ -27,10 +27,10 @@ TITLE_PREFIX = 'Here is the first message of the conversation:\n\n<message>\n'
 TITLE_SUFFIX = '\n</message>\n\nReply with only the title.'
 
 
-def title_prompt_digest(body: dict[str, Any]) -> str | None:
+def title_prompt_digest(body: dict[str, Any], *, alias: str = 'orchestrator') -> str | None:
     """Fingerprint the original user prompt only for the exact observed title call."""
     if (set(body) != {'model', 'messages', 'stream', 'stream_options'}
-            or body.get('model') != 'orchestrator' or body.get('stream') is not True
+            or body.get('model') != alias or body.get('stream') is not True
             or body.get('stream_options') != {'include_usage': True}):
         return None
     messages = body.get('messages')

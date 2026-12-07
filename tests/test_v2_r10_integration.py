@@ -19,7 +19,13 @@ from opencode_pipeline.v2_gate_cache import read_prior, reusable
 from opencode_pipeline.v2_image_lock import review_scan
 from opencode_pipeline.v2_ledger import digest
 from opencode_pipeline.v2_output_guard import validate_archive
-from opencode_pipeline.v2_runner import CONTEXT, MODEL, PROMPT, PilotContext, run_task_v2
+from opencode_pipeline.v2_runner import (
+    CONTEXT,
+    MODEL,
+    PROMPT,
+    PilotContext,
+    run_task_v2,
+)
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts.v2_r10_gateway import EditFixture
 from scripts.v2_validate import v1_unchanged

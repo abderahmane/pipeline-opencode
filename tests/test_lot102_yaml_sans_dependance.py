@@ -58,6 +58,7 @@ MANIFESTS = (
 FICHIERS_PROJET = {
     "opencode_pipeline",
     "main",
+    "main_v2",
     "debug_task",
     "watchdog",
     "smoke_test",

@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from types import SimpleNamespace
+
+import pytest
+
+from opencode_pipeline import v2_real_flow as flow
+from opencode_pipeline import v2_real_git as real
+from opencode_pipeline.v2_direct_sessions import direct_reconcile
+from opencode_pipeline.v2_ledger import digest
+from opencode_pipeline.v2_real_provider import EditBoundary
+from opencode_pipeline.v2_real_runtime import ledger_proof, produce
+from opencode_pipeline.v2_worktree_guard import pack_tree
+from scripts.v2_r10_gateway import Response, completion
+from tests.test_v2_r10_integration import direct_fixture
+from tests.test_v2_real_git import candidate, setup
+
+
+def test_key_is_private(tmp_path):
+    p = tmp_path / 'key'
+    p.write_text('test-key-value\n')
+    p.chmod(0o644)
+    with pytest.raises(ValueError, match='permissions'):
+        flow.private_key(p)
+    p.chmod(0o600)
+    assert flow.private_key(p) == 'test-key-value'
+    alias = tmp_path / 'alias'
+    alias.symlink_to(p)
+    with pytest.raises(ValueError, match='path'):
+        flow.private_key(alias)
+
+
+def test_review_bundle_real_git(tmp_path, monkeypatch):
+    source, oid, out = setup(tmp_path, monkeypatch)
+    archive = candidate(tmp_path, out)
+    monkeypatch.setattr(real, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
+    monkeypatch.setattr(real, 'run_tests_v2', lambda *a, **k: SimpleNamespace(exit_code=0))
+    report = real.qualify(out, archive, ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64)
+    bundle = flow.review_bundle(out, report)
+    assert bundle.is_file()
+    # The verified commit is importable in a separate Git repository without a push.
+    copy = tmp_path / 'review'
+    copy.mkdir()
+    real.git(copy, 'init')
+    real.git(copy, '-c', 'protocol.file.allow=always', 'fetch', str(source), oid)
+    real.git(copy, 'fetch', str(bundle), 'HEAD')
+    assert real.git(copy, 'rev-parse', 'FETCH_HEAD').decode().strip() == report['commit_after']
+    assert real.git(source, 'rev-parse', 'HEAD').decode().strip() == oid
+
+
+def test_review_bundle_refuses_changed_tree(tmp_path, monkeypatch):
+    _, oid, out = setup(tmp_path, monkeypatch)
+    archive = candidate(tmp_path, out)
+    monkeypatch.setattr(real, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
+    monkeypatch.setattr(real, 'run_tests_v2', lambda *a, **k: SimpleNamespace(exit_code=0))
+    report = real.qualify(out, archive, ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64)
+    report['final_tree_sha256'] = '0'*64
+    with pytest.raises(ValueError, match='bundle-tree'):
+        flow.review_bundle(out, report)
+    assert not (out/'review.bundle').exists()
+
+
+def fixture_rows():
+    return [dict(id='a', event='request', alias='developer', upstream_model='chosen', title_prompt_sha256=None),
+            dict(id='a', event='result', status='ok', http_status=200, tools=[dict(id='edit', name='edit', arguments_sha256='a'*64)])]
+
+
+@pytest.mark.parametrize('change', ['none', 'failed', 'wrong_model', 'write', 'unpaired', 'duplicate', 'no_edit'])
+def test_ledger_boundary(change):
+    rows = fixture_rows()
+    if change == 'none':
+        assert ledger_proof(rows, 'chosen', 2)['ledger'] == rows
+        return
+    if change == 'failed':
+        rows[1]['status'] = 'uncertain'
+    if change == 'wrong_model':
+        rows[0]['upstream_model'] = 'other'
+    if change == 'write':
+        rows[1]['tools'][0]['name'] = 'write'
+    if change == 'unpaired':
+        rows.append(dict(id='b', event='request', alias='developer', upstream_model='chosen'))
+    if change == 'duplicate':
+        rows[1]['tools'] *= 2
+    if change == 'no_edit':
+        rows[1]['tools'][0]['name'] = 'read'
+    with pytest.raises(ValueError):
+        ledger_proof(rows, 'chosen', 3)
+
+
+def test_real_direct_reconcile_multiple_calls_and_title():
+    sessions, messages, active, proof = direct_fixture()
+    args = {'path': '/work/canary.txt'}
+    messages[1]['content'].insert(0, {'type': 'tool', 'id': 'read1', 'name': 'read', 'state': {'input': args}})
+    proof['ledger'][0]['id'] = 'b'
+    proof['ledger'][0]['tools'].append({'id': 'read1', 'name': 'read', 'arguments_sha256': digest(args)})
+    proof['ledger'] += [dict(id='t', event='request', title_prompt_sha256=digest('the task')),
+                        dict(id='t', event='result', status='ok', tools=[], text_sha256=digest('fixture'))]
+    assert direct_reconcile(sessions, messages, active, proof, real_prompt='the task')['tools'] == 2
+    with pytest.raises(ValueError, match='unattributed'):
+        direct_reconcile(sessions, messages, active, proof, real_prompt='wrong task')
+
+
+def test_real_provider_secret_refused_before_transport():
+    policy = EditBoundary(frozenset(('app.py',)), frozenset(('app.py',)))
+    with pytest.raises(ValueError, match='secret-in-request'):
+        policy.wrap(lambda *a: pytest.fail('paid transport'), forbidden=('private-marker',))(
+            {'messages': [{'role': 'user', 'content': 'private-marker'}]}, 'key', 5)
+    raw = completion('chosen', True, 'private-marker')
+    with pytest.raises(ValueError, match='secret-in-response'):
+        policy.wrap(lambda *a: (Response(raw), lambda: None), forbidden=('private-marker',))(
+            {'messages': [], 'stream': True}, 'key', 5)
+
+
+def test_real_flow_requires_authorization_before_any_io(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow, 'load_lock', lambda *a: pytest.fail('load lock'))
+    with pytest.raises(ValueError, match='authorization'):
+        flow.run(tmp_path, 'a'*40, tmp_path/'out', 'task', ('app.py',), tmp_path/'lock', tmp_path/'seccomp',
+                 tmp_path/'scanner', 'a'*64, key_file=tmp_path/'key', model='chosen', egress='external', authorized=False)
+
+
+def test_real_flow_end_to_end_host_with_doubled_agent(tmp_path, monkeypatch):
+    source, oid, previous = setup(tmp_path, monkeypatch)
+    key = tmp_path/'key'
+    key.write_text('dummy-test-key')
+    key.chmod(0o600)
+    out = tmp_path/'actual'
+    monkeypatch.setattr(flow, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(flow, 'Docker', lambda: SimpleNamespace())
+    monkeypatch.setattr(real, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
+    codes = iter([1, 0])
+    monkeypatch.setattr(real, 'run_tests_v2', lambda *a, **k: SimpleNamespace(exit_code=next(codes), stdout='assertion failed', stderr=''))
+    monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_output', lambda *a, **k: None)
+    seen = []
+    def producer(raw, prompt, dest, allowed, *a, **kw):
+        seen.append((prompt, kw['calls']))
+        if len(seen) == 2:
+            assert hashlib.sha256(raw).hexdigest() == hashlib.sha256((dest/'produced-1.tar').read_bytes()).hexdigest()
+            assert 'assertion failed' in prompt
+        staging = tmp_path / ('stage-' + str(len(seen)))
+        shutil.copytree(source, staging, ignore=shutil.ignore_patterns('.git'))
+        (staging/'app.py').write_text('value = ' + str(len(seen)+1) + '\n')
+        path = dest / ('produced-' + str(len(seen)) + '.tar')
+        path.write_bytes(pack_tree(staging, exclude_generated=True)[0])
+        return path
+    monkeypatch.setattr(flow, 'produce', producer)
+    result = flow.run(source, oid, out, 'fix value', ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
+                      key_file=key, model='chosen', egress='external', authorized=True, max_calls=9)
+    assert result['status'] == 'PASS' and result['autocorrection_attempts'] == 1
+    assert result['review_bundle'] == 'review.bundle' and [x[1] for x in seen] == [5, 4]
+    assert not result['published'] and not result['production_ready']
+    assert json.loads((out/'real-flow.json').read_text()) == result
+    assert (source/'app.py').read_text() == 'value = 1\n'
+
+
+def test_real_runtime_refuses_repo_opencode_config(tmp_path):
+    (tmp_path/'app.py').write_text('x=1')
+    (tmp_path/'opencode.json').write_text('{}')
+    raw, _ = pack_tree(tmp_path)
+    with pytest.raises(ValueError, match='runtime-config'):
+        produce(raw, 'task', tmp_path, ('app.py',), tmp_path/'lock', tmp_path/'seccomp', tmp_path/'scanner', 'a'*64,
+                key='dummy-key', model='chosen', egress='network', calls=2, seconds=60)

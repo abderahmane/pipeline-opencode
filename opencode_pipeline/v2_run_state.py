@@ -21,8 +21,8 @@ STATES = {
     'CREATED': frozenset({'LOADED', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
     'LOADED': frozenset({'RUNNING', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
     'RUNNING': frozenset({'EXITED', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
-    'EXITED': frozenset({'EXPORTING', 'FAILED_RETAINED', 'LOST'}),
-    'EXPORTING': frozenset({'VERIFIED', 'FAILED_RETAINED', 'LOST'}),
+    'EXITED': frozenset({'EXPORTING', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
+    'EXPORTING': frozenset({'VERIFIED', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
     'VERIFIED': frozenset({'REMOVED'}),
     'ABORTED': frozenset(), 'FAILED_RETAINED': frozenset(),
     'LOST': frozenset(), 'REMOVED': frozenset(),
@@ -101,8 +101,16 @@ class RunJournal:
         self._persist(new)
         self.row = new
 
+    def record(self, **fields: Any) -> None:
+        """Durable immutable checkpoint fields; state can only change via transition."""
+        if not fields or set(fields) - {'volume', 'checkpoint_sha256'} or set(fields) & self.row.keys():
+            raise ValueError('journal-checkpoint-fields')
+        new = {**self.row, **fields, 'updated_at': time.time()}
+        self._persist(new)
+        self.row = new
+
     def removal_allowed(self) -> bool:
-        return self.row['state'] == 'VERIFIED'
+        return bool(self.row['state'] == 'VERIFIED')
 
     def __enter__(self) -> RunJournal:
         return self

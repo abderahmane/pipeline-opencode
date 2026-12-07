@@ -40,7 +40,14 @@ from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_independent_sessions as independent
 from scripts import v2_run_boundary as boundary
 from scripts.v2_campaign_resume import inventory, write_json
-from scripts.v2_confined_run import EXPORT, INIT, LOAD, docker, docker_export, json_result
+from scripts.v2_confined_run import (
+    EXPORT,
+    INIT,
+    LOAD,
+    docker,
+    docker_export,
+    json_result,
+)
 from scripts.v2_confined_sessions import CAPTURE, MAX_CAPTURE, audit_capture
 from scripts.v2_host_witness import Witness
 from scripts.v2_isolated_recipe import base

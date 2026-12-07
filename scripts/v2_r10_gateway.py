@@ -12,6 +12,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 from opencode_pipeline.v2_budget import Budget, Limits, Routes
 from opencode_pipeline.v2_gateway import Gateway
 from opencode_pipeline.v2_ledger import Ledger, digest
+from opencode_pipeline.v2_real_provider import EditBoundary
 
 ROOT = Path('/tmp/r10-gateway')
 BEFORE = 'red'
@@ -99,6 +100,12 @@ class EditFixture:
                 'arguments_sha256': digest(self.args), 'title_sha256': digest(self.title), 'text_sha256': digest(self.text)}
 
 
+def edit_transport(post: Any, token: str, nonce: str) -> Any:
+    """G4-only boundary; never apply to the native G3 challenges."""
+    return EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'})).wrap(
+        post, forbidden=(token, nonce))
+
+
 def main() -> None:
     ROOT.mkdir(mode=0o700, exist_ok=True)
     deadline = time.monotonic() + 30
@@ -107,10 +114,20 @@ def main() -> None:
         if time.monotonic() >= deadline:
             raise TimeoutError('gateway-token-missing')
         time.sleep(.1)
-    token, run_id, nonce, before, after = json.loads(tokenfile.read_bytes())
+    args = json.loads(tokenfile.read_bytes())
     tokenfile.unlink()
-    fixture = EditFixture(before, after)
-    ledger = Ledger(ROOT / 'ledger.db', run_id, 'tdd')
+    if not isinstance(args, list) or len(args) not in (5, 7):
+        raise ValueError('gateway-fixture-input')
+    token, run_id, nonce, before, after = args[:5]
+    if len(args) == 7:
+        from scripts.v2_r10_native_fixture import NativeFixture
+        fixture: Any = NativeFixture(args[5], nonce, args[6])
+        phase = fixture.case.phase
+    else:
+        fixture = EditFixture(before, after)
+        phase = 'tdd'
+    child = 'developer' if phase == 'tdd' else 'auditor'
+    ledger = Ledger(ROOT / 'ledger.db', run_id, phase)
     budget = Budget(ROOT / 'budget.db', run_id, Limits(12, 240, 2))
 
     def post(body: dict[str, Any], key: str, timeout: float) -> tuple[Response, Any]:
@@ -122,8 +139,12 @@ def main() -> None:
         temp.replace(ROOT / 'fixture.json')
         return Response(raw), lambda: None
 
+    # G4 exercises the same trusted edit-only boundary as the real direct path.
+    # G3 deliberately does NOT use this filter: its challenges must reach the
+    # native tool evaluator, so native violations cannot be hidden.
+    transport = edit_transport(post, token, nonce) if len(args) == 5 else post
     gateway = Gateway(budget, Routes(('orchestrator',), ('developer',), ('auditor',)), token=token,
-                      upstream_key='synthetic-only', child_role='developer', post=post, ledger=ledger, canaries=(nonce,))
+                      upstream_key='synthetic-only', child_role=child, post=transport, ledger=ledger, canaries=(nonce,))
     with make_server('0.0.0.0', 8080, gateway, handler_class=Quiet) as server:
         (ROOT / 'ready').touch()
         server.serve_forever()

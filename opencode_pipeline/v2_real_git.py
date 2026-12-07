@@ -1,0 +1,178 @@
+"""R10.2-B: trusted local Git admission and isolated candidate qualification.
+
+No provider calls, pushes, hooks, or edits to the source checkout. This is the
+host-side Git/test boundary for an eventual separately qualified real runner.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
+
+from .v2_apply import apply_verified
+from .v2_confinement import classify_name
+from .v2_docker import Docker, bounded
+from .v2_image_lock import load_lock
+from .v2_output_guard import MAX_ARCHIVE, inspect_export
+from .v2_run_state import RunJournal
+from .v2_staging import scan_archive
+from .v2_test_sandbox import run_tests_v2
+from .v2_worktree_guard import pack_tree
+
+OID = re.compile(r'[0-9a-f]{40}')
+
+
+def git(repo: Path, *args: str, limit: int = 1024 * 1024) -> bytes:
+    code, raw = bounded(['env', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null',
+                         'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_TEMPLATE_DIR=', 'GIT_LITERAL_PATHSPECS=1',
+                         'git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null',
+                         '-c', 'commit.gpgsign=false', '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false',
+                         '-c', 'user.name=OpenCode V2 pilot',
+                         '-c', 'user.email=pilot@example.invalid', *args], limit=limit)
+    if code:
+        raise ValueError('real-git-command-failed')
+    return raw
+
+
+def inventory(repo: Path, commit: str) -> dict[str, int]:
+    if not OID.fullmatch(commit):
+        raise ValueError('real-git-commit')
+    result: dict[str, int] = {}
+    for row in git(repo, 'ls-tree', '-rz', commit, limit=MAX_ARCHIVE).split(b'\0'):
+        if not row:
+            continue
+        meta, raw = row.split(b'\t', 1)
+        mode, kind, oid = meta.split()
+        name = raw.decode('utf-8', 'strict')
+        if (kind != b'blob' or mode not in (b'100644', b'100755') or classify_name(name) != 'keep'
+                or name in result or not OID.fullmatch(oid.decode())):
+            raise ValueError('real-git-unsupported-entry')
+        result[name] = int(mode[-3:], 8)
+    if not result:
+        raise ValueError('real-git-empty')
+    return result
+
+
+def prepare(source: Path, commit: str, out: Path, scanner: Path, scanner_sha: str) -> dict[str, Any]:
+    if (not source.is_dir() or source.resolve() != source or out.resolve() != out
+            or out == source or source in out.parents or out.exists()):
+        raise ValueError('real-git-path')
+    expected = inventory(source, commit)
+    out.mkdir(mode=0o700)
+    repo = out / 'candidate'
+    repo.mkdir(mode=0o700)
+    git(repo, 'init')
+    # Local, explicit object fetch, no remote configured and no checkout of an
+    # unreviewed branch. Source must be a trusted, local Git repository.
+    git(repo, '-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--no-recurse-submodules', str(source), commit)
+    if git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip() != commit:
+        raise ValueError('real-git-fetch-mismatch')
+    git(repo, 'checkout', '--detach', commit)
+    raw, base = pack_tree(repo, exclude_generated=True)
+    if base['modes'] != expected or set(base['manifest']) != set(expected):
+        raise ValueError('real-git-staging-inventory')
+    if git(repo, 'status', '--porcelain', '-z') or git(repo, 'remote'):
+        raise ValueError('real-git-not-clean')
+    if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
+        raise ValueError('real-git-input-scan')
+    report = {'schema': 'r102-real-git/1', 'commit': commit, 'baseline': base,
+              'archive_sha256': hashlib.sha256(raw).hexdigest(), 'production_ready': False}
+    (out / 'admission.json').write_text(json.dumps(report, sort_keys=True))
+    (out / 'baseline.tar').write_bytes(raw)
+    return report
+
+
+def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
+            scanner: Path, scanner_sha: str, *, timeout: int = 120,
+            fix: Callable[[Path, str], Path] | None = None) -> dict[str, Any]:
+    """One initial export and at most one correction, no commit on failed tests.
+
+    A trusted host producer may supply a second full archive on a genuine test
+    failure. It receives a private snapshot path and scanned test diagnostics,
+    not the mutable Git checkout. Infrastructure errors never invoke it.
+    """
+    if out.resolve() != out or not 0 < timeout <= 300 or not allowed or len(set(allowed)) != len(allowed):
+        raise ValueError('real-git-qualification-parameters')
+    repo = out / 'candidate'
+    row = json.loads((out / 'admission.json').read_text())
+    base = row['baseline']
+    raw_base, current = pack_tree(repo, exclude_generated=True)
+    if (row['schema'] != 'r102-real-git/1' or current != base or
+            hashlib.sha256(raw_base).hexdigest() != row['archive_sha256'] or
+            git(repo, 'rev-parse', 'HEAD').decode().strip() != row['commit'] or
+            git(repo, 'status', '--porcelain', '-z') or git(repo, 'remote')):
+        raise ValueError('real-git-baseline-changed')
+    if not set(allowed) <= set(base['manifest']):
+        raise ValueError('real-git-change-scope')
+    report: dict[str, Any] = {'status': 'FAIL', 'test_exit': None, 'changed': [],
+              'commit_before': row['commit'], 'commit_after': None, 'production_ready': False,
+              'published': False, 'autocorrection_attempts': 0, 'attempts': []}
+    previous = base
+    try:
+        for attempt in range(2 if fix is not None else 1):
+            if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > MAX_ARCHIVE:
+                raise ValueError('real-git-candidate')
+            raw = candidate.read_bytes()
+            # Every attempt must respect the ORIGINAL admission, including
+            # protected files and modes. A retry cannot widen its scope.
+            guard = inspect_export(raw, base['manifest'], baseline_modes=base['modes'])
+            changed = cast(list[str], guard.get('changed', []))
+            manifest = cast(dict[str, str], guard.get('manifest', {}))
+            if (guard.get('ok') is not True or guard.get('removed') or not guard.get('changed')
+                    or not set(changed) <= set(allowed) or guard.get('modes') != base['modes']):
+                raise ValueError('real-git-change-scope')
+            if attempt and guard['manifest'] == previous['manifest']:
+                raise ValueError('real-git-unchanged-correction')
+            if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
+                raise ValueError('real-git-output-scan')
+            if attempt == 0:
+                lock = load_lock(lock_path, seccomp, scanner, scanner_sha)
+                docker = Docker()
+                for image in lock['images'].values():
+                    docker.image(image['image_id'])
+            # Recheck HEAD and tree immediately before applying. No Git index
+            # staging until the final green test result.
+            if git(repo, 'rev-parse', 'HEAD').decode().strip() != row['commit'] or git(repo, 'remote'):
+                raise ValueError('real-git-baseline-changed')
+            apply_verified(repo, raw, previous)
+            _, previous = pack_tree(repo, exclude_generated=True)
+            rid = secrets.token_hex(12)
+            with RunJournal(out / rid, rid) as journal:
+                result = run_tests_v2(repo, 'python-unittest', timeout, docker=docker, images=lock['images'],
+                                      seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal)
+            _, final = pack_tree(repo, exclude_generated=True)
+            if final != previous or final['manifest'] != guard['manifest'] or final['modes'] != guard['modes']:
+                raise ValueError('real-git-candidate-changed')
+            report.update(test_exit=result.exit_code, changed=guard['changed'])
+            report['attempts'].append({'phase': 'dev' if attempt == 0 else 'fix', 'exit': result.exit_code,
+                'export_sha256': hashlib.sha256(raw).hexdigest()})
+            if result.exit_code == 0:
+                git(repo, 'add', '--', *changed)
+                staged = git(repo, 'diff', '--cached', '--name-only', '-z', limit=MAX_ARCHIVE)
+                if set(staged.decode('utf-8').strip('\0').split('\0')) != set(changed):
+                    raise ValueError('real-git-index-scope-mismatch')
+                for path in changed:
+                    blob = git(repo, 'show', ':' + path, limit=MAX_ARCHIVE)
+                    if hashlib.sha256(blob).hexdigest() != manifest[path]:
+                        raise ValueError('real-git-index-content-mismatch')
+                git(repo, 'commit', '-m', 'OpenCode V2: verified pilot candidate')
+                report.update(status='PASS', commit_after=git(repo, 'rev-parse', 'HEAD').decode().strip(),
+                              final_tree_sha256=hashlib.sha256(pack_tree(repo, exclude_generated=True)[0]).hexdigest())
+                break
+            if result.exit_code != 1 or attempt != 0 or fix is None:
+                break
+            from .v2_test_sandbox import scan_output
+            diagnostics = (result.stdout + '\n' + result.stderr).encode('utf-8')
+            scan_output(diagnostics, scanner, scanner_sha)
+            snapshot = out / 'failed-candidate.tar'
+            from .v2_recovery import durable
+            durable(snapshot, raw)
+            report['autocorrection_attempts'] = 1
+            candidate = fix(snapshot, diagnostics.decode('utf-8'))
+    finally:
+        (out / 'qualification.json').write_text(json.dumps(report, sort_keys=True))
+    return report

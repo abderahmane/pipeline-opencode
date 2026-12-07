@@ -42,3 +42,5 @@ l'image minimale n'a pas été exécuté. Le comportement Docker du keeper, les
 bibliothèques du binaire, le quota et le lecteur de sessions restent à observer.
 Ruff/mypy et la suite exhaustive restent à exécuter à la qualification.
 Ne pas utiliser pour la production. PILOT_ONLY et fail-closed restent obligatoires.
+
+> Mise à jour : voir `R10-finalization.md` pour les développements R10.1.

@@ -56,6 +56,7 @@ def apply_verified(root: Path, raw: bytes, baseline: dict[str, Any]) -> None:
                             os.unlink(temp, dir_fd=fd)
                         except FileNotFoundError:
                             pass
+                os.fsync(fd)
             finally:
                 os.close(fd)
     finally:

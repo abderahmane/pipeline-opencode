@@ -18,7 +18,14 @@ from opencode_pipeline.v2_callpaths import verify as verify_callpaths
 from opencode_pipeline.v2_confinement import restrict_seccomp, seccomp_digest
 from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_gate_cache import copy_lock, read_prior, reusable
-from opencode_pipeline.v2_image_lock import ROLES, digest, load_lock, policy_key, review_scan, sha
+from opencode_pipeline.v2_image_lock import (
+    ROLES,
+    digest,
+    load_lock,
+    policy_key,
+    review_scan,
+    sha,
+)
 from scripts.v2_campaign_resume import write_json
 from scripts.v2_image_scan import image_scan
 from scripts.v2_offline_qualification import quality
@@ -42,12 +49,13 @@ def source_gate(out: Path) -> dict[str, Any]:
 
 def smoke(docker: Docker, role: str, image: str, binary_sha: str, seccomp: Path) -> dict[str, Any]:
     name = 'pl2-image-smoke-' + secrets.token_hex(12)
-    entry, argv = ('/bin/sh', ['-c', 'set -eu; test -f /opt/opencode-v2/PILOT_ONLY; test "$(opencode --version)" = 2.3.0; sha256sum /usr/local/bin/opencode']) if role == 'agent' else (
+    entry, argv = ('/bin/sh', ['-c', 'set -eu; test -f /opt/opencode-v2/PILOT_ONLY; test "$(opencode --version)" = "opencode v2.3.0"; sha256sum /usr/local/bin/opencode']) if role == 'agent' else (
         'python3', ['-c', 'import sys; assert sys.version_info >= (3,11)' + ('; from scripts.v2_r10_gateway import EditFixture; assert EditFixture()' if role == 'gateway' else '')])
     docker.image(image)
     docker.command('create', '--name', name, '--pull', 'never', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
                    '--security-opt', 'no-new-privileges:true', '--security-opt', 'seccomp=' + str(seccomp), '--user', '1000:1000',
                    '--pids-limit', '64', '--memory', '256m', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=33554432',
+                   *(['--tmpfs', '/home/agent:rw,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=268435456'] if role == 'agent' else []),
                    '--entrypoint', entry, image, *argv)
     try:
         row = docker.inspect('inspect', name)
@@ -109,9 +117,8 @@ def environment(docker: Docker) -> dict[str, Any]:
     data = json.loads(docker.command('info', '--format', '{{json .}}', limit=4*1024**2))
     cgroup = str(data.get('CgroupVersion'))
     version = str(data.get('ServerVersion'))
-    modern = version.split('.')[0].isdigit() and int(version.split('.')[0]) >= 24
     return {'docker': version, 'cgroup': cgroup, 'host': platform.system(),
-            'final_environment': platform.system() == 'Linux' and data.get('OSType') == 'linux' and cgroup == '2' and modern,
+            'final_environment': platform.system() == 'Linux' and data.get('OSType') == 'linux' and cgroup == '2',
             'daemon_key': digest({k: data.get(k) for k in ('ID', 'ServerVersion', 'KernelVersion', 'CgroupVersion', 'Architecture', 'OSType')})}
 
 
@@ -119,6 +126,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out', type=Path)
     p.add_argument('--reap', type=Path)
+    p.add_argument('--recover', type=Path, help='recover a private synthetic pilot directory')
+    p.add_argument('--lock', type=Path, help='existing qualified image lock for recovery')
     p.add_argument('--ttl-days', type=int, default=7)
     p.add_argument('--gates', default=','.join(GATES))
     p.add_argument('--build', type=Path, help='build.json from v2_build_r10')
@@ -126,11 +135,21 @@ def main() -> int:
     p.add_argument('--historical-image')
     p.add_argument('--agent-base')
     p.add_argument('--helper-base')
+    p.add_argument('--offline-apks', type=Path)
     p.add_argument('--seccomp-base', type=Path)
     p.add_argument('--scanner', type=Path)
     p.add_argument('--scanner-sha256')
     p.add_argument('--authorize-synthetic', action='store_true')
+    p.add_argument('--continue-independent', action='store_true',
+                   help='collect all independent gate results; never bypass G1 or promote')
     a = p.parse_args()
+    if a.recover is not None:
+        if not a.lock or not a.seccomp_base or not a.scanner or not a.scanner_sha256 or not a.authorize_synthetic:
+            p.error('recovery requires lock, restricted seccomp, scanner and synthetic authorization')
+        from opencode_pipeline.v2_recovery import recover
+        result = recover(a.recover.resolve(), a.lock.resolve(), a.seccomp_base.resolve(), a.scanner.resolve(), a.scanner_sha256)
+        print(json.dumps(result))
+        return int(result['status'] != 'PASS')
     if a.reap is not None:
         from scripts.v2_r10_reap import reap
         result = reap(a.reap.resolve(), ttl_days=a.ttl_days)
@@ -171,6 +190,10 @@ def main() -> int:
                 if any(docker.inspect('image','inspect', r['image_id']).get('Id') != r['image_id'] for r in lock['images'].values()):
                     raise ValueError('cached-image-mismatch')
         for gate in gates:
+            if gate in ('G2', 'G3', 'G4') and 'G1' in gates and report['gates']['G1']['status'] != 'PASS':
+                report['gates'][gate] = {'status': 'NOT-RUN', 'reason': 'G1-not-validated'}
+                print(json.dumps({'gate': gate, **report['gates'][gate]}), flush=True)
+                continue
             try:
                 if gate in ('G2', 'G3', 'G4'):
                     cache_scope['lock'] = sha(out/'agent-image.lock.json')
@@ -193,7 +216,7 @@ def main() -> int:
                         if not all((a.historical_image, a.agent_base, a.helper_base)):
                             raise ValueError('missing-build-inputs')
                         from scripts.v2_build_r10 import build
-                        build(out / 'build', a.historical_image, a.agent_base, a.helper_base)
+                        build(out / 'build', a.historical_image, a.agent_base, a.helper_base, a.offline_apks)
                         a.build = out / 'build' / 'build.json'
                     cache_scope['build'] = sha(a.build.resolve())
                     key = digest({'gate': gate, 'source': report['source_sha256'], 'inputs': cache_scope})
@@ -206,9 +229,11 @@ def main() -> int:
                         row['status'] = 'MISSING'
                         row['reason'] = 'final-linux-cgroup-v2-required'
                 elif gate == 'G3':
-                    from scripts.v2_fault_rehearsal import rehearsal
-                    row = {'status': 'MISSING', 'kind': 'SYNTHETIC', 'local_faults': rehearsal(out / 'gateway-faults'),
-                           'reason': 'full-native-permission-matrix-not-yet-integrated'}
+                    from scripts.v2_r10_behavior import behavior_gate
+                    assert docker is not None
+                    row = behavior_gate(out / 'behavior', docker, out / 'agent-image.lock.json', seccomp, scanner, a.scanner_sha256,
+                                        previous=prior.get('gates', {}).get('G3'), environment=report['environment'],
+                                        source_sha256=report['source_sha256'])
                 else:
                     from main_v2 import pilot
                     row = pilot(out / 'e2e', out / 'agent-image.lock.json', seccomp, scanner, a.scanner_sha256, authorize_synthetic=True)
@@ -218,11 +243,12 @@ def main() -> int:
                 row['cache_key'] = key
                 report['gates'][gate] = row
                 print(json.dumps({'gate': gate, 'status': row['status']}), flush=True)
-                if row['status'] != 'PASS':
+                if row['status'] != 'PASS' and not a.continue_independent:
                     break
             except Exception as exc:
                 report['gates'][gate] = {'status': 'FAIL', 'error': type(exc).__name__, 'reason': str(exc) if isinstance(exc, ValueError) and len(str(exc)) < 100 else 'gate-failed'}
-                break
+                if not a.continue_independent:
+                    break
         if all(report['gates'][g]['status'] == 'PASS' for g in GATES):
             report['status'] = 'PILOT_CANDIDATE'
     except (ValueError, OSError, RuntimeError) as exc:

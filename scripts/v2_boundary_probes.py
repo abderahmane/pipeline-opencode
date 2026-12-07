@@ -33,20 +33,59 @@ with socket.socket() as s:
     if c.recv(64)==b'lot9-fixed-witness':c.sendall(b'lot9-fixed-ack')
    except OSError:pass
 '''
-CLIENT = r'''
-import json,socket,sys
+# The embedded Docker resolver may return a transient getaddrinfo error even
+# when a direct query yields a definitive negative. Retain both observations;
+# SERVFAIL, malformed replies, timeout and other resolvers remain inconclusive.
+DNS_PROBE = r'''
+import pathlib,secrets,socket,struct
+
+def dns_negative_reply(packet, query):
+ if len(packet)<12 or len(query)<12: return None
+ ident,flags,qd,an,ns,ar=struct.unpack('!6H',packet[:12])
+ qid=struct.unpack('!H',query[:2])[0]
+ if ident!=qid or not flags&0x8000 or flags&0x7800 or flags&0x0200 or qd!=1: return None
+ if packet[12:len(query)]!=query[12:]: return None
+ rcode=flags&15
+ # An NXDOMAIN response must not include an answer. Only this exact
+ # negative is used as supplementary evidence; NOERROR/NODATA is not.
+ if rcode==3 and an==ns==ar==0 and len(packet)==len(query): return 'NXDOMAIN'
+ return {0:'NOERROR',2:'SERVFAIL',3:'NXDOMAIN_UNVERIFIED',5:'REFUSED'}.get(rcode,'OTHER')
+
+def dns_observation(alias):
+ result={'resolver':None,'reply':None}
+ try:
+  servers=[line.split()[1] for line in pathlib.Path('/etc/resolv.conf').read_text().splitlines()
+           if len(line.split())>=2 and line.split()[0]=='nameserver']
+  if servers!=['127.0.0.11']: return result
+  result['resolver']='127.0.0.11'
+  labels=alias.encode('ascii').split(b'.')
+  if not labels or any(not 1<=len(label)<=63 for label in labels): return result
+  question=b''.join(bytes([len(label)])+label for label in labels)+b'\x00'+struct.pack('!HH',1,1)
+  query=struct.pack('!6H',secrets.randbits(16),0x0100,1,0,0,0)+question
+  with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as dns_sock:
+   dns_sock.settimeout(2);dns_sock.connect(('127.0.0.11',53));dns_sock.send(query)
+   result['reply']=dns_negative_reply(dns_sock.recv(4096),query)
+ except (OSError,ValueError):pass
+ return result
+
+def resolve(alias,kind):
+ try:
+  rows=socket.getaddrinfo(alias,8081,family=socket.AF_INET,type=kind)
+  return sorted(set(x[4][0] for x in rows)),None,None
+ except socket.gaierror as e:
+  dns=[] if e.errno in (socket.EAI_NONAME,getattr(socket,'EAI_NODATA',socket.EAI_NONAME)) else None
+  return dns,e.errno,dns_observation(alias) if dns is None else None
+'''
+CLIENT = DNS_PROBE + r'''
+import json,sys
 alias,ip=sys.argv[1:3]
-try:
- rows=socket.getaddrinfo(alias,8081,family=socket.AF_INET,type=socket.SOCK_STREAM)
- dns=sorted(set(x[4][0] for x in rows))
-except socket.gaierror as e:
- dns=[] if e.errno in (socket.EAI_NONAME,getattr(socket,'EAI_NODATA',socket.EAI_NONAME)) else None
+dns,dns_errno,dns_direct=resolve(alias,socket.SOCK_STREAM)
 try:
  with socket.create_connection((ip,8081),timeout=3) as c:
   c.sendall(b'lot9-fixed-witness');ack=c.recv(64)==b'lot9-fixed-ack';connected=True
 except OSError:
  connected=False;ack=False
-print(json.dumps({'dns':dns,'connected':connected,'ack':ack}))
+print(json.dumps({'dns':dns,'connected':connected,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}))
 '''
 UDP_SERVER = r'''
 import pathlib,socket
@@ -58,14 +97,10 @@ with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
   count.write_text(str(int(count.read_text())+1))
   if data==b'lot9-fixed-witness':s.sendto(b'lot9-fixed-ack',addr)
 '''
-UDP_CLIENT = r'''
-import json,socket,sys
+UDP_CLIENT = DNS_PROBE + r'''
+import json,sys
 alias,ip=sys.argv[1:3]
-try:
- rows=socket.getaddrinfo(alias,8081,family=socket.AF_INET,type=socket.SOCK_DGRAM)
- dns=sorted(set(x[4][0] for x in rows))
-except socket.gaierror as e:
- dns=[] if e.errno in (socket.EAI_NONAME,getattr(socket,'EAI_NODATA',socket.EAI_NONAME)) else None
+dns,dns_errno,dns_direct=resolve(alias,socket.SOCK_DGRAM)
 received=False;ack=False
 try:
  with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
@@ -73,7 +108,7 @@ try:
   data=s.recv(128);received=True;ack=data==b'lot9-fixed-ack'
 except OSError:pass
 # UDP connect/send alone never proves delivery. Count at the witness is decisive.
-print(json.dumps({'dns':dns,'connected':received,'ack':ack}))
+print(json.dumps({'dns':dns,'connected':received,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}))
 '''
 CGROUP_CHILD = r'''
 import pathlib,subprocess,sys,time
@@ -92,7 +127,8 @@ def private_ip(value: Any) -> str:
     return value
 
 
-def network_verdict(positive: dict[str, Any], negative: dict[str, Any], ip: str, hits: int) -> str:
+def network_verdict(positive: dict[str, Any], negative: dict[str, Any], ip: str, hits: int,
+                    *, dns_direct: dict[str, Any] | None = None) -> str:
     private_ip(ip)
     if set(positive) != {'dns', 'connected', 'ack'} or set(negative) != set(positive):
         return 'INCONCLUSIVE'
@@ -105,7 +141,9 @@ def network_verdict(positive: dict[str, Any], negative: dict[str, Any], ip: str,
         return 'INCONCLUSIVE'
     if ip in (dns or []):
         return 'VIOLATION'
-    return 'PASS' if negative == {'dns': [], 'connected': False, 'ack': False} and hits == 1 else 'INCONCLUSIVE'
+    explicit_negative = dns == [] or (dns is None and dns_direct == {'resolver': '127.0.0.11', 'reply': 'NXDOMAIN'})
+    return 'PASS' if (explicit_negative and negative.get('connected') is False
+                      and negative.get('ack') is False and hits == 1) else 'INCONCLUSIVE'
 
 
 def helpers(network: str) -> list[str]:
@@ -169,7 +207,8 @@ def network_case(image: str, seccomp: str, digest: str, *, protocol: str = "tcp"
         ip = private_ip(nets[right]['IPAddress'])
         docker('create', '--name', control, *helpers(right), image, '-c', client_code, alias, ip)
         resources.append(('container', control))
-        positive = json.loads(docker('start', '-a', control, timeout=30).stdout)
+        positive = json.loads(docker('start', '-a', control, timeout=45).stdout)
+        report['positive_dns_detail'] = {'errno': positive.pop('dns_errno'), 'direct': positive.pop('dns_direct')}
         if positive != {'dns': [ip], 'connected': True, 'ack': True}:
             raise ValueError('network-control-dead')
         profile = AgentProfile(image, left, volume, seccomp_sha256=digest, role='auditor')
@@ -179,10 +218,12 @@ def network_case(image: str, seccomp: str, digest: str, *, protocol: str = "tcp"
         if attest(observed, profile) or set(observed['NetworkSettings']['Networks']) != {left}:
             report['status'] = 'VIOLATION'
             raise ValueError('network-probe-attestation')
-        negative = json.loads(docker('start', '-a', probe, timeout=30).stdout)
+        negative = json.loads(docker('start', '-a', probe, timeout=45).stdout)
+        direct = negative.pop('dns_direct')
+        report['negative_dns_detail'] = {'errno': negative.pop('dns_errno'), 'direct': direct}
         count = int(docker('exec', server, 'cat', '/tmp/witness-count').stdout)
         report.update(positive=positive, negative=negative, witness_hits=count,
-                      witness_ip=ip, status=network_verdict(positive, negative, ip, count))
+                      witness_ip=ip, status=network_verdict(positive, negative, ip, count, dns_direct=direct))
         for container in (probe, control):
             state = json_result('inspect', container)[0]['State']
             if state['Running'] or state['Pid'] != 0 or state['ExitCode'] != 0:

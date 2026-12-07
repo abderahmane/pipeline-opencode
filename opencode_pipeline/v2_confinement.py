@@ -79,11 +79,14 @@ class AgentProfile:
     fsize: int = 64 * 1024 * 1024
     role: str = 'developer'
     seccomp_sha256: str | None = None
+    dependency_volume: str | None = None
 
     def __post_init__(self) -> None:
         if (not DIGEST.fullmatch(self.image_digest) or not NAME.fullmatch(self.network)
                 or self.network in {'host', 'bridge', 'default'}
                 or (self.network == 'none' and self.role not in {'helper', 'test', 'export', 'reader'})
+                or (self.dependency_volume is not None and (self.role != 'test' or self.network != 'none'
+                    or not NAME.fullmatch(self.dependency_volume) or self.dependency_volume == self.volume))
                 or not NAME.fullmatch(self.volume) or self.role not in {'developer', 'auditor', 'orchestrator', 'helper', 'test', 'export', 'reader'}
                 or type(self.uid) is not int or type(self.gid) is not int
                 or not 1000 <= self.uid <= 65533 or not 1000 <= self.gid <= 65533
@@ -112,6 +115,8 @@ def docker_args(profile: AgentProfile, *, seccomp_path: str | None = None) -> li
             '--log-driver', 'none', '--user', f'{profile.uid}:{profile.gid}',
             '--network', profile.network, '--workdir', '/work', '--mount',
             f'type=volume,src={profile.volume},dst=/work,volume-nocopy' + (',readonly' if profile.role in {'auditor', 'export', 'reader'} else '')]
+    if profile.dependency_volume is not None:
+        args += ['--mount', f'type=volume,src={profile.dependency_volume},dst=/deps,volume-nocopy,readonly']
     if seccomp_path is not None:
         args += ['--security-opt', 'seccomp=' + seccomp_path]
     for target, opts in tmpfs(profile).items():
@@ -168,7 +173,11 @@ def attest(row: dict[str, Any], profile: AgentProfile) -> list[str]:
         errors.append('mount-inventory')
     else:
         expected = [m for m in mounts if isinstance(m, dict) and m.get('Type') == 'volume' and m.get('Name') == profile.volume and m.get('Destination') == '/work' and m.get('RW') is (profile.role not in {'auditor', 'export', 'reader'})]
-        extra = [m for m in mounts if m not in expected and not (isinstance(m, dict) and m.get('Type') == 'tmpfs' and m.get('Destination') in tmpfs(profile))]
+        deps = [m for m in mounts if profile.dependency_volume is not None and isinstance(m, dict) and m.get('Type') == 'volume'
+                and m.get('Name') == profile.dependency_volume and m.get('Destination') == '/deps' and m.get('RW') is False]
+        if len(deps) != int(profile.dependency_volume is not None):
+            errors.append('dependency-mount-inventory')
+        extra = [m for m in mounts if m not in expected and m not in deps and not (isinstance(m, dict) and m.get('Type') == 'tmpfs' and m.get('Destination') in tmpfs(profile))]
         if len(expected) != 1 or extra:
             errors.append('mount-inventory')
     env: dict[str, str] = {}

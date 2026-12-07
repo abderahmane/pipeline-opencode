@@ -1,4 +1,4 @@
-"""Dependency-free first pilot: tests never execute on the host or in V1."""
+"""Isolated test execution; offline pre-approved Python bundles only."""
 from __future__ import annotations
 
 import hashlib
@@ -10,10 +10,11 @@ from typing import Any
 
 from .git_ops import CmdResult
 from .v2_docker import Docker, WorkVolume
-from .v2_run_state import RunJournal, STATES
+from .v2_run_state import STATES, RunJournal
 from .v2_staging import scan_archive
 from .v2_worktree_guard import pack_tree
 
+PYTHON_TEST = "import sys,unittest; sys.path[:0]=['/work','/deps']; suite=unittest.defaultTestLoader.discover('/work/tests'); sys.exit(125 if not suite.countTestCases() else int(not unittest.TextTestRunner().run(suite).wasSuccessful()))"
 MAX_LOG = 256 * 1024
 TEST_CODE = "from pathlib import Path; import sys; sys.exit(0 if Path('/work/canary.txt').read_text() == 'green' else 1)"
 
@@ -42,8 +43,8 @@ def failed(journal: RunJournal) -> None:
 
 def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker: Docker,
                  images: dict[str, Any], seccomp: Path, scanner: Path, scanner_sha: str,
-                 journal: RunJournal) -> CmdResult:
-    if repo_type != 'r10-synthetic' or not 0 < timeout <= 300:
+                 journal: RunJournal, dependencies: WorkVolume | None = None) -> CmdResult:
+    if repo_type not in ('r10-synthetic', 'python-unittest') or not 0 < timeout <= 300 or (repo_type == 'r10-synthetic' and dependencies is not None):
         return CmdResult(125, '', 'unsupported-test-profile')
     try:
         raw, before = pack_tree(repo_dir, exclude_generated=True)
@@ -52,7 +53,9 @@ def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker:
         volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
         journal.transition('RUNNING')
         code, output = volume.run('test', images['test']['image_id'], 'test', 'none', 'python3',
-                                  ['-I', '-c', TEST_CODE], timeout=timeout, limit=MAX_LOG, merge_stderr=True)
+                                  ['-I', '-c', TEST_CODE if repo_type == 'r10-synthetic' else PYTHON_TEST],
+                                  timeout=timeout, limit=MAX_LOG, merge_stderr=True,
+                                  dependencies=dependencies, truncate=True)
         journal.transition('EXITED')
         _, after = pack_tree(repo_dir, exclude_generated=True)
         if before != after:

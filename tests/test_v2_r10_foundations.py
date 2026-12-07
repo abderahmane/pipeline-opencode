@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -168,3 +169,63 @@ def test_export_overflow_cleans_named_container(monkeypatch):
         runner.docker_export('--entrypoint', 'python3', 'sha256:' + 'a'*64, '-c', runner.EXPORT)
     assert calls[0][:2] == ('create', '--name')
     assert calls[-1] == ('rm', '-f', calls[0][2])
+
+
+def test_stage_offline_apks(tmp_path):
+    from scripts.v2_prepare_agent import sha, stage_apks
+
+    packages = tmp_path / 'packages'
+    context = tmp_path / 'context'
+    for role in ('agent', 'helper'):
+        src = packages / role
+        src.mkdir(parents=True)
+        (src / 'fixture-1-r0.apk').write_bytes(role.encode())
+    staged = stage_apks(context, packages)
+    for role in ('agent', 'helper'):
+        file = context / 'apks' / role / 'fixture-1-r0.apk'
+        assert staged[role][file.name] == sha(file)
+        assert json.loads((file.parent / 'manifest.json').read_text()) == staged[role]
+
+
+def test_stage_offline_apks_rejects_symlink(tmp_path):
+    from scripts.v2_prepare_agent import stage_apks
+
+    packages = tmp_path / 'packages'
+    (packages / 'agent').mkdir(parents=True)
+    (packages / 'helper').mkdir()
+    target = tmp_path / 'fixture.apk'
+    target.write_bytes(b'fixture')
+    (packages / 'agent' / 'fixture.apk').symlink_to(target)
+    with pytest.raises(ValueError, match='invalid-apk-file'):
+        stage_apks(tmp_path / 'context', packages)
+
+
+def test_missing_manifest_recovery(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    import io
+    import tarfile
+
+    from scripts import v2_prepare_agent as prepare
+
+    binary = b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\x3e\x00'
+    (tmp_path / 'opencode').write_bytes(binary)
+    archive = tmp_path / 'archive.tgz'
+    with tarfile.open(archive, 'w:gz') as package:
+        entry = tarfile.TarInfo('package/bin/opencode')
+        entry.size = len(binary)
+        package.addfile(entry, io.BytesIO(binary))
+    integrity = 'sha512-' + base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
+    lock = tmp_path / 'lock.json'
+    lock.write_text(json.dumps({'packages': {prepare.BINARY.rsplit('/bin/', 1)[0]: {
+        'version': '2.3.0', 'integrity': integrity}}}))
+    monkeypatch.setattr(prepare, 'LOCK', lock)
+    result = prepare.recover_manifest(tmp_path, archive)
+    assert result['package_tarball_integrity_verified'] is True
+    assert result['source_binary_matches_manifest'] is True
+    (tmp_path / 'opencode').write_bytes(b'X' * len(binary))
+    with pytest.raises(ValueError, match='binary-mismatch'):
+        prepare.recover_manifest(tmp_path, archive)
+    archive.write_bytes(b'corrupt')
+    with pytest.raises(ValueError, match='integrity-mismatch'):
+        prepare.recover_manifest(tmp_path, archive)

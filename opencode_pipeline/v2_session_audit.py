@@ -82,6 +82,7 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     texts: Counter[tuple[str, str]] = Counter()
     child_text = None
     notifications = []
+    delegation_calls: list[dict[str, str]] = []
     attributed_title = 0
     unattributed = 0
     title_checks: dict[str, Any] = {}
@@ -113,8 +114,11 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
                 for part in parts:
                     if part['type'] == 'tool':
                         calls[(str(alias), part['id'], part['name'], digest(part['state']['input']))] += 1
-                        if part['name'] == 'subagent' and (sid != root['id'] or part['state']['metadata']['sessionID'] != child['id']):
-                            errors.append('tool-child-link')
+                        if part['name'] == 'subagent':
+                            if sid != root['id'] or part['state']['metadata']['sessionID'] != child['id']:
+                                errors.append('tool-child-link')
+                            else:
+                                delegation_calls.append({'id': part['id'], 'arguments_sha256': digest(part['state']['input'])})
             if session is child:
                 child_text = last_text
         if (len(notifications) != 1 or notifications[0][0] != root['id'] or not child_text
@@ -193,4 +197,5 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     return {'consistent': not errors, 'reasons': sorted(set(errors)), 'auxiliary_candidates': auxiliary,
             'attributed_title_requests': attributed_title, 'unattributed_responses': unattributed,
             'title_checks': title_checks,
+            'delegation_witness': delegation_calls[0] if not errors and len(delegation_calls) == 1 else None,
             'audit_qualified': False, 'scope': 'supplied-pages-and-ledger-only'}

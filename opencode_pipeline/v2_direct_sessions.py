@@ -20,8 +20,15 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .v2_docker import DockerError, WorkVolume
+from .v2_failure_detail import AgentExit, SessionIdentityError
 from .v2_ledger import digest
-from .v2_output_guard import MAX_ARCHIVE, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, validate_archive
+from .v2_output_guard import (
+    MAX_ARCHIVE,
+    MAX_ENTRIES,
+    MAX_FILE,
+    MAX_TOTAL,
+    validate_archive,
+)
 from .v2_run_state import RunJournal
 from .v2_session_audit import active_empty, collect_pages
 from .v2_staging import scan_archive
@@ -30,7 +37,7 @@ from .v2_test_sandbox import failed
 WAIT = r'''
 mkdir -p /home/agent/data /home/agent/state /home/agent/config /home/agent/cache
 set +e
-/usr/local/bin/opencode run --standalone --agent pipeline-edit --model pipeline-budget/developer --format json -- "$2"
+/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"
 rc=$?
 set -e
 printf '%s' "$rc" > /tmp/r10-cli-exit
@@ -77,14 +84,23 @@ def normalize_snapshot(raw: bytes, forbidden: tuple[bytes, ...]) -> bytes:
 
 
 def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, Any]], active: Any,
-                     evidence: dict[str, Any]) -> dict[str, Any]:
+                     evidence: dict[str, Any], *, agent: str = 'pipeline-edit', model: str = 'developer', real_prompt: str | None = None) -> dict[str, Any]:
     if len(sessions) != 1 or not active_empty(active):
         raise ValueError('direct-session-inventory')
     session = sessions[0]
-    if ('parentID' in session or session.get('agent') != 'pipeline-edit' or session.get('outcome') != 'succeeded'
-            or session.get('model') != {'id': 'developer', 'providerID': 'pipeline-budget'}
-            or not messages or messages[0].get('type') != 'idle' or messages[0].get('outcome') != 'succeeded'):
-        raise ValueError('direct-session-identity')
+    def identity(row: dict[str, Any]) -> bool:
+        value = row.get('model')
+        return (row.get('agent') == agent and isinstance(value, dict)
+                and value.get('id') == model and value.get('providerID') == 'pipeline-budget')
+    session_model = session.get('model')
+    checks = {'root': 'parentID' not in session, 'agent': session.get('agent') == agent,
+              'model': isinstance(session_model, dict) and session_model.get('id') == model,
+              'provider': isinstance(session_model, dict) and session_model.get('providerID') == 'pipeline-budget',
+              'session_succeeded': session.get('outcome') == 'succeeded',
+              'idle_first': bool(messages and messages[0].get('type') == 'idle'),
+              'idle_succeeded': bool(messages and messages[0].get('outcome') == 'succeeded')}
+    if not all(checks.values()):
+        raise SessionIdentityError(checks)
     calls: Counter[tuple[str, str, str]] = Counter()
     texts: Counter[str] = Counter()
     for row in messages:
@@ -92,7 +108,7 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
             raise ValueError('unexpected-subagent')
         if row.get('type') != 'assistant':
             continue
-        if row.get('agent') != 'pipeline-edit' or row.get('model') != {'id': 'developer', 'providerID': 'pipeline-budget'}:
+        if not identity(row):
             raise ValueError('direct-assistant-identity')
         texts[digest(''.join(p['text'] for p in row['content'] if p['type'] == 'text'))] += 1
         for part in row['content']:
@@ -107,34 +123,68 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
             expected_texts[row['text_sha256']] += 1
             for tool in row['tools']:
                 expected_calls[(tool['id'], tool['name'], tool['arguments_sha256'])] += 1
-    if calls != expected_calls or len(calls) != 1 or sum(calls.values()) != 1 or texts - expected_texts:
+    if calls != expected_calls or texts - expected_texts:
         raise ValueError('direct-ledger-mismatch')
     extra = expected_texts - texts
-    if extra and (sum(extra.values()) != 1 or extra[digest(session.get('title'))] != 1
-                  or digest(session.get('title')) != evidence['fixture']['title_sha256']):
-        raise ValueError('direct-unattributed-response')
+    if real_prompt is None:
+        if len(calls) != 1 or sum(calls.values()) != 1:
+            raise ValueError('direct-ledger-mismatch')
+        if extra and (sum(extra.values()) != 1 or extra[digest(session.get('title'))] != 1
+                      or digest(session.get('title')) != evidence['fixture']['title_sha256']):
+            raise ValueError('direct-unattributed-response')
+    else:
+        # Real runs may read several files and edit several times, but every
+        # call must be independently observed, unique, and from the allowed set.
+        if (not calls or not any(k[1] == 'edit' for k in calls)
+                or any(k[1] not in ('read', 'edit') or n != 1 for k, n in calls.items())
+                or len({k[0] for k in calls}) != len(calls)):
+            raise ValueError('direct-real-tool-inventory')
+        if extra:
+            title = digest(session.get('title'))
+            if sum(extra.values()) != 1 or extra[title] != 1:
+                raise ValueError('direct-unattributed-response')
+            requests = {r['id']: r for r in evidence['ledger'] if r['event'] == 'request'}
+            matches = [r for r in evidence['ledger'] if r['event'] == 'result'
+                       and r.get('text_sha256') == title and not r.get('tools')
+                       and requests.get(r['id'], {}).get('title_prompt_sha256') == digest(real_prompt)]
+            if len(matches) != 1:
+                raise ValueError('direct-unattributed-response')
     return {'status': 'PASS', 'sessions': 1, 'tools': sum(calls.values()), 'independent_reader': True,
             'scope': 'copied-agent-store-and-trusted-gateway-ledger', 'qualified': False}
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...]) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer') -> tuple[int, bytes, bytes]:
+    if (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
+        raise ValueError('agent-profile-not-allowed')
+    if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
+        raise ValueError('agent-container-role')
     name = volume.name + '-agent'
     launcher = 'set -eu\nIFS= read -r PIPELINE_V2_GATEWAY_TOKEN\nexport PIPELINE_V2_GATEWAY_TOKEN\nexport OPENCODE_CONFIG_CONTENT="$1"\n' + WAIT
-    volume.create(name, image, 'developer', network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt], stdin=True)
+    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model], stdin=True)
     docker = volume.docker
     deadline = time.monotonic() + timeout
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(docker.result, 'start', '-ai', name, data=token.encode()+b'\n', timeout=timeout, limit=8*1024**2, merge_stderr=True)
         try:
             while time.monotonic() < deadline and not pending.done():
-                code, result = docker.result('exec', name, 'cat', '/tmp/r10-cli-exit', timeout=3)
+                try:
+                    code, result = docker.result('exec', name, 'cat', '/tmp/r10-cli-exit',
+                                                 timeout=min(10, max(.1, deadline-time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    # A single slow Docker exec is not the run deadline.
+                    continue
                 if code == 0:
+                    if not re.fullmatch(rb'(?:0|[1-9][0-9]{0,2})', result) or int(result) > 255:
+                        raise ValueError('agent-exit-marker-invalid')
                     if result != b'0':
-                        raise ValueError('agent-cli-exit')
+                        raise AgentExit('agent-cli-exit', int(result))
                     break
                 time.sleep(.25)
             else:
+                if pending.done():
+                    early_code, _ = pending.result()
+                    raise AgentExit('agent-process-exit' if early_code else 'agent-release-missing', early_code)
                 raise subprocess.TimeoutExpired('agent-snapshot', timeout)
             # Copy twice after CLI exit; no state files are read from the live host.
             first = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)
@@ -152,7 +202,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 
 
 def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, evidence: dict[str, Any],
-                     scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...]) -> dict[str, Any]:
+                     scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None) -> dict[str, Any]:
     if scan_archive(snapshot, scanner, scanner_sha)['status'] != 'PASS':
         raise ValueError('snapshot-secret-scan')
     rid = secrets.token_hex(12)
@@ -182,12 +232,27 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                 def pages(route: str) -> list[dict[str, Any]]:
                     return collect_pages(lambda cursor: get(route+'?'+urlencode({'limit':20, **({'cursor':cursor} if cursor is not None else {})})))
                 sessions = pages('/api/session')
-                if len(sessions) != 1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', sessions[0]['id']):
+                count = 2 if native_phase is not None and not parent_only else 1
+                if len(sessions) != count or any(not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', s['id']) for s in sessions):
                     raise ValueError('reader-session-id')
-                route = '/api/session/' + sessions[0]['id']
-                if get(route).get('data') != sessions[0]:
-                    raise ValueError('reader-detail')
-                report = direct_reconcile(sessions, pages(route+'/message'), get('/api/session/active'), evidence)
+                messages = {}
+                for session in sessions:
+                    route = '/api/session/' + session['id']
+                    if get(route).get('data') != session:
+                        raise ValueError('reader-detail')
+                    messages[session['id']] = pages(route+'/message')
+                active = get('/api/session/active')
+                if count == 2:
+                    from .v2_session_audit import reconcile
+                    assert native_phase is not None
+                    report = reconcile(sessions, messages, evidence['ledger'], active, phase=native_phase)
+                    if report['consistent'] is not True:
+                        raise ValueError('native-session-reconciliation')
+                    report.update(status='PASS', independent_reader=True, sessions=2)
+                else:
+                    report = direct_reconcile(sessions, messages[sessions[0]['id']], active, evidence,
+                                              agent='pipeline-orchestrator' if parent_only else 'pipeline-edit',
+                                              model='orchestrator' if parent_only else 'developer', real_prompt=real_prompt)
                 docker.command('exec', name, 'touch', '/tmp/r10-reader-release')
                 docker.command('wait', name, timeout=15)
                 if docker.stopped(name) != 0:

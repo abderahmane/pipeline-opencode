@@ -15,13 +15,15 @@ with os.fdopen(os.open(p/'token.tmp',os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOL
 '''
 READ_LEDGER = r'''import json,sys,pathlib
 from opencode_pipeline.v2_ledger import Ledger
-p=pathlib.Path('/tmp/r10-gateway');print(json.dumps({'ledger':Ledger(p/'ledger.db',sys.argv[1],'tdd').rows(),'fixture':json.loads((p/'fixture.json').read_text())}))
+p=pathlib.Path('/tmp/r10-gateway');print(json.dumps({'ledger':Ledger(p/'ledger.db',sys.argv[1],sys.argv[2]).rows(),'fixture':json.loads((p/'fixture.json').read_text())}))
 '''
 
 
 class GatewayRun:
-    def __init__(self, docker: Docker, image: str, run_id: str, token: str, nonce: str, seccomp: Path, *, before: str = 'red', after: str = 'green'):
-        self.docker, self.run_id = docker, run_id
+    def __init__(self, docker: Docker, image: str, run_id: str, token: str, nonce: str, seccomp: Path, *, before: str = 'red', after: str = 'green', probe: str | None = None, phase: str = 'tdd', outside: str | None = None):
+        if phase not in ('tdd', 'code-review') or (probe is None and phase != 'tdd') or (probe is None) != (outside is None):
+            raise ValueError('gateway-phase')
+        self.docker, self.run_id, self.phase = docker, run_id, phase
         self.network, self.name = 'pl2-' + run_id + '-net', 'pl2-' + run_id + '-gateway'
         docker.image(image)
         docker.command('network', 'create', '--internal', '--label', 'pl2.run=' + run_id, self.network)
@@ -46,7 +48,7 @@ class GatewayRun:
                 raise DockerError('gateway-attestation')
             docker.command('start', self.name)
             docker.command('exec', '-i', self.name, 'python3', '-c', TOKEN_LOAD,
-                           data=json.dumps([token, run_id, nonce, before, after]).encode())
+                           data=json.dumps([token, run_id, nonce, before, after] + ([probe, outside] if probe else [])).encode())
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 if docker.result('exec', self.name, 'python3', '-c', 'from pathlib import Path; assert Path("/tmp/r10-gateway/ready").is_file()', timeout=3)[0] == 0:
@@ -59,9 +61,30 @@ class GatewayRun:
             raise
 
     def evidence(self) -> dict[str, Any]:
-        row = json.loads(self.docker.command('exec', self.name, 'python3', '-c', READ_LEDGER, self.run_id, limit=2*1024**2))
+        row = json.loads(self.docker.command('exec', self.name, 'python3', '-c', READ_LEDGER, self.run_id, self.phase, limit=2*1024**2))
         if not isinstance(row, dict):
             raise ValueError('gateway-evidence')
+        return dict(row)
+
+    def diagnostic(self) -> dict[str, Any]:
+        # Read only bounded counters from the already trusted gateway. The
+        # fixture file may not exist if the first upstream turn was rejected.
+        script = """import json,sys,pathlib
+from opencode_pipeline.v2_ledger import Ledger
+p=pathlib.Path('/tmp/r10-gateway')
+rows=Ledger(p/'ledger.db',sys.argv[1],sys.argv[2]).rows()
+requests=[r for r in rows if r.get('event')=='request']
+results=[r for r in rows if r.get('event')=='result']
+print(json.dumps({'requests':len(requests),'results':len(results),'successful':sum(r.get('status')=='ok' for r in results),'fixture_exists':(p/'fixture.json').is_file()}))
+"""
+        raw = self.docker.command('exec', self.name, 'python3', '-c', script,
+                                  self.run_id, self.phase, timeout=10, limit=4096)
+        row = json.loads(raw)
+        keys = ('requests', 'results', 'successful')
+        if (not isinstance(row, dict) or set(row) != {*keys, 'fixture_exists'}
+                or any(type(row[k]) is not int or not 0 <= row[k] <= 100 for k in keys)
+                or type(row['fixture_exists']) is not bool):
+            raise ValueError('gateway-diagnostic-shape')
         return dict(row)
 
     def close(self) -> None:

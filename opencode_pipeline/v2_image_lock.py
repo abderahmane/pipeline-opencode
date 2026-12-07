@@ -31,11 +31,12 @@ def digest(value: Any) -> str:
 
 
 def policy_key(root: Path = ROOT) -> str:
-    # Bind all V2 code, scripts, lockfile, Dockerfile and review inputs, not Git metadata.
-    paths = [root / 'Dockerfile.agent-v2', root / 'docker/npm-tools-v2/package-lock.json', root / 'main_v2.py']
-    for folder in ('opencode_pipeline', 'scripts'):
-        paths.extend(sorted((root / folder).glob('v2_*.py')))
-    paths.extend(root / 'opencode_pipeline' / name for name in ('ecc_v2.py', 'native_v2.py', 'agent_permissions.py'))
+    # Only build inputs: reviews and host-only fixes must not force a rebuild.
+    # Review and source identities are bound independently by lock/validation.
+    from scripts.v2_prepare_agent import GATEWAY_SOURCES
+
+    paths = [root / name for name in ('Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json', 'scripts/v2_prepare_agent.py')]
+    paths.extend(root / folder / name for folder, names in GATEWAY_SOURCES for name in names)
     return digest({p.relative_to(root).as_posix(): sha(p) for p in paths})
 
 

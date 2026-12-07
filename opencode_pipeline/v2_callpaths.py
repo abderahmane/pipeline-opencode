@@ -1,5 +1,5 @@
-"""Reviewed V1 callsite inventory. The independent synthetic entrypoint does not
-import the historical loop; unknown sites or a changed V1 file fail the gate.
+"""Reviewed V1 callsite inventory. Only the reviewed local DEV and autocorrection seams are enabled.
+Unknown sites or a changed V1 file fail the gate.
 """
 from __future__ import annotations
 
@@ -29,12 +29,16 @@ def inventory(root: Path = ROOT) -> list[dict[str, Any]]:
                 name = node.value
             else:
                 continue
+            assert isinstance(node, (ast.Name, ast.Attribute, ast.alias, ast.Constant))
             if name in NAMES:
+                status = 'DISABLED' if path.name in ('runtime_guard.py', 'agent_runner.py', 'ecc.py', 'ecc_parallel_worker.py', 'startup_check.py', 'task_e2e.py') else 'UNREACHABLE'
+                if name == 'run_task' and path.name in ('pipeline.py', 'opencode_runner.py'):
+                    status = 'REWIRED'
                 rows.append({'file': path.relative_to(root).as_posix(), 'line': node.lineno, 'column': node.col_offset,
-                             'name': name, 'status': 'UNREACHABLE' if path.name != 'runtime_guard.py' else 'DISABLED'})
+                             'name': name, 'status': status})
     return sorted(rows, key=lambda r: (r['file'], r['line'], r['column'], r['name']))
 
 
 def verify(root: Path = ROOT) -> bool:
     expected = json.loads((root / 'docs/v2/r9-callpaths.json').read_text())
-    return expected.get('schema') == 'r10-callpaths/1' and inventory(root) == expected.get('sites')
+    return bool(expected.get('schema') == 'r10-callpaths/1' and inventory(root) == expected.get('sites'))

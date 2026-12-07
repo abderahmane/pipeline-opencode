@@ -16,8 +16,16 @@ def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha:
     os.environ['OPENCODE_RUNTIME'] = 'v2'
     from opencode_pipeline.v2_docker import Docker, bounded, host_env
     from opencode_pipeline.v2_image_lock import load_lock
+    from opencode_pipeline.v2_pipeline_bridge import V1FallbackForbidden, drive
     from opencode_pipeline.v2_run_state import RunJournal
-    from opencode_pipeline.v2_runner import CONTEXT, FIRST_PROMPT, FIX_PROMPT, MODEL, PilotContext, run_task_v2
+    from opencode_pipeline.v2_runner import (
+        CONTEXT,
+        FIRST_PROMPT,
+        FIX_PROMPT,
+        MODEL,
+        PilotContext,
+        run_task_v2,
+    )
     from opencode_pipeline.v2_test_sandbox import run_tests_v2
 
     host_env()
@@ -42,35 +50,36 @@ def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha:
             raise ValueError('synthetic-git-failed')
         return raw
 
-    git('init', '--initial-branch=pilot')
+    git('init')
+    git('symbolic-ref', 'HEAD', 'refs/heads/pilot')
     git('add', '--', 'canary.txt')
     git('commit', '-m', 'synthetic baseline')
     before = git('rev-parse', 'HEAD').decode().strip()
 
-    def tests() -> int:
+    def tests(repo: Path = worktree, repo_type: str | None = None, timeout: int = 60):
         rid = secrets.token_hex(12)
         with RunJournal(out / rid, rid) as journal:
-            return run_tests_v2(worktree, 'r10-synthetic', 60, docker=docker, images=lock['images'],
-                                seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal).exit_code
+            return run_tests_v2(repo, 'r10-synthetic', timeout, docker=docker, images=lock['images'],
+                                seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal)
 
-    red = tests()
+    red = tests().exit_code
     report: dict[str, Any] = {'schema': 'r10-e2e/1', 'status': 'FAIL', 'scope': 'SYNTHETIC', 'qualified': False,
                               'production_ready': False, 'promotion': False, 'red': red, 'agent_exit': None,
                               'green': None, 'commit_before': before, 'commit_after': None, 'autocorrection_attempts': 0}
     if red == 1:
         context = CONTEXT.set(PilotContext(worktree, out, lock_path, seccomp, scanner, scanner_sha, True))
         try:
-            report['agent_exit'], _ = run_task_v2(worktree, FIRST_PROMPT, MODEL, 180, out / 'agent.log')
-            if report['agent_exit'] == 0:
-                report['intermediate_test'] = tests()
-                if report['intermediate_test'] == 1:
-                    report['autocorrection_attempts'] = 1
-                    report['fix_exit'], _ = run_task_v2(worktree, FIX_PROMPT, MODEL, 180, out / 'fix.log')
+            report.update(drive(worktree, out, run_task_v2, tests, FIRST_PROMPT, FIX_PROMPT, MODEL))
+        except V1FallbackForbidden as exc:
+            reason = str(exc)
+            report['reason'] = reason if reason in ('v2-test-infrastructure-failure', 'v2-bridge-preflight', 'v2-bridge-worktree', 'v2-bridge-alias-missing', 'v2-bridge-residual-alias', 'v1-fallback-forbidden') else 'v2-bridge-failed'
+        except Exception as exc:
+            report['reason'] = 'v2-bridge-failed'
+            report['error_type'] = type(exc).__name__
         finally:
             CONTEXT.reset(context)
         if report['agent_exit'] == 0 and report.get('fix_exit') == 0:
-            report['green'] = tests()
-            if report['green'] == 0 and (worktree / 'canary.txt').read_bytes() == b'green' and git('remote') == b'':
+            if report['green'] == 0 and report.get('test_codes') == [1, 0] and report.get('autocorrection_attempts') == 1 and (worktree / 'canary.txt').read_bytes() == b'green' and git('remote') == b'':
                 git('add', '--', 'canary.txt')
                 git('commit', '-m', 'synthetic V2 edit')
                 report['commit_after'] = git('rev-parse', 'HEAD').decode().strip()

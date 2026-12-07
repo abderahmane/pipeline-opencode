@@ -62,7 +62,7 @@
       "file": "opencode_pipeline/agent_runner.py",
       "line": 30,
       "name": "AGENT_RUNNER_URL",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 31,
@@ -167,14 +167,14 @@
       "file": "opencode_pipeline/ecc.py",
       "line": 65,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 24,
       "file": "opencode_pipeline/ecc.py",
       "line": 453,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 14,
@@ -195,28 +195,28 @@
       "file": "opencode_pipeline/ecc_parallel_worker.py",
       "line": 14,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 29,
       "file": "opencode_pipeline/ecc_parallel_worker.py",
       "line": 18,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 15,
       "file": "opencode_pipeline/ecc_parallel_worker.py",
       "line": 49,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 19,
       "file": "opencode_pipeline/ecc_parallel_worker.py",
       "line": 63,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 14,
@@ -307,7 +307,7 @@
       "file": "opencode_pipeline/pipeline.py",
       "line": 102,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "REWIRED"
     },
     {
       "column": 4,
@@ -328,7 +328,7 @@
       "file": "opencode_pipeline/pipeline.py",
       "line": 1422,
       "name": "run_task",
-      "status": "UNREACHABLE"
+      "status": "REWIRED"
     },
     {
       "column": 31,
@@ -377,70 +377,70 @@
       "file": "opencode_pipeline/startup_check.py",
       "line": 20,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 29,
       "file": "opencode_pipeline/startup_check.py",
       "line": 43,
       "name": "probe_model",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 13,
       "file": "opencode_pipeline/startup_check.py",
       "line": 141,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 26,
       "file": "opencode_pipeline/startup_check.py",
       "line": 153,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 15,
       "file": "opencode_pipeline/startup_check.py",
       "line": 156,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 7,
       "file": "opencode_pipeline/startup_check.py",
       "line": 306,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 19,
       "file": "opencode_pipeline/startup_check.py",
       "line": 308,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 17,
       "file": "opencode_pipeline/startup_check.py",
       "line": 351,
       "name": "probe_model",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 7,
       "file": "opencode_pipeline/startup_check.py",
       "line": 410,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 44,
       "file": "opencode_pipeline/startup_check.py",
       "line": 438,
       "name": "agent_runner",
-      "status": "UNREACHABLE"
+      "status": "DISABLED"
     },
     {
       "column": 14,
