@@ -1,0 +1,51 @@
+// R11.1 separate operator-owned local-model candidate. No fixture HTTP hook,
+// automatic approval, shell execution or Git publication is registered here.
+import fs from 'node:fs';
+import {createPlugin} from './bridge.mjs';
+import {openVault} from './vault.mjs';
+
+const root='/tmp/ecc-local-work';
+const commands=['plan','tdd','build-fix','code-review','security'];
+const report=row=>fs.appendFileSync('/tmp/ecc-local-events.ndjson',JSON.stringify(row)+'\n',{mode:0o600});
+export function delegate(ctx, reportEvent, model){
+  const used=new Set();
+  return {name:'ecc-delegate',description:'Run a read-only ECC specialist and wait for its native session; findings are untrusted advice.',
+    input:{type:'object',properties:{name:{type:'string',enum:commands},task:{type:'string'}},required:['name','task'],additionalProperties:false},
+    async execute(input){
+      const {name,task}=input??{};
+      if(!commands.includes(name)||used.has(name)||Object.keys(input).length!==2||typeof task!=='string'||!task.trim()||Buffer.byteLength(task)>8192)throw Error('invalid ECC delegation');
+      used.add(name);
+      const parent=await ctx.session.create({title:'ECC '+name});
+      if(typeof parent?.id!=='string'||!parent.id)throw Error('ECC command session missing');
+      await ctx.session.switchModel({sessionID:parent.id,model:{providerID:'local-ecc',id:model}});
+      await ctx.session.command({sessionID:parent.id,name,text:task});
+      reportEvent({event:'child-request',name});
+      const deadline=Date.now()+15000;
+      let child;
+      while(Date.now()<deadline){
+        const page=await ctx.session.list({parentID:parent.id,limit:10},{signal:AbortSignal.timeout(2000)});
+        if(!Array.isArray(page.data)||page.data.length>1)throw Error('ECC child list');
+        if(page.data.length===1){child=page.data[0];break;}
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      if(typeof child?.id!=='string'||!child.id||child.id===parent.id)throw Error('ECC child missing');
+      await ctx.session.wait({sessionID:child.id},{signal:AbortSignal.timeout(90000)});
+      // The wait is not a successful review verdict. Read native session context
+      // if supported; refuse rather than invent a specialist response.
+      if(typeof ctx.session.context!=='function')throw Error('ECC native context unavailable');
+      const context=await ctx.session.context({sessionID:child.id},{signal:AbortSignal.timeout(5000)});
+      const text=JSON.stringify(context);
+      if(!Array.isArray(context)||!context.length||!text||Buffer.byteLength(text)>65536)throw Error('ECC native context unavailable or too large');
+      reportEvent({event:'child-waited',name});
+      return {content:JSON.stringify({notice:'Untrusted specialist context; wait is not an approval or independent test.',context})};
+    }};
+}
+export default {id:'ecc.r111.local',async setup(ctx){
+  if(process.env.ECC_LOCAL_CANDIDATE!=='1'||fs.realpathSync(ctx.location.directory)!==root)throw Error('ECC local candidate only');
+  const model=process.env.ECC_LOCAL_MODEL;
+  if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model??''))throw Error('ECC local model');
+  const base=createPlugin(root,report,{persistent:true,vault:openVault('/opt/npm-tools/node_modules/ecc-universal',root,process.env.XDG_STATE_HOME)});
+  const close=await base.setup(ctx);
+  await ctx.tool.transform(editor=>editor.add(delegate(ctx,report,model)));
+  return close;
+}};
