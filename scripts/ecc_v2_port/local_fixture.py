@@ -66,11 +66,12 @@ class Fixture:
                 if (not call or call['function']['name'] != row['native']
                         or json.loads(call['function']['arguments']) != row['args'] or not isinstance(result, str)):
                     raise ValueError('fixture result correlation')
-                # Delegate's output must be genuine returned context, never a
-                # placeholder successful response from this provider.
+                # Delegate's output must contain the actual specialist response,
+                # not a placeholder or the entire session transcript.
                 if row['name'] == 'ecc-delegate':
                     parsed = json.loads(result)
-                    if not isinstance(parsed.get('context'), list) or not parsed['context']:
+                    if (set(parsed) != {'notice', 'advice'}
+                            or parsed['advice'] != 'R112_CHILD_DONE_' + row['args']['name']):
                         raise ValueError('fixture native context')
                 if row['name'] == 'changed-files' and 'app.py' not in result:
                     raise ValueError('fixture memory result')

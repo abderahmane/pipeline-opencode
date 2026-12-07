@@ -160,7 +160,7 @@ def test_receive_rejects_bad_evidence(monkeypatch, tmp_path, mode):
 
 def test_config_native_permissions():
     from scripts.ecc_v2_port import local_runner as runner
-    catalog = {'commands': {name: {'agent': agent, 'subagent': True} for name, agent in zip(runner.COMMANDS, runner.AGENTS, strict=True)},
+    catalog = {'commands': {name: {'agent': agent, 'subagent': True, 'template': 'Original $ARGUMENTS'} for name, agent in zip(runner.COMMANDS, runner.AGENTS, strict=True)},
                'agents': {agent: {'mode': 'subagent', 'permissions': [{'action': '*', 'resource': '*', 'effect': 'deny'},
                           {'action': 'read', 'resource': '*', 'effect': 'allow'}]} for agent in runner.AGENTS}}
     cfg = runner.config(catalog, 'coder:7b', '172.30.0.2', 8080, ['app.py'])
@@ -170,6 +170,12 @@ def test_config_native_permissions():
         'baseURL': 'http://172.30.0.2:8080/v1', 'encoding': 'none', 'headerTimeout': 900_000,
     }
     assert set(cfg['commands']) == set(runner.COMMANDS)
+    for name in runner.COMMANDS:
+        assert cfg['commands'][name]['template'].startswith(catalog['commands'][name]['template'])
+        assert '120 words' in cfg['commands'][name]['template']
+        assert cfg['commands'][name]['agent'] == catalog['commands'][name]['agent']
+        assert cfg['commands'][name]['subagent'] is True
+        assert catalog['commands'][name]['template'] == 'Original $ARGUMENTS'
     assert {r['resource'] for r in cfg['permissions'] if r['action'] == 'edit' and r['effect'] == 'allow'} == {'app.py', '/tmp/ecc-local-work/app.py'}
     assert not any(r['action'] in ('write', 'patch', 'shell') and r['effect'] == 'allow' for r in cfg['permissions'])
     assert cfg['agents']['planner']['permissions'] == catalog['agents']['planner']['permissions']

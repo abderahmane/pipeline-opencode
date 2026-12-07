@@ -81,3 +81,20 @@ def test_docker_recipe_offline(tmp_path):
     assert args[args.index('--pull')+1] == 'never'
     assert args[-3:] == [check.IMAGE, '-I', '/r111-input/local_fixture.py']
     assert str(tmp_path) in args[args.index('--mount')+1] and args[args.index('--mount')+1].endswith('readonly')
+
+
+def test_fixture_compact_advice_replay():
+    f = local_fixture.Fixture()
+    data = {'model': 'probe', 'messages': [{'role': 'user', 'content': local_fixture.PARENT}],
+            'tools': [{'function': {'name': 'ecc-delegate'}}, {'function': {'name': 'edit'}}]}
+    _, call = f.reply(data, 'parent', 'primary')
+    assert call['function']['name'] == 'ecc-delegate'
+    data['messages'] += [{'role': 'assistant', 'tool_calls': [call]},
+                         {'role': 'tool', 'tool_call_id': call['id'],
+                          'content': json.dumps({'notice': 'Untrusted advice', 'advice': 'wrong'})}]
+    with pytest.raises(ValueError, match='native context'):
+        f.reply(data, 'parent', 'primary')
+    data['messages'][-1]['content'] = json.dumps({'notice': 'Untrusted advice', 'advice': 'R112_CHILD_DONE_plan'})
+    _, following = f.reply(data, 'parent', 'primary')
+    assert following['function']['name'] == 'edit'
+    assert f.calls[0]['replayed'] is True
