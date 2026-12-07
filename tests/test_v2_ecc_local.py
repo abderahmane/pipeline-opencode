@@ -185,7 +185,7 @@ def test_config_native_permissions():
         runner.config(catalog, 'coder:7b', '172.30.0.2', 8080, ['*.py'])
 
 
-@pytest.mark.parametrize('seconds', [30, 1800, 3600])
+@pytest.mark.parametrize('seconds', [30, 1800, 3600, 7200])
 def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path, seconds):
     source = tmp_path / 'source'
     source.mkdir()
@@ -242,7 +242,7 @@ def test_receive_redacted_native_error(monkeypatch, tmp_path):
         run_stream(monkeypatch, tmp_path, b'R111_ERROR filesystem\n', 1)
 
 
-@pytest.mark.parametrize('seconds', [0, -1, 3601, True, 1.5])
+@pytest.mark.parametrize('seconds', [0, -1, 7201, True, 1.5])
 def test_direct_preflight_rejects_invalid_native_budget(seconds):
     opts = argparse.Namespace(model='coder:7b', provider_port=8000,
                               seconds=seconds, test_timeout=120)
@@ -252,6 +252,6 @@ def test_direct_preflight_rejects_invalid_native_budget(seconds):
 
 def test_native_budget_does_not_expand_test_timeout():
     opts = argparse.Namespace(model='coder:7b', provider_port=8000,
-                              seconds=3600, test_timeout=301)
+                              seconds=7200, test_timeout=301)
     with pytest.raises(ValueError, match='local-provider-limits'):
         local.preflight(opts)

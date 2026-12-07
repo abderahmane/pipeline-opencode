@@ -35,7 +35,7 @@ from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit per-attempt ceiling for slow local CPU inference; default stays 180.
-MAX_NATIVE_SECONDS = 3600
+MAX_NATIVE_SECONDS = 7200
 MAX_LINE = 4 * ((MAX_ARCHIVE + 2) // 3) + 32
 NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete'})
 
