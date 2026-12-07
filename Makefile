@@ -311,3 +311,8 @@ opencode-v2-capture:
 .PHONY: opencode-v2-r10-test
 opencode-v2-r10-test:
 	python3 -m pytest -q tests/test_v2_r10*.py
+
+# Local ECC V1/V2 compatibility observations (no build, network or model calls).
+.PHONY: opencode-v2-ecc-check
+opencode-v2-ecc-check:
+	python3 scripts/v2_ecc_mac_probe.py --v1-image "$(IMAGE)" --export-ecc

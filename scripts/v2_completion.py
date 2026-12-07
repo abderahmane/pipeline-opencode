@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree.ElementTree import ParseError
 
-from scripts.v2_boundary_probes import network_verdict
+from scripts.v2_boundary_probes import network_report_verdict
 from scripts.v2_build_proof import validate as build_valid
 from scripts.v2_offline_qualification import PINNED, junit_counts
 from scripts.v2_pack_review import PLAN_KEYS, review
@@ -83,8 +83,7 @@ def inspect_available(root: Path) -> dict[str, Any]:
             'Q6_private_tcp_udp': (network.get('schema') == 'v2-private-network-pair/1'
                 and network.get('status') == 'PASS' and all(network[k].get('protocol') == k
                     and network[k].get('status') == 'PASS' and not network[k].get('cleanup_failed')
-                    and network_verdict(network[k]['positive'], network[k]['negative'],
-                                        network[k]['witness_ip'], network[k]['witness_hits']) == 'PASS'
+                    and network_report_verdict(network[k]) == 'PASS'
                     for k in ('tcp', 'udp'))),
             'Q5_Q7_local_fault_inventory': (faults.get('status') == 'PASS'
                 and [(r['case'], r.get('phase')) for r in cases] == expected

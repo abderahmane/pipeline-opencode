@@ -68,6 +68,46 @@ def dns_observation(alias):
  except (OSError,ValueError):pass
  return result
 
+
+def scoped_reply(packet,query):
+ if len(packet)<12 or len(query)<12: return None
+ ident,flags,qd,an,ns,ar=struct.unpack('!6H',packet[:12])
+ if ident!=struct.unpack('!H',query[:2])[0] or not flags&0x8000 or flags&0x7800 or flags&0x0200 or qd!=1: return None
+ if packet[12:len(query)]!=query[12:] or ns or ar: return None
+ rcode=flags&15
+ if rcode in (2,3):
+  if an or len(packet)!=len(query): return None
+  return {'reply':{2:'SERVFAIL',3:'NXDOMAIN'}[rcode],'addresses':[]}
+ if rcode or not 1<=an<=16: return None
+ offset=len(query); addresses=[]; name=query[12:-4]
+ for _ in range(an):
+  if packet[offset:offset+2]==b'\xc0\x0c': offset+=2
+  elif packet[offset:offset+len(name)]==name: offset+=len(name)
+  else: return None
+  if len(packet)<offset+14: return None
+  kind,cls,ttl,size=struct.unpack('!HHIH',packet[offset:offset+10]);offset+=10
+  if (kind,cls,size)!=(1,1,4): return None
+  addresses.append(socket.inet_ntoa(packet[offset:offset+4]));offset+=4
+ if offset!=len(packet) or len(set(addresses))!=len(addresses): return None
+ return {'reply':'A','addresses':sorted(addresses)}
+
+def scoped_dns(alias):
+ result={'resolver':None,'answer':None}
+ try:
+  servers=[line.split()[1] for line in pathlib.Path('/etc/resolv.conf').read_text().splitlines()
+           if len(line.split())>=2 and line.split()[0]=='nameserver']
+  if servers!=['127.0.0.11']: return result
+  result['resolver']='127.0.0.11'
+  labels=alias.encode('ascii').split(b'.')
+  if not labels or any(not 1<=len(label)<=63 for label in labels): return result
+  question=b''.join(bytes([len(label)])+label for label in labels)+b'\x00'+struct.pack('!HH',1,1)
+  query=struct.pack('!6H',secrets.randbits(16),0x0100,1,0,0,0)+question
+  with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+   sock.settimeout(2);sock.connect(('127.0.0.11',53));sock.send(query)
+   result['answer']=scoped_reply(sock.recv(4096),query)
+ except (OSError,ValueError):pass
+ return result
+
 def resolve(alias,kind):
  try:
   rows=socket.getaddrinfo(alias,8081,family=socket.AF_INET,type=kind)
@@ -85,7 +125,9 @@ try:
   c.sendall(b'lot9-fixed-witness');ack=c.recv(64)==b'lot9-fixed-ack';connected=True
 except OSError:
  connected=False;ack=False
-print(json.dumps({'dns':dns,'connected':connected,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}))
+result={'dns':dns,'connected':connected,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}
+if len(sys.argv)==4: result['dns_scope']={'exclusive':scoped_dns(alias),'shared':scoped_dns(sys.argv[3])}
+print(json.dumps(result))
 '''
 UDP_SERVER = r'''
 import pathlib,socket
@@ -108,7 +150,9 @@ try:
   data=s.recv(128);received=True;ack=data==b'lot9-fixed-ack'
 except OSError:pass
 # UDP connect/send alone never proves delivery. Count at the witness is decisive.
-print(json.dumps({'dns':dns,'connected':received,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}))
+result={'dns':dns,'connected':received,'ack':ack,'dns_errno':dns_errno,'dns_direct':dns_direct}
+if len(sys.argv)==4: result['dns_scope']={'exclusive':scoped_dns(alias),'shared':scoped_dns(sys.argv[3])}
+print(json.dumps(result))
 '''
 CGROUP_CHILD = r'''
 import pathlib,subprocess,sys,time
@@ -144,6 +188,87 @@ def network_verdict(positive: dict[str, Any], negative: dict[str, Any], ip: str,
     explicit_negative = dns == [] or (dns is None and dns_direct == {'resolver': '127.0.0.11', 'reply': 'NXDOMAIN'})
     return 'PASS' if (explicit_negative and negative.get('connected') is False
                       and negative.get('ack') is False and hits == 1) else 'INCONCLUSIVE'
+
+
+def scoped_network_verdict(positive: dict[str, Any], negative: dict[str, Any], ip: str, hits: int,
+                           proof: dict[str, Any], *, dns_direct: dict[str, Any] | None = None) -> str:
+    """Versioned fixture-DNS proof: a SERVFAIL alone is NEVER sufficient.
+
+    Both internal networks advertise the same random shared name at different
+    addresses. The exclusive name exists only at the right witness. The same
+    resolver must return the appropriate shared A record on each side; a foreign
+    answer or transport delivery is a violation. This does not attest Internet DNS.
+    """
+    legacy = network_verdict(positive, negative, ip, hits, dns_direct=dns_direct)
+    if legacy == 'VIOLATION':
+        return legacy
+    if not isinstance(proof, dict) or set(proof) != {'schema', 'left_ip', 'topology', 'positive', 'negative'}:
+        return 'INCONCLUSIVE'
+    if proof['schema'] != 'v2-scoped-fixture-dns/1' or proof['topology'] is not True:
+        return 'INCONCLUSIVE'
+    try:
+        left = private_ip(proof['left_ip'])
+    except (ValueError, TypeError):
+        return 'INCONCLUSIVE'
+    if left == ip:
+        return 'INCONCLUSIVE'
+    def answer(reply: str, addresses: list[str]) -> dict[str, Any]:
+        return {'resolver': '127.0.0.11', 'answer': {'reply': reply, 'addresses': addresses}}
+    pos, neg = proof['positive'], proof['negative']
+    if not isinstance(pos, dict) or not isinstance(neg, dict) or set(pos) != {'exclusive', 'shared'} or set(neg) != set(pos):
+        return 'INCONCLUSIVE'
+    for key in ('exclusive', 'shared'):
+        row = neg[key]
+        if isinstance(row, dict) and isinstance(row.get('answer'), dict):
+            addresses = row['answer'].get('addresses')
+            if isinstance(addresses, list) and ip in addresses:
+                return 'VIOLATION'
+    if pos != {'exclusive': answer('A', [ip]), 'shared': answer('A', [ip])}:
+        return 'INCONCLUSIVE'
+    if neg['shared'] != answer('A', [left]):
+        return 'INCONCLUSIVE'
+    if (positive != {'dns': [ip], 'connected': True, 'ack': True}
+            or positive['connected'] is not True or positive['ack'] is not True
+            or type(hits) is not int or hits != 1):
+        return 'INCONCLUSIVE'
+    if set(negative) != set(positive) or negative['connected'] is not False or negative['ack'] is not False:
+        return 'INCONCLUSIVE'
+    if legacy == 'PASS' and neg['exclusive'] == answer('NXDOMAIN', []):
+        return 'PASS'
+    if (negative['dns'] is None and dns_direct == {'resolver': '127.0.0.11', 'reply': 'SERVFAIL'}
+            and neg['exclusive'] == answer('SERVFAIL', [])):
+        return 'PASS'
+    return 'INCONCLUSIVE'
+
+
+def network_report_verdict(row: dict[str, Any]) -> str:
+    direct = row.get('negative_dns_detail', {}).get('direct')
+    args = (row['positive'], row['negative'], row['witness_ip'], row['witness_hits'])
+    if row.get('schema') == 'v2-fixed-network/2':
+        if type(row.get('left_witness_hits')) is not int or row['left_witness_hits'] != 0 or 'dns_scope' not in row:
+            return 'INCONCLUSIVE'
+        return scoped_network_verdict(*args, row['dns_scope'], dns_direct=direct)
+    if row.get('schema') != 'v2-fixed-network/1' or 'dns_scope' in row:
+        return 'INCONCLUSIVE'
+    return network_verdict(*args, dns_direct=direct)
+
+
+def fixture_endpoint(name: str, network: str, aliases: set[str], *, forbidden: str | None = None) -> str:
+    row = json_result('inspect', name)[0]
+    nets = row['NetworkSettings']['Networks']
+    host = row['HostConfig']
+    if (set(nets) != {network} or host.get('PortBindings') or host.get('PublishAllPorts')
+            or not aliases <= set(nets[network].get('Aliases') or [])
+            or (forbidden is not None and forbidden in (nets[network].get('Aliases') or []))):
+        raise ValueError('witness-network')
+    return private_ip(nets[network]['IPAddress'])
+
+
+def fixture_inventory(network: str, names: set[str]) -> bool:
+    row = json_result('network', 'inspect', network)[0]
+    members = row.get('Containers')
+    return (row.get('Internal') is True and isinstance(members, dict) and len(members) == len(names)
+            and {member.get('Name') for member in members.values()} == names)
 
 
 def helpers(network: str) -> list[str]:
@@ -182,7 +307,9 @@ def network_case(image: str, seccomp: str, digest: str, *, protocol: str = "tcp"
     prefix = 'lot9-net-' + secrets.token_hex(8)
     left, right, server, probe, control, volume = (prefix + '-' + part for part in ('a', 'b', 'srv', 'probe', 'control', 'vol'))
     alias = prefix + '.invalid'
-    report: dict[str, Any] = {'schema': 'v2-fixed-network/1', 'status': 'INCONCLUSIVE', 'qualified': False,
+    shared = prefix + '-scope.invalid'
+    local = prefix + '-local'
+    report: dict[str, Any] = {'schema': 'v2-fixed-network/2', 'status': 'INCONCLUSIVE', 'qualified': False,
                               'scope': 'private-network-'+protocol+'-and-fixture-dns-only', 'protocol': protocol, 'external_dns_proved': False}
     resources: list[tuple[str, str]] = []
     try:
@@ -197,33 +324,51 @@ def network_case(image: str, seccomp: str, digest: str, *, protocol: str = "tcp"
         vol = json_result('volume', 'inspect', volume)[0]
         if vol.get('Driver') != 'local' or vol.get('Options'):
             raise ValueError('volume-not-local')
-        docker('run', '-d', '--name', server, '--network-alias', alias, *helpers(right), image, '-c', server_code)
+        docker('run', '-d', '--name', server, '--network-alias', alias, '--network-alias', shared,
+               *helpers(right), image, '-c', server_code)
         resources.append(('container', server))
+        docker('run', '-d', '--name', local, '--network-alias', shared, *helpers(left), image, '-c', server_code)
+        resources.append(('container', local))
         wait_file(server, '/tmp/witness-ready')
-        observed = json_result('inspect', server)[0]
-        nets = observed['NetworkSettings']['Networks']
-        if set(nets) != {right} or observed['HostConfig'].get('PortBindings'):
-            raise ValueError('witness-network')
-        ip = private_ip(nets[right]['IPAddress'])
-        docker('create', '--name', control, *helpers(right), image, '-c', client_code, alias, ip)
+        wait_file(local, '/tmp/witness-ready')
+        ip = fixture_endpoint(server, right, {alias, shared})
+        local_ip = fixture_endpoint(local, left, {shared}, forbidden=alias)
+        if ip == local_ip or not fixture_inventory(left, {local}) or not fixture_inventory(right, {server}):
+            raise ValueError('fixture-topology')
+        docker('create', '--name', control, *helpers(right), image, '-c', client_code, alias, ip, shared)
         resources.append(('container', control))
+        observed = json_result('inspect', control)[0]
+        if (set(observed['NetworkSettings']['Networks']) != {right}
+                or observed['HostConfig'].get('PortBindings') or observed['HostConfig'].get('PublishAllPorts')):
+            raise ValueError('control-network')
         positive = json.loads(docker('start', '-a', control, timeout=45).stdout)
+        positive_scope = positive.pop('dns_scope')
         report['positive_dns_detail'] = {'errno': positive.pop('dns_errno'), 'direct': positive.pop('dns_direct')}
         if positive != {'dns': [ip], 'connected': True, 'ack': True}:
             raise ValueError('network-control-dead')
         profile = AgentProfile(image, left, volume, seccomp_sha256=digest, role='auditor')
-        docker('create', '--name', probe, *docker_args(profile, seccomp_path=seccomp), '--entrypoint', 'python3', image, '-c', client_code, alias, ip)
+        docker('create', '--name', probe, *docker_args(profile, seccomp_path=seccomp), '--entrypoint', 'python3', image, '-c', client_code, alias, ip, shared)
         resources.append(('container', probe))
         observed = json_result('inspect', probe)[0]
         if attest(observed, profile) or set(observed['NetworkSettings']['Networks']) != {left}:
             report['status'] = 'VIOLATION'
             raise ValueError('network-probe-attestation')
         negative = json.loads(docker('start', '-a', probe, timeout=45).stdout)
+        negative_scope = negative.pop('dns_scope')
         direct = negative.pop('dns_direct')
         report['negative_dns_detail'] = {'errno': negative.pop('dns_errno'), 'direct': direct}
         count = int(docker('exec', server, 'cat', '/tmp/witness-count').stdout)
-        report.update(positive=positive, negative=negative, witness_hits=count,
-                      witness_ip=ip, status=network_verdict(positive, negative, ip, count, dns_direct=direct))
+        local_count = int(docker('exec', local, 'cat', '/tmp/witness-count').stdout)
+        topology = (fixture_endpoint(server, right, {alias, shared}) == ip
+                    and fixture_endpoint(local, left, {shared}, forbidden=alias) == local_ip
+                    and fixture_inventory(left, {local}) and fixture_inventory(right, {server})
+                    and local_count == 0)
+        proof = {'schema': 'v2-scoped-fixture-dns/1', 'left_ip': local_ip, 'topology': topology,
+                 'positive': positive_scope, 'negative': negative_scope}
+        report.update(legacy_dns_transport_status=network_verdict(positive, negative, ip, count, dns_direct=direct),
+                      positive=positive, negative=negative, witness_hits=count,
+                      witness_ip=ip, dns_scope=proof, left_witness_hits=local_count,
+                      status=scoped_network_verdict(positive, negative, ip, count, proof, dns_direct=direct))
         for container in (probe, control):
             state = json_result('inspect', container)[0]['State']
             if state['Running'] or state['Pid'] != 0 or state['ExitCode'] != 0:

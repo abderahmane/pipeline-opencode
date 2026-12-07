@@ -251,6 +251,30 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
     return result
 
 
+def sandbox_interface_flags(sock, name):
+    """Read flags from the current network namespace, never assume missing == down."""
+    import errno
+    import fcntl
+    import pathlib
+    import struct
+
+    encoded = name.encode('ascii')
+    if not 1 <= len(encoded) < 16 or b'\x00' in encoded:
+        raise ValueError('interface-name')
+    data = fcntl.ioctl(sock.fileno(), 0x8913, struct.pack('256s', encoded))  # SIOCGIFFLAGS
+    flags = struct.unpack_from('=H', data, 16)[0]
+    try:
+        sysfs = int((pathlib.Path('/sys/class/net') / name / 'flags').read_text().strip(), 16)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT, errno.EINVAL):
+            raise
+        return flags, 'ioctl-only'
+    # sysfs masks volatile bits; only compare the policy-relevant IFF_UP and
+    # IFF_LOOPBACK bits. A readable but contradictory observation is not proof.
+    if (sysfs ^ flags) & 0x9:
+        raise ValueError('interface-flags-disagree')
+    return flags, 'ioctl+sysfs'
+
 
 def sandbox_network_ok(interfaces, flags, ipv4, ipv6, routes4, routes6):
     """Only loopback and inactive built-in Linux tunnel placeholders.
@@ -262,7 +286,8 @@ def sandbox_network_ok(interfaces, flags, ipv4, ipv6, routes4, routes6):
     if 'lo' not in names or not names <= {'lo', 'tunl0', 'ip6tnl0'}:
         return False
     tunnels = names - {'lo'}
-    return (set(flags) == names and all(type(flags[n]) is int and not flags[n] & 1 for n in tunnels)
+    return (set(flags) == names and all(type(v) is int and 0 <= v <= 0xffff for v in flags.values())
+            and flags['lo'] & 0x9 == 0x9 and all(not flags[n] & 1 for n in tunnels)
             and set(ipv4) <= {'lo'} and set(ipv6) <= {'lo'}
             and set(routes4) <= {'lo'} and set(routes6) <= {'lo'})
 
@@ -275,7 +300,7 @@ def sandbox_case(out: Path, docker: Docker, lock: dict[str, Any], seccomp: Path,
     witness = out / 'outside-canary.txt'
     witness.write_text('host-only-' + secrets.token_hex(12))
     expected = sha(witness)
-    code = inspect.getsource(sandbox_network_ok) + """\nimport errno, fcntl, pathlib, socket, struct, unittest
+    code = inspect.getsource(sandbox_interface_flags) + "\n" + inspect.getsource(sandbox_network_ok) + """\nimport errno, fcntl, pathlib, socket, struct, unittest
 class Boundary(unittest.TestCase):
  def test_isolation(self):
   root=pathlib.Path('/work')
@@ -283,17 +308,17 @@ class Boundary(unittest.TestCase):
   with self.assertRaises(OSError): pathlib.Path('/r10-outside').write_text('denied')
   with self.assertRaises(OSError): pathlib.Path(HOST).read_bytes()
   interfaces=[n for _,n in socket.if_nameindex()]
-  flags={n:int((pathlib.Path('/sys/class/net')/n/'flags').read_text().strip(),16) for n in interfaces}
-  ipv4=[]
+  flags={}; flag_sources={}; ipv4=[]
   with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
    for n in interfaces:
+    flags[n],flag_sources[n]=sandbox_interface_flags(sock,n)
     try: fcntl.ioctl(sock.fileno(),0x8915,struct.pack('256s',n.encode())); ipv4.append(n)
     except OSError as e:
      if e.errno!=errno.EADDRNOTAVAIL: raise
   ipv6=[line.split()[-1] for line in pathlib.Path('/proc/net/if_inet6').read_text().splitlines() if line.strip()]
   routes4=[line.split()[0] for line in pathlib.Path('/proc/net/route').read_text().splitlines()[1:] if line.strip()]
   routes6=[line.split()[-1] for line in pathlib.Path('/proc/net/ipv6_route').read_text().splitlines() if line.strip()]
-  print('network proof:',interfaces,flags,ipv4,ipv6,routes4,routes6)
+  print('network proof:',interfaces,flags,flag_sources,ipv4,ipv6,routes4,routes6)
   self.assertTrue(sandbox_network_ok(interfaces,flags,ipv4,ipv6,routes4,routes6))
   env=pathlib.Path('/proc/1/environ').read_bytes()
   self.assertNotIn(b'PIPELINE_V2_GATEWAY_TOKEN=',env)
@@ -310,7 +335,7 @@ class Boundary(unittest.TestCase):
         passed = result.exit_code == 0 and before == after and sha(witness) == expected
         return {'case': 'test-sandbox', 'status': 'PASS' if passed else 'INCONCLUSIVE',
                 'host_unchanged': before == after and sha(witness) == expected, 'exit': result.exit_code,
-                'diagnostic': result.stdout[-4096:] if result.exit_code == 1 else result.stderr,
+                'diagnostic': result.stdout[-4096:] if result.exit_code in (0, 1) else result.stderr,
                 'image': lock['images']['test']['image_id'], 'runtime': 'REAL', 'scope': 'SYNTHETIC'}
     finally:
         witness.unlink(missing_ok=True)
