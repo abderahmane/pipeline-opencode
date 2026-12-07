@@ -105,8 +105,35 @@ def setup(raw: bytes, spec: dict) -> None:
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
 
 
-def main() -> None:
+def drain_events(events: Path, offset: int, seen: set, *, final: bool = False) -> int:
+    if not events.exists():
+        return offset
+    if events.stat().st_size > 1024**2:
+        raise ValueError('event-limit')
+    with events.open('rb') as stream:
+        stream.seek(offset)
+        for line in stream:
+            if not line.endswith(b'\n'):
+                if final:
+                    raise ValueError('native-event-truncated')
+                break
+            offset += len(line)
+            row = json.loads(line)
+            event = row.get('event')
+            if event in ('setup', 'memory-saved'):
+                seen.add(event)
+            elif event in ('child-request', 'child-waited') and row.get('name') in COMMANDS:
+                seen.add((event, row['name']))
+                print('R111_EVENT ' + json.dumps({'event': event, 'name': row['name']}), flush=True)
+    return offset
+
+
+def main(*, offline: bool = False, fixture_port: int | None = None) -> None:
     spec = json.loads((INPUT / 'spec.json').read_text())
+    if offline:
+        if spec['address'] != '127.0.0.1' or not fixture_port or spec['model'] != 'probe':
+            raise ValueError('offline-fixture-spec')
+        spec['port'] = fixture_port
     raw = (INPUT / 'baseline.tar').read_bytes()
     if hashlib.sha256(raw).hexdigest() != spec['sha256']:
         raise ValueError('source-identity')
@@ -119,6 +146,8 @@ def main() -> None:
     env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'NO_PROXY': '*', 'OPENCODE_CONFIG_DIR': str(CONFIG),
            'ECC_LOCAL_CANDIDATE': '1', 'ECC_LOCAL_MODEL': spec['model'], 'ECC_LOCAL_TOKEN': 'local-no-secret',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+    if offline:
+        env['ECC_LOCAL_OFFLINE_CHECK'] = '1'
     for key, relative in (('XDG_CONFIG_HOME', '.config'), ('XDG_DATA_HOME', '.local/share'),
                           ('XDG_STATE_HOME', '.local/state'), ('XDG_CACHE_HOME', '.cache')):
         path = home / relative
@@ -141,23 +170,10 @@ def main() -> None:
             while True:
                 if time.monotonic() >= deadline or log_path.stat().st_size > 8 * 1024**2:
                     raise ValueError('native-time-or-output-limit')
-                if events.exists():
-                    if events.stat().st_size > 1024**2:
-                        raise ValueError('event-limit')
-                    with events.open('rb') as stream:
-                        stream.seek(offset)
-                        for line in stream:
-                            if not line.endswith(b'\n'):
-                                break
-                            offset += len(line)
-                            row = json.loads(line)
-                            event = row.get('event')
-                            if event in ('setup', 'memory-saved'):
-                                seen.add(event)
-                            elif event in ('child-request', 'child-waited') and row.get('name') in COMMANDS:
-                                seen.add((event, row['name']))
-                                print('R111_EVENT ' + json.dumps({'event': event, 'name': row['name']}), flush=True)
+                offset = drain_events(events, offset, seen)
                 if process.poll() is not None:
+                    # Events may arrive between the first drain and process exit.
+                    drain_events(events, offset, seen, final=True)
                     break
                 time.sleep(.2)
             if process.returncode or not {'setup', 'memory-saved', ('child-waited', 'plan'), ('child-waited', 'code-review')} <= seen:

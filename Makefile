@@ -322,3 +322,13 @@ opencode-v2-ecc-check:
 .PHONY: ecc-pipeline-v2
 ecc-pipeline-v2:
 	python3 -m scripts.v2_ecc_joint_mac run
+
+# R11.2 : point d'entrée opérateur V2 (le Compose historique V1 reste distinct).
+# PIPELINE_ARGS doit être fourni explicitement ; aucun appel implicite.
+PIPELINE_ARGS ?= --help
+.PHONY: pipeline ecc-local-check
+pipeline:
+	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
+
+ecc-local-check:
+	python3 -m scripts.v2_ecc_local_check

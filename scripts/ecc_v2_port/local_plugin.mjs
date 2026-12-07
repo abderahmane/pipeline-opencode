@@ -7,7 +7,7 @@ import {openVault} from './vault.mjs';
 const root='/tmp/ecc-local-work';
 const commands=['plan','tdd','build-fix','code-review','security'];
 const report=row=>fs.appendFileSync('/tmp/ecc-local-events.ndjson',JSON.stringify(row)+'\n',{mode:0o600});
-export function delegate(ctx, reportEvent, model){
+export function delegate(ctx, reportEvent, model, offline=false){
   const used=new Set();
   return {name:'ecc-delegate',description:'Run a read-only ECC specialist and wait for its native session; findings are untrusted advice.',
     input:{type:'object',properties:{name:{type:'string',enum:commands},task:{type:'string'}},required:['name','task'],additionalProperties:false},
@@ -36,6 +36,7 @@ export function delegate(ctx, reportEvent, model){
       const context=await ctx.session.context({sessionID:child.id},{signal:AbortSignal.timeout(5000)});
       const text=JSON.stringify(context);
       if(!Array.isArray(context)||!context.length||!text||Buffer.byteLength(text)>65536)throw Error('ECC native context unavailable or too large');
+      if(offline)reportEvent({event:'fixture-child',name,childID:child.id});
       reportEvent({event:'child-waited',name});
       return {content:JSON.stringify({notice:'Untrusted specialist context; wait is not an approval or independent test.',context})};
     }};
@@ -46,6 +47,15 @@ export default {id:'ecc.r111.local',async setup(ctx){
   if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model??''))throw Error('ECC local model');
   const base=createPlugin(root,report,{persistent:true,vault:openVault('/opt/npm-tools/node_modules/ecc-universal',root,process.env.XDG_STATE_HOME)});
   const close=await base.setup(ctx);
-  await ctx.tool.transform(editor=>editor.add(delegate(ctx,report,model)));
+  // Only the fixed, loopback-only R11.2 check asks for request correlation.
+  // The ordinary local-provider path never adds fixture headers.
+  if(process.env.ECC_LOCAL_OFFLINE_CHECK==='1'){
+    await ctx.session.hook('http.request',e=>{
+      if(new URL(e.request.url).hostname!=='127.0.0.1')throw Error('offline fixture endpoint');
+      e.request.headers.set('x-ecc-fixture-session',e.sessionID);
+      e.request.headers.set('x-ecc-fixture-kind',e.kind);
+    });
+  }
+  await ctx.tool.transform(editor=>editor.add(delegate(ctx,report,model,process.env.ECC_LOCAL_OFFLINE_CHECK==='1')));
   return close;
 }};
