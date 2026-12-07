@@ -164,7 +164,8 @@ def test_issue_run_no_authorization_no_io(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('publish_flag', [False, True])
-def test_issue_run_reads_pinned_issue_and_requires_publish_flag(tmp_path, monkeypatch, publish_flag):
+@pytest.mark.parametrize('ecc_context', [None, {'mode':'advisory_only_not_native_plugin','command':'plan'}])
+def test_issue_run_reads_pinned_issue_and_requires_publish_flag(tmp_path, monkeypatch, publish_flag, ecc_context):
     source = tmp_path/'source'
     source.mkdir()
     out = tmp_path/'out'
@@ -173,10 +174,11 @@ def test_issue_run_reads_pinned_issue_and_requires_publish_flag(tmp_path, monkey
     monkeypatch.setattr(pub, 'private_key', lambda *a: 'dummy-token')
     def run(source, commit, out, task, *args, **kwargs):
         assert json.loads(task)['issue']['iid'] == 7 and commit == 'a'*40
+        assert json.loads(task).get('ecc_guidance') == ecc_context
         return {'status':'PASS', 'published':False}
     monkeypatch.setattr(pub, 'run', run)
     monkeypatch.setattr(pub, 'publish_draft', lambda *a: {'status':'PASS', 'published':True})
     result = pub.issue_run(source, 'a'*40, out, ('app.py',), tmp_path/'lock', tmp_path/'seccomp', tmp_path/'scanner', 'a'*64,
                            base='https://gitlab.example', project='team/code', target='main', issue_project='team/tasks', iid=7,
-                           authors=('trusted',), gitlab_key=tmp_path/'gitlab', publish=publish_flag, authorized=True, key_file=tmp_path/'key', model='x', egress='net')
+                           authors=('trusted',), gitlab_key=tmp_path/'gitlab', publish=publish_flag, authorized=True, key_file=tmp_path/'key', model='x', egress='net', ecc_guidance=ecc_context)
     assert result['published'] is publish_flag

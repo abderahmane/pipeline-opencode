@@ -1,0 +1,5 @@
+{
+  "scripts/lib/memory-vault.js": "83461fea071d2a96ca29a9e9767df770a0363b98721e3eebd2b371ddc48453ab",
+  "scripts/lib/memory-vault-format.js": "a5589f0cd0fd8a414436775e74243c39b068c86ddc99a4732d71ee54409a50c2",
+  "scripts/lib/path-safety.js": "542126cf47247161dd26713a1f33d34af2881db46435ac8ecef76a8be31c062c"
+}

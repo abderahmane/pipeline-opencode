@@ -26,6 +26,8 @@ def main() -> int:
             s.add_argument('--model', required=True)
             s.add_argument('--egress-network', required=True)
             s.add_argument('--authorize-real-provider', action='store_true')
+            s.add_argument('--ecc-command', help='Optional verified ECC recipe; advisory only, not native plugin')
+            s.add_argument('--ecc-source', type=Path, help='Original ecc-source.zip, required with --ecc-command')
             s.add_argument('--max-calls', type=int, default=12)
             s.add_argument('--seconds', type=int, default=180)
         if action == 'issue-run':
@@ -46,11 +48,23 @@ def main() -> int:
             s.add_argument('--seccomp', type=Path, required=True)
             s.add_argument('--timeout', type=int, default=120)
     a = p.parse_args()
+    ecc = None
+    if a.action in ('run', 'issue-run'):
+        if bool(a.ecc_command) != bool(a.ecc_source):
+            p.error('--ecc-command and --ecc-source must be supplied together')
+        if a.ecc_command:
+            if not a.authorize_real_provider:
+                p.error('real provider authorization required')
+            from scripts.ecc_v2_port.real_guidance import guidance
+            ecc = guidance(a.ecc_source, a.ecc_command)
     if a.action == 'prepare':
         result = prepare(a.source.absolute(), a.commit, a.out.absolute(), a.scanner.absolute(), a.scanner_sha256)
     elif a.action == 'run':
         from opencode_pipeline.v2_real_flow import run
-        result = run(a.source.absolute(), a.commit, a.out.absolute(), a.task_file.read_text(), tuple(a.allow),
+        task = a.task_file.read_text()
+        if ecc is not None:
+            task = json.dumps({'task': task, 'ecc_guidance': ecc}, ensure_ascii=False)
+        result = run(a.source.absolute(), a.commit, a.out.absolute(), task, tuple(a.allow),
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout)
@@ -62,7 +76,7 @@ def main() -> int:
                            iid=a.issue, authors=tuple(a.allowed_author), gitlab_key=a.gitlab_key_file.absolute(),
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
-                           max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout)
+                           max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc)
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,

@@ -153,7 +153,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               seccomp: Path, scanner: Path, scanner_sha: str, *, base: str, project: str,
               target: str, issue_project: str, iid: int, authors: tuple[str, ...], gitlab_key: Path,
               publish: bool, authorized: bool, key_file: Path, model: str, egress: str,
-              max_calls: int = 12, seconds: int = 180, test_timeout: int = 120) -> dict[str, Any]:
+              max_calls: int = 12, seconds: int = 180, test_timeout: int = 120,
+              ecc_guidance: dict[str, str] | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -170,7 +171,10 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     issue = issue_snapshot(api, issue_project, iid, authors)
     if branch_commit(api, project, target) != commit:
         raise ValueError('real-publish-target-moved')
-    task = json.dumps({'issue': issue, 'instruction': 'Implement the requested change within the explicitly admitted files.'}, ensure_ascii=False)
+    task_data: dict[str, Any] = {'issue': issue, 'instruction': 'Implement the requested change within the explicitly admitted files.'}
+    if ecc_guidance is not None:
+        task_data['ecc_guidance'] = ecc_guidance
+    task = json.dumps(task_data, ensure_ascii=False)
     if token in task:
         raise ValueError('real-issue-credential-in-task')
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
