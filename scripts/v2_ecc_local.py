@@ -237,17 +237,25 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
     return target
 
 
-def run_local(a: argparse.Namespace) -> dict[str, Any]:
-    if (not a.authorize_local_provider or not MODEL.fullmatch(a.model) or not 1 <= a.provider_port <= 65535
+def preflight(a: argparse.Namespace) -> tuple[str, Path, Path, Path, Path, Path, tuple[str, ...], Docker, Path]:
+    """Read-only admission checks shared by the operator and the actual run."""
+    if (not MODEL.fullmatch(a.model) or not 1 <= a.provider_port <= 65535
             or not 1 <= a.seconds <= 300 or not 1 <= a.test_timeout <= 300):
-        raise ValueError('local-provider-authorization-or-limits')
+        raise ValueError('local-provider-limits')
+    if a.task_file.stat().st_size > 32000:
+        raise ValueError('task-size')
     task = a.task_file.read_text()
     if not task.strip() or len(task.encode()) > 32000:
         raise ValueError('task-size')
     source, out, lock, seccomp, scanner = (getattr(a, k).resolve() for k in ('source', 'out', 'lock', 'seccomp', 'scanner'))
-    allowed = tuple(a.allow)
+    monitor = a.monitor_directory.absolute()
     if out.exists() or out == source or source in out.parents:
         raise ValueError('fresh-output-outside-source-required')
+    if (monitor != monitor.resolve() or monitor.exists() or not monitor.parent.is_dir()
+            or not out.parent.is_dir() or source in monitor.parents or monitor == source
+            or out in monitor.parents or monitor == out or monitor in out.parents):
+        raise ValueError('fresh-separate-monitor-required')
+    allowed = tuple(a.allow)
     scope(inventory(source, a.commit), allowed)
     admission = load_lock(lock, seccomp, scanner, a.scanner_sha256)
     docker = Docker()
@@ -256,9 +264,13 @@ def run_local(a: argparse.Namespace) -> dict[str, Any]:
     docker.image(IMAGE)
     endpoint(docker, a.network, a.provider)
     scan_output(task.encode(), scanner, a.scanner_sha256)
-    monitor = a.monitor_directory.absolute()
-    if source in monitor.parents or monitor == source or out in monitor.parents or monitor == out or monitor in out.parents:
-        raise ValueError('monitor-must-be-separate')
+    return task, source, out, lock, seccomp, scanner, allowed, docker, monitor
+
+
+def run_local(a: argparse.Namespace) -> dict[str, Any]:
+    if not a.authorize_local_provider:
+        raise ValueError('local-provider-authorization-required')
+    task, source, out, lock, seccomp, scanner, allowed, docker, monitor = preflight(a)
     progress = Progress(monitor, native_hooks_requested=True)
     children = ChildProgress(monitor)
     report: dict[str, Any] = {'status': 'FAIL', 'scope': 'NATIVE_ECC_LOCAL_CANDIDATE', 'production_ready': False,

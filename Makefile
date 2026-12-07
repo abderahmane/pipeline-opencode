@@ -1,6 +1,9 @@
 # Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
 IMAGE ?= opencode-pipeline
 
+# R11.3: default operator entry is V2. Explicit legacy build/Compose targets remain V1.
+.DEFAULT_GOAL := pipeline
+
 # Conteneur durci (lot 14, README « Conteneur durci ») : appliqué à smoke et check-config.
 # Pour s'en passer : make smoke HARDEN=
 # uid/gid 1000 = l'utilisateur node de l'image (vérifié au build).
@@ -325,10 +328,24 @@ ecc-pipeline-v2:
 
 # R11.2 : point d'entrée opérateur V2 (le Compose historique V1 reste distinct).
 # PIPELINE_ARGS doit être fourni explicitement ; aucun appel implicite.
+V2_CONFIG ?=
 PIPELINE_ARGS ?= --help
-.PHONY: pipeline ecc-local-check
+V2_MONITOR_PORT ?= 8787
+.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor build-v1
 pipeline:
+ifneq ($(strip $(V2_CONFIG)),)
+	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
+else
 	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
+endif
+
+pipeline-check:
+	python3 -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
+
+pipeline-monitor:
+	python3 -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
+
+build-v1: build
 
 ecc-local-check:
 	python3 -m scripts.v2_ecc_local_check
