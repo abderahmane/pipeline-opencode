@@ -56,7 +56,8 @@ def completion(stream, text='', call=None):
 
 
 class Fixture:
-    def __init__(self, cases=None, commands=None, *, parent_message=None, parent_id=None):
+    def __init__(self, cases=None, commands=None, *, parent_message=None, parent_id=None, observer=None):
+        self.observer = observer
         self.cases = CASES if cases is None else cases
         self.commands = commands or {}
         self.command_observations = {}
@@ -108,6 +109,8 @@ class Fixture:
                     self.errors.append('ambiguous child session for '+name)
                 self.command_observations[name] = {'agent':spec['agent'],'sessionID':sid,'template_seen':True,'agent_prompt_seen':True,
                     'user_sha256':hashlib.sha256(user_text.encode()).hexdigest(),'system_sha256':hashlib.sha256(system_text.encode()).hexdigest()}
+                if self.observer and not previous:
+                    self.observer.child(name, sid)
                 return completion(stream, 'ECC_R104_COMMAND_DONE_'+name)
         if self.parent_message is not None and sid != self.parent_id:
             # Do not mistake a native command root for the parent fixture. The
@@ -142,6 +145,8 @@ class Fixture:
             if not row['replayed'] or not row['result_matches']:
                 self.errors.append('uncorrelated or incorrect result: '+row['name'])
                 return completion(stream, 'Fixture failed')
+            if self.observer:
+                self.observer.replayed(row, self.command_observations)
         if len(self.calls) == len(self.cases):
             self.done = True
             return completion(stream, self.marker)
@@ -260,6 +265,136 @@ def read_events():
     return [json.loads(line) for line in lines if line.endswith('\n')]
 
 
+
+# R11.0: a second, explicitly synthetic workflow in the tested R10.5 image.
+# The controller is in the same sandbox, not the admitted R10.2-C gateway.
+JOINT_BEFORE = b'const answer = 1;\n'
+JOINT_INTERMEDIATE = b'const answer = 2; console.log(answer);\n'
+JOINT_AFTER = b'const answer = 3; console.log(answer);\n'
+JOINT_TEST = "const fs = require('node:fs'); const value = fs.readFileSync('example.js', 'utf8'); if (!value.includes('const answer = 3;')) { console.log('ECC_R110_TEST_RED'); process.exit(1); } console.log('ECC_R104_NPM_TEST_OK');\n"
+
+
+def joint_event(event, **fields):
+    print('R110_EVENT '+json.dumps({'event':event, **fields}, sort_keys=True), flush=True)
+
+
+class JointWorkflow:
+    def __init__(self, root):
+        self.root = root
+        self.before = None
+        self.codes = []
+        self.test_witnesses = []
+        self.observed = {}
+        self.waited = set()
+        self.commit_after = None
+        self.baseline = {}
+
+    def git(self, *args):
+        env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ') if k in os.environ}
+        env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_TEMPLATE_DIR='/dev/null')
+        return subprocess.run(['git','-c','core.hooksPath=/dev/null','-c','commit.gpgsign=false',
+                               '-c','user.name=ECC fixture','-c','user.email=ecc@invalid',*args],
+                              cwd=self.root,env=env,check=True,capture_output=True,timeout=15).stdout
+
+    def initialize(self):
+        # Git templates are disabled with an actual empty private directory.
+        self.git('init','-q','--template=')
+        self.git('add','--','.')
+        self.git('commit','-qm','fixture commit')
+        self.before = self.git('rev-parse','HEAD').decode().strip()
+        self.baseline = self.inventory()
+        self.test(JOINT_BEFORE, 1, 'BASELINE_RED')
+
+    def inventory(self):
+        files = self.git('ls-files','-z').split(b'\0')[:-1]
+        result = {}
+        for raw in files:
+            rel = raw.decode('utf-8')
+            file = self.root / rel
+            if file.is_symlink() or file.resolve() != file or not file.is_file() or file.stat().st_size > 262144:
+                raise ValueError('joint fixture file boundary')
+            result[rel] = (hashlib.sha256(file.read_bytes()).hexdigest(), file.stat().st_mode & 0o777)
+        return result
+
+    def assert_tree(self, expected):
+        if (self.root/'example.js').read_bytes() != expected or self.git('remote') != b'':
+            raise ValueError('joint fixture state')
+        current = self.inventory()
+        expected_files = dict(self.baseline)
+        expected_files['example.js'] = (hashlib.sha256(expected).hexdigest(), self.baseline['example.js'][1])
+        status = b'' if expected == JOINT_BEFORE else b' M example.js\n'
+        if current != expected_files or self.git('status','--porcelain=v1','--untracked-files=all') != status or self.git('rev-parse','HEAD').decode().strip() != self.before:
+            raise ValueError('joint unexpected change')
+
+    def test(self, expected, code, event):
+        self.assert_tree(expected)
+        # Only the controller-created package/test script can run; no user repo.
+        env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ') if k in os.environ}
+        env.update(NPM_CONFIG_OFFLINE='true', NPM_CONFIG_USERCONFIG='/dev/null')
+        proc = subprocess.run(['npm','run','test'],cwd=self.root,env=env,capture_output=True,timeout=20)
+        marker = b'ECC_R104_NPM_TEST_OK' if code == 0 else b'ECC_R110_TEST_RED'
+        self.assert_tree(expected)
+        if (proc.returncode != code or marker not in proc.stdout.splitlines()
+                or len(proc.stdout) + len(proc.stderr) > 32768):
+            raise ValueError('joint unexpected test outcome')
+        self.test_witnesses.append({'phase': event, 'exit': proc.returncode,
+                                    'source_sha256': hashlib.sha256(expected).hexdigest(),
+                                    'test_sha256': self.baseline['fixture-test.js'][0],
+                                    'stdout': proc.stdout.decode('utf-8', errors='strict'),
+                                    'stderr': proc.stderr.decode('utf-8', errors='strict')})
+        self.codes.append(proc.returncode)
+        joint_event(event)
+
+    def child(self, name, sid):
+        if name not in PRIORITY or name in self.observed or sid in self.observed.values():
+            raise ValueError('joint unexpected child')
+        self.observed[name] = sid
+        joint_event('CHILD_REQUEST', command=name)
+
+    def replayed(self, row, observations):
+        name = row['name']
+        if name == 'edit':
+            new = row['arguments']['newString']+'\n'
+            if new.encode() == JOINT_INTERMEDIATE and self.codes == [1] and self.waited == {'plan'}:
+                self.test(JOINT_INTERMEDIATE, 1, 'DEVELOPMENT_RED')
+            elif new.encode() == JOINT_AFTER and self.codes == [1, 1] and self.waited == {'plan', 'tdd', 'build-fix'}:
+                self.test(JOINT_AFTER, 0, 'CORRECTION_GREEN')
+            else:
+                raise ValueError('joint unexpected edit transition')
+        elif name == 'ecc-command-probe':
+            cmd = row['arguments']['name']
+            phases = {'plan': [1], 'tdd': [1, 1], 'build-fix': [1, 1], 'code-review': [1, 1, 0], 'security': [1, 1, 0]}
+            if phases.get(cmd) != self.codes:
+                raise ValueError('joint child phase')
+            child = self.observed.get(cmd)
+            # The plugin's wait result must match the provider-observed child.
+            rows = [e for e in read_events() if e.get('event') == 'command-child-waited' and e.get('name') == cmd]
+            if (not child or cmd in self.waited or len(rows) != 1 or rows[0].get('childID') != child
+                    or observations.get(cmd, {}).get('sessionID') != child):
+                raise ValueError('joint child correlation')
+            self.waited.add(cmd)
+            joint_event('CHILD_WAITED', command=cmd)
+
+    def finish(self, native_ok):
+        if not native_ok or self.codes != [1, 1, 0] or set(self.observed) != set(PRIORITY) or self.waited != set(PRIORITY):
+            return False
+        self.assert_tree(JOINT_AFTER)
+        self.git('add','--','example.js')
+        self.git('commit','-qm','ECC joint fixture correction')
+        self.commit_after = self.git('rev-parse','HEAD').decode().strip()
+        if (self.commit_after == self.before or self.git('rev-parse','HEAD^').decode().strip() != self.before
+                or self.git('diff-tree','--no-commit-id','--name-only','-r','HEAD') != b'example.js\n'
+                or self.git('show','HEAD:example.js') != JOINT_AFTER
+                or self.git('status','--porcelain=v1','--untracked-files=all') != b'' or self.git('remote') != b''):
+            raise ValueError('joint commit evidence')
+        joint_event('COMMIT')
+        return True
+
+    def evidence(self):
+        return {'test_codes': self.codes, 'test_witnesses': self.test_witnesses, 'before': self.before, 'after': self.commit_after,
+                'children_observed': sorted(self.observed), 'children_waited': sorted(self.waited),
+                'scope': 'synthetic-same-project-not-admitted-gateway', 'production_ready': False}
+
 def main():
     if os.environ.get('ECC_V2_PORT_EXPERIMENT') != '1':
         raise RuntimeError('offline fixture only')
@@ -274,6 +409,10 @@ def main():
                 raise RuntimeError('unexpected active interface')
     workflows = os.environ.get('ECC_V2_WORKFLOWS') == '1'
     packaged = os.environ.get('ECC_V2_PACKAGED') == '1'
+    joint_mode = os.environ.get('ECC_V2_JOINT_OFFLINE') == '1'
+    if joint_mode and not (packaged and workflows):
+        raise RuntimeError('joint workflow requires packaged ECC')
+    joint = JointWorkflow(ROOT) if joint_mode else None
     if packaged and not workflows:
         raise RuntimeError('packaged ECC requires the workflow exercise')
     ROOT.mkdir(mode=0o700)
@@ -282,14 +421,17 @@ def main():
     (ROOT/'coverage').mkdir()
     (ROOT/'example.js').write_text('const answer = 1;\n')
     (ROOT/'src'/'example.js').write_text('export const x = 1;\n')
-    (ROOT/'fixture-test.js').write_text("const assert = require('node:assert/strict'); assert.equal(2+2,4); console.log('ECC_R104_NPM_TEST_OK');\n")
+    (ROOT/'fixture-test.js').write_text(JOINT_TEST if joint else "const assert = require('node:assert/strict'); assert.equal(2+2,4); console.log('ECC_R104_NPM_TEST_OK');\n")
     (ROOT/'package.json').write_text(json.dumps({'name':'ecc-fixture','scripts':{'test':'node fixture-test.js' if workflows else 'true'},
                                               'dependencies':{'fixture-dependency':'1.0.0'},
                                               'devDependencies':{'jest':'1.0.0','eslint':'1.0.0'}}))
     (ROOT/'package-lock.json').write_text('{}')
     (ROOT/'coverage'/'coverage-summary.json').write_text(json.dumps({'total':{'lines':{'total':10,'covered':9,'pct':90}}}))
-    for cmd in (['git','init','-q'],['git','add','.'],['git','-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','-qm','fixture commit']):
-        subprocess.run(cmd,cwd=ROOT,check=True,timeout=10)
+    if joint:
+        joint.initialize()
+    else:
+        for cmd in (['git','init','-q'],['git','add','.'],['git','-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','-qm','fixture commit']):
+            subprocess.run(cmd,cwd=ROOT,check=True,timeout=10)
     # Copy only known installed ECC definitions to a disposable config, not legacy executable plugins.
     installed = Path('/opt/ecc/opencode')
     asset_counts = {}
@@ -339,13 +481,22 @@ def main():
             raise RuntimeError('installed ECC tdd-workflow skill missing')
         skill_text=skill_file.read_text()
         skill_marker=next(line.strip() for line in skill_text.splitlines() if line.startswith('# '))
+        if joint:
+            cases.append(('edit', {'path': str(ROOT/'example.js'), 'oldString': JOINT_INTERMEDIATE.decode().strip(),
+                                   'newString': JOINT_AFTER.decode().strip()}, None))
         cases += [('shell', {'command':'npm run test','workdir':str(ROOT)}, 'ECC_R104_NPM_TEST_OK'),
                   ('skill', {'id':'tdd-workflow'}, skill_marker)]
         if packaged:
             cases.append(('ecc-memory-save', {'title':'ECC R105 lesson', 'body':'R105_VAULT_PERSISTENCE_MARKER'}, '"trust":"unreviewed"'))
         cases += [('ecc-command-probe', {'name':name}, 'ECC command admitted: '+name) for name in PRIORITY]
+        if joint:
+            commands = {c[1]['name']: c for c in cases if c[0] == 'ecc-command-probe'}
+            operations = [c for c in cases if c[0] != 'ecc-command-probe']
+            correction = next(i for i,c in enumerate(operations) if c[0] == 'edit' and c[1]['newString'] == JOINT_AFTER.decode().strip())
+            cases = [commands['plan'], *operations[:correction], commands['tdd'], commands['build-fix'],
+                     *operations[correction:], commands['code-review'], commands['security']]
     parent_message = 'Offline ECC functional fixture only.'
-    fixture=Fixture(cases,command_spec,parent_message=parent_message if workflows else None)
+    fixture=Fixture(cases,command_spec,parent_message=parent_message if workflows else None,observer=joint)
     first_fixture=fixture
     resume_fixture=None
     restart_rc=None
@@ -485,7 +636,7 @@ def main():
         expected_tools.update(('ecc-memory-save','ecc-memory-search'))
     ran={e.get('tool') for e in records if e.get('event')=='tool-result'}
     events={e.get('event') for e in records}
-    effect=(ROOT/'example.js').read_text()=='const answer = 2; console.log(answer);\n'
+    effect=(ROOT/'example.js').read_bytes()==(JOINT_AFTER if joint else JOINT_INTERMEDIATE)
     ok=(rc==0 and fixture.done and fixture.marker in text and not fixture.errors and setup and
         expected_tools==ran and all(x['replayed'] and x['result_matches'] for x in fixture.calls) and
         {'before','after','console-warning','shell-env'}.issubset(events) and effect)
@@ -531,13 +682,17 @@ def main():
             workflow_evidence['native_resumed'] = resumed_evidence
             ok = ok and initial_evidence['ok'] and resumed_evidence['ok']
         ok=ok and restored and commands_ok and vault_ok
-    print(json.dumps({'status':('PASS_R105_PACKAGED_OFFLINE' if packaged else ('PASS_R104_OFFLINE' if workflows else 'PASS_NATIVE_OFFLINE')) if ok else 'INCONCLUSIVE_OR_FAIL' ,'exit':rc,
+    if joint:
+        ok = joint.finish(ok)
+        joint_event('PASS' if ok else 'FAIL')
+    print(json.dumps({'status':('PASS_R110_JOINT_OFFLINE' if joint else ('PASS_R105_PACKAGED_OFFLINE' if packaged else ('PASS_R104_OFFLINE' if workflows else 'PASS_NATIVE_OFFLINE'))) if ok else 'INCONCLUSIVE_OR_FAIL' ,'exit':rc,
         'setup':setup,'catalog':fixture.catalog,'requests':fixture.requests,'calls':fixture.calls,
         'errors':fixture.errors,'tool_callbacks':sorted(ran),'hook_records':records,
         'effect_verified':effect,'workflows':workflow_evidence,'installed_assets':asset_counts,'commands_declared':len(old.get('command',{})),
         'agent_declarations':len(old.get('agent',{})),
         'packaged_catalog':{'commands':len(packaged_catalog['commands']), 'subagents':len(packaged_catalog['agents']), 'runtime_executed_commands':len(command_spec)} if packaged else None,
-        'production_ready':False,'full_ecc_qualified':False},indent=2))
+        'production_ready':False,'full_ecc_qualified':False,
+        **({'joint': joint.evidence()} if joint else {})},indent=2))
     return 0 if ok else 1
 
 

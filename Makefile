@@ -316,3 +316,9 @@ opencode-v2-r10-test:
 .PHONY: opencode-v2-ecc-check
 opencode-v2-ecc-check:
 	python3 scripts/v2_ecc_mac_probe.py --v1-image "$(IMAGE)" --export-ecc
+
+# R11.0 : essai V2+ECC intégré sur l'image R10.5 testée, hors réseau.
+# Ce raccourci n'est pas une promotion du profil Docker historique.
+.PHONY: ecc-pipeline-v2
+ecc-pipeline-v2:
+	python3 -m scripts.v2_ecc_joint_mac run

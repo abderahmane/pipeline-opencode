@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--authorize-real-provider', action='store_true')
             s.add_argument('--ecc-command', help='Optional verified ECC recipe; advisory only, not native plugin')
             s.add_argument('--ecc-native-proof', type=Path, help='Successful same-lock ECC native hook probe; no additional tools or delegation')
+            s.add_argument('--ecc-joint-evidence', type=Path, help='Compact R10.8 joint evidence ZIP; exact same lock required')
+            s.add_argument('--ecc-evidence-sha256', help='Operator-verified SHA256 of the compact evidence ZIP')
             s.add_argument('--ecc-source', type=Path, help='Original ecc-source.zip, required with --ecc-command')
             s.add_argument('--monitor-dir', type=Path, help='New private host directory for redacted ECC pilot progress')
             s.add_argument('--max-calls', type=int, default=12)
@@ -56,6 +59,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.action in ('run', 'issue-run'):
         if bool(a.ecc_command) != bool(a.ecc_source):
             p.error('--ecc-command and --ecc-source must be supplied together')
+        if bool(a.ecc_joint_evidence) != bool(a.ecc_evidence_sha256):
+            p.error('--ecc-joint-evidence and --ecc-evidence-sha256 must be supplied together')
+        if a.ecc_joint_evidence and (a.ecc_native_proof or not a.ecc_command or not a.authorize_real_provider):
+            p.error('joint evidence requires verified ECC guidance, explicit provider authorization and no separate native proof')
         if a.ecc_native_proof is not None and not a.ecc_command:
             p.error('--ecc-native-proof requires verified ECC guidance')
         if a.ecc_command:
@@ -73,9 +80,17 @@ def main(argv: list[str] | None = None) -> int:
             protected.append(a.gitlab_key_file.resolve())
         if any(folder == path or folder in path.parents or path in folder.parents for path in protected):
             p.error('monitor must be a separate directory outside source, output and keys')
-        progress = Progress(folder, native_hooks_requested=a.ecc_native_proof is not None)
+        progress = Progress(folder, native_hooks_requested=a.ecc_native_proof is not None or a.ecc_joint_evidence is not None)
     try:
-        result = execute(a, ecc, progress)
+        if getattr(a, 'ecc_joint_evidence', None) is not None:
+            from opencode_pipeline.v2_image_lock import load_lock
+            from scripts.v2_ecc_evidence import import_proof
+            admitted = load_lock(a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256)
+            with tempfile.TemporaryDirectory(prefix='ecc-joint-proof-') as directory:
+                a.ecc_native_proof = import_proof(a.ecc_joint_evidence, a.ecc_evidence_sha256, admitted, Path(directory))
+                result = execute(a, ecc, progress)
+        else:
+            result = execute(a, ecc, progress)
     except BaseException as exc:
         if progress is not None:
             progress('INTERRUPTED' if isinstance(exc, KeyboardInterrupt) else 'FAIL')

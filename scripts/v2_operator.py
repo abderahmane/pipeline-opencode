@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 import zipfile
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -60,10 +61,11 @@ refresh();setInterval(refresh,2500);
 </script></html>'''.encode()
 
 
-def serve(root: Path, port: int) -> None:
+def serve(root: Path, port: int, *, reader: Callable[[Path], dict[str, Any]] = snapshot,
+          page: bytes = PAGE) -> None:
     # A local trusted operator may tunnel this loopback port over SSH. Do not
     # expose directly to the public Internet, a Docker network or an agent.
-    snapshot(root)
+    reader(root)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             pass
@@ -73,10 +75,10 @@ def serve(root: Path, port: int) -> None:
                 self.send_error(403)
                 return
             if self.path == '/':
-                raw, kind = PAGE, 'text/html; charset=utf-8'
+                raw, kind = page, 'text/html; charset=utf-8'
             elif self.path == '/status':
                 try:
-                    raw = json.dumps(snapshot(root), allow_nan=False).encode()
+                    raw = json.dumps(reader(root), allow_nan=False).encode()
                 except (OSError, ValueError):
                     self.send_error(503)
                     return
@@ -101,6 +103,11 @@ def serve(root: Path, port: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ('ecc-run', 'ecc-issue-run'):
+        # Explicit ECC route: native hooks are mandatory, no advisory fallback.
+        if not any(a == '--ecc-joint-evidence' or a.startswith('--ecc-joint-evidence=') for a in args[1:]):
+            raise SystemExit('ecc-run requires --ecc-joint-evidence and --ecc-evidence-sha256')
+        args[0] = args[0].removeprefix('ecc-')
     if args and args[0] in ('run', 'issue-run'):
         # All admission/credential/publication flags remain owned by the
         # existing CLI. In particular no authorization flags are synthesized.
@@ -108,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         if not any(a == '--ecc-command' or a.startswith('--ecc-command=') for a in args):
             args += ['--ecc-command', 'tdd']
         return pilot(args)
-    p = argparse.ArgumentParser(description=__doc__, epilog='run / issue-run: same flags as scripts.v2_real_git; ECC tdd recipe by default (requires --ecc-source).')
+    p = argparse.ArgumentParser(description=__doc__, epilog='ecc-run / ecc-issue-run: real pilot with mandatory joint evidence; run / issue-run: existing optional native hooks. Same flags as scripts.v2_real_git; ECC tdd recipe by default (requires --ecc-source).')
     sub = p.add_subparsers(dest='action', required=True)
     monitor = sub.add_parser('monitor', help='Serve a redacted progress file on loopback only')
     monitor.add_argument('--directory', type=Path, required=True)
