@@ -166,7 +166,9 @@ def test_config_native_permissions():
     cfg = runner.config(catalog, 'coder:7b', '172.30.0.2', 8080, ['app.py'])
     assert cfg['plugins'] == ['-opencode.tool.write', '-opencode.tool.patch', './plugins/ecc-port']
     assert cfg['model'] == 'local-ecc/coder:7b'
-    assert cfg['providers']['local-ecc']['settings']['baseURL'] == 'http://172.30.0.2:8080/v1'
+    assert cfg['providers']['local-ecc']['settings'] == {
+        'baseURL': 'http://172.30.0.2:8080/v1', 'encoding': 'none', 'headerTimeout': 900_000,
+    }
     assert set(cfg['commands']) == set(runner.COMMANDS)
     assert {r['resource'] for r in cfg['permissions'] if r['action'] == 'edit' and r['effect'] == 'allow'} == {'app.py', '/tmp/ecc-local-work/app.py'}
     assert not any(r['action'] in ('write', 'patch', 'shell') and r['effect'] == 'allow' for r in cfg['permissions'])
