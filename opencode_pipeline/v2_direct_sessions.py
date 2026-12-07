@@ -154,13 +154,19 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer') -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None) -> tuple[int, bytes, bytes]:
     if (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
     if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
         raise ValueError('agent-container-role')
     name = volume.name + '-agent'
     launcher = 'set -eu\nIFS= read -r PIPELINE_V2_GATEWAY_TOKEN\nexport PIPELINE_V2_GATEWAY_TOKEN\nexport OPENCODE_CONFIG_CONTENT="$1"\n' + WAIT
+    if ecc_observation is not None:
+        from .v2_ecc_hooks import configure, stage
+        if agent != 'pipeline-edit' or role != 'developer' or ecc_observation:
+            raise ValueError('ecc-hook-agent-profile')
+        cfg = configure(cfg)
+        launcher = 'set -eu\n' + stage() + launcher
     volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model], stdin=True)
     docker = volume.docker
     deadline = time.monotonic() + timeout
@@ -192,6 +198,13 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             first, second = normalize_snapshot(first, forbidden), normalize_snapshot(second, forbidden)
             if first != second:
                 raise ValueError('snapshot-mutated')
+            if ecc_observation is not None:
+                from .v2_ecc_hooks import EVENTS, observe
+                one = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
+                two = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
+                if one != two or any(v and v in one for v in forbidden):
+                    raise ValueError('ecc-hook-evidence-mutated')
+                ecc_observation.update(observe(one))
             docker.command('exec', name, 'touch', '/tmp/r10-release')
             rc, raw = pending.result(timeout=max(1, deadline-time.monotonic()))
             if docker.stopped(name) != rc or rc:

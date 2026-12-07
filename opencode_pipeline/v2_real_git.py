@@ -18,6 +18,7 @@ from .v2_confinement import classify_name
 from .v2_docker import Docker, bounded
 from .v2_image_lock import load_lock
 from .v2_output_guard import MAX_ARCHIVE, inspect_export
+from .v2_progress import ProgressCallback, emit
 from .v2_run_state import RunJournal
 from .v2_staging import scan_archive
 from .v2_test_sandbox import run_tests_v2
@@ -88,7 +89,8 @@ def prepare(source: Path, commit: str, out: Path, scanner: Path, scanner_sha: st
 
 def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
             scanner: Path, scanner_sha: str, *, timeout: int = 120,
-            fix: Callable[[Path, str], Path] | None = None) -> dict[str, Any]:
+            fix: Callable[[Path, str], Path] | None = None,
+            progress: ProgressCallback | None = None) -> dict[str, Any]:
     """One initial export and at most one correction, no commit on failed tests.
 
     A trusted host producer may supply a second full archive on a genuine test
@@ -140,6 +142,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                 raise ValueError('real-git-baseline-changed')
             apply_verified(repo, raw, previous)
             _, previous = pack_tree(repo, exclude_generated=True)
+            emit(progress, 'TESTS' if attempt == 0 else 'RETEST')
             rid = secrets.token_hex(12)
             with RunJournal(out / rid, rid) as journal:
                 result = run_tests_v2(repo, 'python-unittest', timeout, docker=docker, images=lock['images'],
@@ -151,6 +154,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             report['attempts'].append({'phase': 'dev' if attempt == 0 else 'fix', 'exit': result.exit_code,
                 'export_sha256': hashlib.sha256(raw).hexdigest()})
             if result.exit_code == 0:
+                emit(progress, 'COMMIT')
                 git(repo, 'add', '--', *changed)
                 staged = git(repo, 'diff', '--cached', '--name-only', '-z', limit=MAX_ARCHIVE)
                 if set(staged.decode('utf-8').strip('\0').split('\0')) != set(changed):

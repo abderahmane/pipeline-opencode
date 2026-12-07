@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {install} from './index.js';
+function fixture(){
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ecc-native-hook-')));
+  const file=path.join(root,'app.py');fs.writeFileSync(file,'x=1\n');
+  const hooks={},events=[],map=new Map();
+  const ctx={location:{directory:root},tool:{hook:async(n,fn)=>hooks[n]=fn},storage:{get:async k=>map.get(k),set:async(k,v)=>map.set(k,structuredClone(v)),remove:async k=>map.delete(k)}};
+  return {root,file,hooks,events,map,ctx,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
+}
+test('native hook contract records edits, restores memory, does not expose file content',async()=>{
+  const f=fixture();try{
+    const stop=await install(f.ctx,e=>f.events.push(e),f.root);
+    const e={tool:'edit',sessionID:'session',callID:'call',input:{path:f.file}};
+    f.hooks['execute.before'](e);fs.writeFileSync(f.file,'x=2\n');
+    await f.hooks['execute.after']({...e,status:'completed'});
+    assert.deepEqual(f.events.map(x=>x.event),['setup','before','memory','after']);
+    assert.equal(f.events[1].id,f.events[3].id);
+    assert.equal(JSON.stringify(f.events).includes(f.file),false);
+    assert.deepEqual([...f.map.values()][0].files,[['app.py','modified']]);stop();
+  }finally{f.cleanup();}
+});
+test('rejects tools outside the boundary, duplicate, failed and unmatched calls',async()=>{
+  const f=fixture();try{
+    await install(f.ctx,e=>f.events.push(e),f.root);
+    const e={tool:'edit',sessionID:'session',callID:'call',input:{path:f.file}};
+    assert.throws(()=>f.hooks['execute.before']({...e,tool:'shell'}));
+    assert.throws(()=>f.hooks['execute.before']({...e,input:{path:'/etc/passwd'}}));
+    // Use a separate ID: the rejected call is never accepted as a successful event.
+    const valid={...e,callID:'valid'};f.hooks['execute.before'](valid);
+    assert.throws(()=>f.hooks['execute.before'](valid));
+    await assert.rejects(f.hooks['execute.after']({...valid,callID:'other',status:'completed'}));
+    await f.hooks['execute.after']({...valid,status:'error'});
+    assert.equal(f.events.at(-1).event,'failed');assert.equal(f.map.size,0);
+  }finally{f.cleanup();}
+});

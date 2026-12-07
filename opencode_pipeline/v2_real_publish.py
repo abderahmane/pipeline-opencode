@@ -18,6 +18,7 @@ from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .gitlab_url import normalize_gitlab_url, valid_web_url
+from .v2_progress import ProgressCallback, emit
 from .v2_real_flow import private_key, run
 from .v2_real_git import OID, git
 from .v2_recovery import durable
@@ -154,7 +155,9 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               target: str, issue_project: str, iid: int, authors: tuple[str, ...], gitlab_key: Path,
               publish: bool, authorized: bool, key_file: Path, model: str, egress: str,
               max_calls: int = 12, seconds: int = 180, test_timeout: int = 120,
-              ecc_guidance: dict[str, str] | None = None) -> dict[str, Any]:
+              ecc_guidance: dict[str, str] | None = None,
+              progress: ProgressCallback | None = None,
+              ecc_native_proof: Path | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -164,6 +167,7 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     for path in (gitlab_key, key_file):
         if path == source or source in path.parents or path == out or out in path.parents:
             raise ValueError('real-issue-key-location')
+    emit(progress, 'ISSUE_ADMISSION')
     project_path(project)
     branch_path(project, target)
     token = private_key(gitlab_key)
@@ -179,9 +183,11 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
         raise ValueError('real-issue-credential-in-task')
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
-                 max_calls=max_calls, seconds=seconds, test_timeout=test_timeout)
+                 max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
+                 ecc_native_proof=ecc_native_proof)
     if result.get('status') != 'PASS' or not publish:
         return result
+    emit(progress, 'DRAFT_PUBLICATION')
     return publish_draft(api, token, out, result, project, target, issue, authors)
 
 

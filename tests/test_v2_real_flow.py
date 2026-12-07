@@ -149,8 +149,10 @@ def test_real_flow_end_to_end_host_with_doubled_agent(tmp_path, monkeypatch):
         path.write_bytes(pack_tree(staging, exclude_generated=True)[0])
         return path
     monkeypatch.setattr(flow, 'produce', producer)
+    phases = []
     result = flow.run(source, oid, out, 'fix value', ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
-                      key_file=key, model='chosen', egress='external', authorized=True, max_calls=9)
+                      key_file=key, model='chosen', egress='external', authorized=True, max_calls=9, progress=phases.append)
+    assert phases == ['ADMISSION', 'DEVELOPMENT', 'TESTS', 'CORRECTION', 'RETEST', 'COMMIT', 'BUNDLE']
     assert result['status'] == 'PASS' and result['autocorrection_attempts'] == 1
     assert result['review_bundle'] == 'review.bundle' and [x[1] for x in seen] == [5, 4]
     assert not result['published'] and not result['production_ready']

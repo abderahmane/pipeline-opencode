@@ -151,7 +151,7 @@ class RealGatewayRun:
 
 
 def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
-            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int) -> Path:
+            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False) -> Path:
     if not prompt or len(prompt.encode()) > 96000:
         raise ValueError('real-prompt-size')
     entries = validate_archive(raw)
@@ -183,8 +183,9 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                                      tuple(sorted(baseline)), allowed, calls, seconds)
             cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}, editable=allowed), sort_keys=True)
             journal.transition('RUNNING')
+            observed: dict[str, Any] | None = {} if native_ecc_hooks else None
             code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], gateway.network,
-                                                    cfg, prompt, token, seconds, forbidden)
+                                                    cfg, prompt, token, seconds, forbidden, ecc_observation=observed)
             journal.transition('EXITED')
             if code:
                 raise ValueError('real-agent-exit')
@@ -201,10 +202,13 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                     or scan_archive(exported, scanner, scanner_sha)['status'] != 'PASS'):
                 raise ValueError('real-export-refused')
             path = journal.root / 'candidate.tar'
-            durable(path, exported)
             evidence = dict(scope='REAL_EDIT_ONLY_PILOT', production_ready=False, image=images['agent']['image_id'],
                             lock=lock['content_key'], ledger=ledger, session=session, guard=guard,
                             export_sha256=hashlib.sha256(exported).hexdigest())
+            if observed is not None:
+                from .v2_ecc_hooks import reconcile
+                evidence['ecc_native_hooks'] = reconcile(observed, ledger)
+            durable(path, exported)
             proof = json.dumps(evidence, sort_keys=True).encode()
             durable(journal.root / 'evidence.json', proof)
             journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())

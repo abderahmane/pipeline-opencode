@@ -45,6 +45,7 @@ class PilotContext:
     scanner: Path
     scanner_sha: str
     authorize_synthetic: bool
+    native_ecc_hooks: bool = False
 
 
 CONTEXT: ContextVar[PilotContext | None] = ContextVar('r10_pilot', default=None)
@@ -98,8 +99,9 @@ def run_task_v2(repo_dir: Path, prompt: str, model: str, timeout: int, log_file:
                 cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
                 journal.transition('RUNNING')
                 step = 'agent-snapshot'
+                observed: dict[str, Any] | None = {} if ctx.native_ecc_hooks else None
                 code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], gateway.network,
-                                                       cfg, prompt, token, timeout, forbidden)
+                                                       cfg, prompt, token, timeout, forbidden, ecc_observation=observed)
                 journal.transition('EXITED')
                 if code:
                     raise ValueError('agent-failed')
@@ -125,6 +127,9 @@ def run_task_v2(repo_dir: Path, prompt: str, model: str, timeout: int, log_file:
                 evidence = {'schema': 'r10-run/1', 'image': images['agent']['image_id'], 'lock_sha256': lock['content_key'],
                             'staging_sha256': hashlib.sha256(raw).hexdigest(), 'export_sha256': hashlib.sha256(exported).hexdigest(),
                             'ledger': ledger, 'session': session, 'guard': guard, 'scope': 'SYNTHETIC', 'qualified': False}
+                if observed is not None:
+                    from .v2_ecc_hooks import reconcile
+                    evidence['ecc_native_hooks'] = reconcile(observed, ledger)
                 step = 'checkpoint'
                 checkpoint(journal, baseline, evidence, exported, lock['content_key'])
                 step = 'apply'

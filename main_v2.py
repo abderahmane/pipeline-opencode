@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 
-def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha: str, *, authorize_synthetic: bool) -> dict[str, Any]:
-    if not authorize_synthetic:
+def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha: str, *, authorize_synthetic: bool,
+          native_ecc_hooks: bool = False) -> dict[str, Any]:
+    if not authorize_synthetic or type(native_ecc_hooks) is not bool:
         raise ValueError('synthetic-authorization-required')
     os.environ['OPENCODE_RUNTIME'] = 'v2'
     from opencode_pipeline.v2_docker import Docker, bounded, host_env
@@ -66,8 +67,11 @@ def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha:
     report: dict[str, Any] = {'schema': 'r10-e2e/1', 'status': 'FAIL', 'scope': 'SYNTHETIC', 'qualified': False,
                               'production_ready': False, 'promotion': False, 'red': red, 'agent_exit': None,
                               'green': None, 'commit_before': before, 'commit_after': None, 'autocorrection_attempts': 0}
+    if native_ecc_hooks:
+        report['native_ecc_hooks_requested'] = True
     if red == 1:
-        context = CONTEXT.set(PilotContext(worktree, out, lock_path, seccomp, scanner, scanner_sha, True))
+        context = CONTEXT.set(PilotContext(worktree, out, lock_path, seccomp, scanner, scanner_sha, True,
+                                           native_ecc_hooks=native_ecc_hooks))
         try:
             report.update(drive(worktree, out, run_task_v2, tests, FIRST_PROMPT, FIX_PROMPT, MODEL))
         except V1FallbackForbidden as exc:
