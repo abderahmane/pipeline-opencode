@@ -45,9 +45,16 @@ def test_profile(tmp_path):
     assert args.authorize_local_provider is False
 
 
+@pytest.mark.parametrize('seconds', [1, 300, 301, 900, 1800])
+def test_explicit_native_budget(tmp_path, seconds):
+    row = profile(tmp_path)
+    row['seconds'] = seconds
+    assert launch.load_config(write(tmp_path, row)).seconds == seconds
+
+
 @pytest.mark.parametrize(('key', 'value'), [
     ('schema', 'other'), ('source', 'relative'), ('model', None),
-    ('provider_port', True), ('provider_port', 65536), ('seconds', 301),
+    ('provider_port', True), ('provider_port', 65536), ('seconds', 1801), ('seconds', 0), ('seconds', True), ('seconds', 1.5), ('test_timeout', 301),
     ('test_timeout', 0), ('allow', []), ('allow', ['a\n']),
     ('authorize_local_provider', True), ('token', 'not-allowed'),
 ])

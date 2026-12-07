@@ -58,7 +58,7 @@ def load_config(path: Path) -> argparse.Namespace:
             or any(not isinstance(p, str) or not p or len(p) > 4096 or any(ord(c) < 32 for c in p) for p in row['allow'])):
         raise ValueError('profile-allow')
     args['allow'] = row['allow']
-    for name, default, maximum in (('provider_port', None, 65535), ('seconds', 180, 300), ('test_timeout', 120, 300)):
+    for name, default, maximum in (('provider_port', None, 65535), ('seconds', 180, local.MAX_NATIVE_SECONDS), ('test_timeout', 120, 300)):
         value = row.get(name, default)
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError('profile-limit')

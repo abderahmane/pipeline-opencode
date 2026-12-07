@@ -177,7 +177,8 @@ def test_config_native_permissions():
         runner.config(catalog, 'coder:7b', '172.30.0.2', 8080, ['*.py'])
 
 
-def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path):
+@pytest.mark.parametrize('seconds', [30, 1800])
+def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path, seconds):
     source = tmp_path / 'source'
     source.mkdir()
     task = tmp_path / 'task.txt'
@@ -187,7 +188,7 @@ def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path):
     opts = argparse.Namespace(source=source, out=out, task_file=task, lock=tmp_path/'lock', seccomp=tmp_path/'seccomp',
            scanner=tmp_path/'scanner', monitor_directory=monitor_dir, commit='a'*40, scanner_sha256='b'*64,
            network='private-model', provider='llm', model='coder:7b', allow=['app.py'], provider_port=8080,
-           seconds=30, test_timeout=30, authorize_local_provider=True)
+           seconds=seconds, test_timeout=30, authorize_local_provider=True)
     history = []
     monkeypatch.setattr(local, 'inventory', lambda *_: {'app.py': 0o644, 'tests/test_app.py': 0o644})
     monkeypatch.setattr(local, 'load_lock', lambda *_: {'images': {'agent': {'image_id': 'agent-id'}}})
@@ -202,6 +203,7 @@ def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path):
         (out/'baseline.tar').write_bytes(b'base')
     monkeypatch.setattr(local, 'prepare', prepare)
     def producer(raw, task, diagnostics, out, allowed, *args):
+        assert args[-1] == seconds
         history.append(('producer', raw, task, diagnostics, allowed))
         p = out/('candidate-'+str(len(history)))
         p.write_bytes(b'candidate')
@@ -230,3 +232,18 @@ def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path):
 def test_receive_redacted_native_error(monkeypatch, tmp_path):
     with pytest.raises(local.NativeIncomplete, match='filesystem'):
         run_stream(monkeypatch, tmp_path, b'R111_ERROR filesystem\n', 1)
+
+
+@pytest.mark.parametrize('seconds', [0, 1801, True, 1.5])
+def test_direct_preflight_rejects_invalid_native_budget(seconds):
+    opts = argparse.Namespace(model='coder:7b', provider_port=8000,
+                              seconds=seconds, test_timeout=120)
+    with pytest.raises(ValueError, match='local-provider-limits'):
+        local.preflight(opts)
+
+
+def test_native_budget_does_not_expand_test_timeout():
+    opts = argparse.Namespace(model='coder:7b', provider_port=8000,
+                              seconds=1800, test_timeout=301)
+    with pytest.raises(ValueError, match='local-provider-limits'):
+        local.preflight(opts)

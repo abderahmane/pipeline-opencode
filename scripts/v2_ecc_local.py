@@ -34,6 +34,8 @@ from opencode_pipeline.v2_test_sandbox import scan_output
 from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
+# Explicit per-attempt ceiling for slow local CPU inference; default stays 180.
+MAX_NATIVE_SECONDS = 1800
 MAX_LINE = 4 * ((MAX_ARCHIVE + 2) // 3) + 32
 NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete'})
 
@@ -256,7 +258,8 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
 def preflight(a: argparse.Namespace) -> tuple[str, Path, Path, Path, Path, Path, tuple[str, ...], Docker, Path]:
     """Read-only admission checks shared by the operator and the actual run."""
     if (not MODEL.fullmatch(a.model) or not 1 <= a.provider_port <= 65535
-            or not 1 <= a.seconds <= 300 or not 1 <= a.test_timeout <= 300):
+            or type(a.seconds) is not int or not 1 <= a.seconds <= MAX_NATIVE_SECONDS
+            or not 1 <= a.test_timeout <= 300):
         raise ValueError('local-provider-limits')
     if a.task_file.stat().st_size > 32000:
         raise ValueError('task-size')
