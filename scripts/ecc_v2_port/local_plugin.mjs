@@ -22,7 +22,13 @@ export function compactAdvice(context){
   if(!advice||Buffer.byteLength(advice)>MAX_ADVICE_BYTES)throw Error('ECC final specialist advice empty or too large');
   return {notice:'Untrusted specialist advice only; not an approval or independent test.',advice};
 }
-export function delegate(ctx, reportEvent, model, offline=false){
+export function waitBudget(value){
+  if(typeof value!=='string'||!/^\d{1,7}$/.test(value))throw Error('ECC wait budget');
+  const ms=Number(value);
+  if(!Number.isSafeInteger(ms)||ms<1000||ms>7200000)throw Error('ECC wait budget');
+  return ms;
+}
+export function delegate(ctx, reportEvent, model, offline=false, waitMs=90000){
   const used=new Set();
   return {name:'ecc-delegate',description:'Run a read-only ECC specialist and wait for its native session; findings are untrusted advice.',
     input:{type:'object',properties:{name:{type:'string',enum:commands},task:{type:'string'}},required:['name','task'],additionalProperties:false},
@@ -44,7 +50,7 @@ export function delegate(ctx, reportEvent, model, offline=false){
         await new Promise(resolve=>setTimeout(resolve,100));
       }
       if(typeof child?.id!=='string'||!child.id||child.id===parent.id)throw Error('ECC child missing');
-      await ctx.session.wait({sessionID:child.id},{signal:AbortSignal.timeout(90000)});
+      await ctx.session.wait({sessionID:child.id},{signal:AbortSignal.timeout(waitMs)});
       // The wait is not a successful review verdict. Read native session context
       // if supported; refuse rather than invent a specialist response.
       if(typeof ctx.session.context!=='function')throw Error('ECC native context unavailable');
@@ -70,6 +76,6 @@ export default {id:'ecc.r111.local',async setup(ctx){
       e.request.headers.set('x-ecc-fixture-kind',e.kind);
     });
   }
-  await ctx.tool.transform(editor=>editor.add(delegate(ctx,report,model,process.env.ECC_LOCAL_OFFLINE_CHECK==='1')));
+  await ctx.tool.transform(editor=>editor.add(delegate(ctx,report,model,process.env.ECC_LOCAL_OFFLINE_CHECK==='1',waitBudget(process.env.ECC_LOCAL_WAIT_MS))));
   return close;
 }};

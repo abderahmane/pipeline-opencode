@@ -33,6 +33,8 @@ modes (reconstruction et restauration par digest), les prérequis et limites.
 Le correctif de compatibilité Ollama R12.1 est intégré au runner local ; voir
 **[Génération bornée R12.1](docs/v2/R121-ollama-compat.md)**.
 
+Pour une tâche V2 réelle, le profil doit fournir `seconds` explicitement. Les options historiques V1 ne sont pas acceptées sur les commandes V2 principales : utilisez `RUNTIME=v1` ou les alias `*-v1`. Voir [R12.2](docs/v2/R122-audit-fixes.md).
+
 ## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.

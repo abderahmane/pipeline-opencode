@@ -11,7 +11,13 @@ from typing import Any
 from opencode_pipeline.v2_ecc_hooks import identity, verify_probe
 from opencode_pipeline.v2_image_lock import load_lock
 from opencode_pipeline.v2_recovery import durable
-from opencode_pipeline.v2_runner import CONTEXT, MODEL, PROMPT, PilotContext, run_task_v2
+from opencode_pipeline.v2_runner import (
+    CONTEXT,
+    MODEL,
+    PROMPT,
+    PilotContext,
+    run_task_v2,
+)
 
 
 def probe_hooks(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha: str) -> dict[str, Any]:

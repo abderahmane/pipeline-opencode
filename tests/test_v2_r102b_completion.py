@@ -134,3 +134,23 @@ def test_model_metadata_allowed_but_identity_still_exact():
 ])
 def test_network_boundary(names,flags,ip4,ip6,r4,r6,ok):
     assert sandbox_network_ok(names,flags,ip4,ip6,r4,r6) == ok
+
+
+def test_full_diagnostics_scanned_before_bounded_correction(tmp_path, monkeypatch):
+    _, _, out = setup(tmp_path, monkeypatch)
+    first, second = exports(tmp_path, out, 'value = 2\n', 'value = 3\n')
+    sandbox(monkeypatch, iter([1, 0]))
+    full = 'START\n' + 'é' * 10000
+    results = iter([SimpleNamespace(exit_code=1, stdout=full, stderr='FINAL ERROR'),
+                    SimpleNamespace(exit_code=0)])
+    monkeypatch.setattr(real, 'run_tests_v2', lambda *a, **k: next(results))
+    scanned = []
+    monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_output', lambda raw, *a: scanned.append(raw))
+    def fix(snapshot, diagnostic):
+        assert snapshot.read_bytes() == first.read_bytes()
+        assert scanned == [(full + '\nFINAL ERROR').encode()]
+        assert len(diagnostic.encode()) <= real.MAX_DIAGNOSTICS_BYTES
+        assert diagnostic.startswith(real.DIAGNOSTICS_MARKER)
+        assert diagnostic.endswith('FINAL ERROR')
+        return second
+    assert qualify(out, first, fix)['status'] == 'PASS'

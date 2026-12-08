@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DEFAULT_OUTPUT = 512
 DEFAULT_FREQUENCY = 0.8
 CONTEXT = 8192
+# Coarse preflight bound, not a tokenizer; usage is also checked below.
+MAX_REQUEST_BYTES = 64 * 1024
 MAX_BODY = 4 * 1024**2
 MAX_LINE = 1024**2
 TOKEN = 'local-no-secret'
@@ -30,6 +32,8 @@ def settings(mode='ollama', output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUENCY):
 
 
 def rewrite(raw, model, output, frequency):
+    if len(raw) > MAX_REQUEST_BYTES:
+        raise ValueError('provider-input-size')
     body = json.loads(raw)
     if (not isinstance(body, dict) or body.get('model') != model
             or not isinstance(body.get('messages'), list)
@@ -45,6 +49,8 @@ def rewrite(raw, model, output, frequency):
             caps.append(value)
     body['max_tokens'] = min(caps)
     body['frequency_penalty'] = frequency
+    if body.get('stream'):
+        body['stream_options'] = {'include_usage': True}
     # Do not let caller-supplied native options override the cap or context.
     if set(body) & {'options', 'num_predict', 'num_ctx', 'keep_alive'}:
         raise ValueError('native-options-refused')
@@ -56,6 +62,7 @@ class Completion:
         self.cap = cap
         self.finished = False
         self.done = False
+        self.usage_seen = False
 
     def frame(self, obj):
         if not isinstance(obj, dict) or 'error' in obj:
@@ -76,8 +83,14 @@ class Completion:
             if not isinstance(usage, dict):
                 raise ValueError('provider-usage')
             count = usage.get('completion_tokens')
-            if count is not None and (type(count) is not int or not 0 <= count <= self.cap):
+            prompt = usage.get('prompt_tokens')
+            if type(count) is not int or not 0 <= count <= self.cap:
                 raise ValueError('provider-output-cap')
+            if type(prompt) is not int or prompt < 0:
+                raise ValueError('provider-input-usage')
+            if prompt + count >= CONTEXT:
+                raise ValueError('provider-context-exhausted')
+            self.usage_seen = True
 
     def line(self, line):
         line = line.strip()
@@ -92,7 +105,7 @@ class Completion:
             self.frame(json.loads(data))
 
     def verify(self, stream):
-        if not self.finished or (stream and not self.done):
+        if not self.finished or not self.usage_seen or (stream and not self.done):
             raise ValueError('provider-incomplete-stream')
 
 

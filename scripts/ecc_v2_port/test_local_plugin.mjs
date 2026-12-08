@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {delegate,compactAdvice,MAX_ADVICE_BYTES} from './local_plugin.mjs';
+import {delegate,compactAdvice,MAX_ADVICE_BYTES,waitBudget} from './local_plugin.mjs';
 
 function fixture(){
   const calls=[],events=[];
@@ -66,4 +66,19 @@ test('bad specialist result cannot emit child-waited',async()=>{
   const {ctx,tool,events}=fixture();ctx.session.context=async()=>[{type:'assistant',finish:'length',content:[{type:'text',text:'partial'}]}];
   await assert.rejects(tool.execute({name:'security',task:'review'}));
   assert.deepEqual(events,[{event:'child-request',name:'security'}]);
+});
+
+test('explicit wait budget, never above the native attempt ceiling',()=>{
+  for(const n of ['1000','90000','900000','7200000'])assert.equal(waitBudget(n),Number(n));
+  for(const n of [undefined,'','0','999','7200001','1e6','NaN','-1'])assert.throws(()=>waitBudget(n));
+});
+test('actual delegate uses configured timeout',async()=>{
+  const {ctx,events}=fixture();
+  const original=AbortSignal.timeout;
+  const observed=[];
+  // Verify construction without waiting for the timeout in real time.
+  AbortSignal.timeout=(ms)=>{observed.push(ms);return original(ms);};
+  try{await delegate(ctx,e=>events.push(e),'coder:7b',false,900000).execute({name:'plan',task:'inspect'});}
+  finally{AbortSignal.timeout=original;}
+  assert.deepEqual(observed,[2000,900000,5000]);
 });

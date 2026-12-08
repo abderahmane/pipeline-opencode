@@ -173,6 +173,7 @@ def run_native(spec: dict, offline: bool, witness) -> None:
     setup(raw, spec)
     home = Path('/home/node')
     env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'NO_PROXY': '*', 'OPENCODE_CONFIG_DIR': str(CONFIG),
+           'ECC_LOCAL_WAIT_MS': str(spec['seconds'] * 1000),
            'ECC_LOCAL_CANDIDATE': '1', 'ECC_LOCAL_MODEL': spec['model'], 'ECC_LOCAL_TOKEN': 'local-no-secret',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
     if offline:
@@ -236,4 +237,4 @@ if __name__ == '__main__':
         if isinstance(exc, ValueError) and str(exc) == 'local-generation-incomplete':
             reason = 'generation-incomplete'
         print('R111_ERROR ' + reason, flush=True)
-        raise SystemExit(1)
+        raise SystemExit(1) from None

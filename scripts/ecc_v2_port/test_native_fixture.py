@@ -3,7 +3,13 @@ import hashlib
 import json
 import unittest
 
-from native_smoke import CASES, Fixture, completion, native_call_evidence, vault_roundtrip
+from native_smoke import (
+    CASES,
+    Fixture,
+    completion,
+    native_call_evidence,
+    vault_roundtrip,
+)
 
 
 class NativeFixtureTests(unittest.TestCase):

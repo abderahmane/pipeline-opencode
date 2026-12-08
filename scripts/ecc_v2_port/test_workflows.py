@@ -3,15 +3,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from workflows import PRIORITY, migration
+
 from native_smoke import Fixture
+from workflows import PRIORITY, migration
 
 
 class WorkflowsTests(unittest.TestCase):
     def test_migration_keeps_templates_agents_and_explicit_subagent_readonly(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
-            (root/'commands').mkdir(); (root/'prompts'/'agents').mkdir(parents=True)
+            (root/'commands').mkdir()
+            (root/'prompts'/'agents').mkdir(parents=True)
             old={'command':{},'agent':{}}
             for name,agent in PRIORITY.items():
                 old['command'][name]={'agent':agent,'subtask':True,'description':name}
@@ -28,21 +30,26 @@ class WorkflowsTests(unittest.TestCase):
                 self.assertEqual(agents[agent]['permissions'][0]['effect'],'deny')
                 self.assertNotIn('write',[x['action'] for x in agents[agent]['permissions']])
                 self.assertEqual(evidence[name]['heading'],'# Original '+name)
-            with self.assertRaises(ValueError):migration(old,root,{})
+            with self.assertRaises(ValueError):
+                migration(old,root,{})
             (root/'commands'/'plan.md').write_text('---\n---\n# Plan\n!`echo unsafe`\n$ARGUMENTS')
-            with self.assertRaises(ValueError):migration(old,root)
+            with self.assertRaises(ValueError):
+                migration(old,root)
 
     def test_child_observation_requires_original_template_agent_and_primary_session(self):
         f=Fixture([],{'plan':{'heading':'# Plan Command','agent_signature':'Original planner','agent':'planner'}})
         messages=[{'role':'user','content':'# Plan Command ECC_R104_COMMAND_plan'}, {'role':'system','content':'Original planner'}]
         data={'model':'probe','messages':messages}
-        f.reply(data,{'kind':'title','sessionID':'s1'}); self.assertFalse(f.command_observations)
-        f.reply(data,{'kind':'primary'}); self.assertFalse(f.command_observations)
+        f.reply(data,{'kind':'title','sessionID':'s1'})
+        self.assertFalse(f.command_observations)
+        f.reply(data,{'kind':'primary'})
+        self.assertFalse(f.command_observations)
         reply=json.loads(f.reply(data,{'kind':'primary','sessionID':'s1'}))
         self.assertEqual(reply['choices'][0]['message']['content'],'ECC_R104_COMMAND_DONE_plan')
         self.assertEqual(f.command_observations['plan']['sessionID'],'s1')
         self.assertFalse(f.done)
-        f.reply(data,{'kind':'primary','sessionID':'s2'}); self.assertTrue(f.errors)
+        f.reply(data,{'kind':'primary','sessionID':'s2'})
+        self.assertTrue(f.errors)
 
     def test_parent_replay_ignores_interleaved_native_command_requests(self):
         spec={'plan':{'heading':'# Plan Command','agent_signature':'Original planner','agent':'planner'}}
@@ -72,7 +79,8 @@ class WorkflowsTests(unittest.TestCase):
         meta={'kind':'primary','sessionID':'original'}
         f=Fixture([('changed-files',{},'example.js')],parent_message='resume marker',parent_id='original')
         data={'model':'probe','messages':messages,'tools':tools}
-        with self.assertRaises(ValueError):f.reply(data,{})
+        with self.assertRaises(ValueError):
+            f.reply(data,{})
         f.reply(data,{'kind':'primary','sessionID':'wrong'})
         self.assertIn('ambiguous parent session',f.errors)
         self.assertFalse(f.calls)
@@ -82,4 +90,5 @@ class WorkflowsTests(unittest.TestCase):
         self.assertFalse(f.done)
         self.assertTrue(f.errors)
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':
+    unittest.main()

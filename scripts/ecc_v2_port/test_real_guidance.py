@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from catalog import HERE
+
 sys.path.insert(0, str(HERE.parents[1]))
 from scripts.ecc_v2_port.real_guidance import guidance  # noqa: E402
 

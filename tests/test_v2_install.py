@@ -267,3 +267,18 @@ def test_build_source_keeps_v1_tag_and_offline_ecc(tmp_path, monkeypatch):
     assert len(calls)==3
     assert not any('opencode-pipeline:latest' in arg for cmd in calls for arg in cmd)
     assert docker.commands[-1][:2]==('image','rm')
+
+
+@pytest.mark.parametrize('target', ['build', 'run-agent', 'agent-up', 'check-agent', 'run-agent-v2'])
+@pytest.mark.parametrize('option', ['ARGS=--task-file /tmp/task', 'FLUTTER=1', 'SCANNER=1', 'OMNIROUTE=1'])
+def test_v2_rejects_ignored_v1_options(target, option):
+    result = make(target, option)
+    assert result.returncode != 0
+    assert 'RUNTIME=v1' in result.stderr
+    assert 'scripts.v2_install' not in result.stdout
+
+
+def test_v1_alias_accepts_legacy_options():
+    result = make('run-agent-v1', 'ARGS=--task-file /tmp/task', 'FLUTTER=1', 'SCANNER=1')
+    assert result.returncode == 0 and '--task-file /tmp/task' in result.stdout
+    assert 'docker-compose.flutter.yml' in result.stdout and 'docker-compose.scanner.yml' in result.stdout

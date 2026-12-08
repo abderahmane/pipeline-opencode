@@ -343,6 +343,15 @@ else
 # Fresh Linux build or exact admitted registry restore. No model calls.
 V2_REGISTRY_MAP ?=
 V2_FROM_SOURCE ?=
+# Fail before running any V2 recipe when a historical option would be ignored.
+# Explicit V1 aliases and legacy recipes still forward their options to V1.
+V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
+ifneq ($(filter $(V2_ENTRY_TARGETS),$(or $(MAKECMDGOALS),build)),)
+V1_ONLY_OPTIONS := $(strip $(foreach opt,ARGS FLUTTER SCANNER OMNIROUTE ECC_SHIELD_BUILD PERMISSIONS_PROBE,$(if $(filter-out undefined default,$(origin $(opt))),$(opt))))
+ifneq ($(V1_ONLY_OPTIONS),)
+$(error Options V1 incompatibles avec V2 : $(V1_ONLY_OPTIONS). Utiliser RUNTIME=v1 ou une cible *-v1)
+endif
+endif
 .PHONY: build agent-up run-agent check-agent smoke-v2 v2-status
 build:
 	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)

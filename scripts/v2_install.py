@@ -26,9 +26,9 @@ from typing import Any
 from opencode_pipeline.v2_docker import Docker, DockerError, host_env
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_ecc_setup as setup
+from scripts.v2_ecc_image_mac import build_context
 from scripts.v2_ecc_local import LINUX_IMAGE
 from scripts.v2_ecc_mac_probe import BINARY_SHA, probe_args
-from scripts.v2_ecc_image_mac import build_context
 
 ROOT = Path(__file__).resolve().parents[1]
 TAG = 'opencode-v2-r120:local'
@@ -154,9 +154,9 @@ def restore(docker: Docker, refs: dict[str, str]) -> str:
         except (DockerError, ValueError):
             docker.command('pull', '--platform=linux/amd64', refs[role], timeout=1800, limit=4*1024**2)
             if image_id(docker, refs[role]) != expected:
-                raise ValueError('registry-image-id-mismatch:' + role)
+                raise ValueError('registry-image-id-mismatch:' + role) from None
             if refs[role] not in (docker.inspect('image', 'inspect', refs[role]).get('RepoDigests') or []):
-                raise ValueError('registry-manifest-digest-mismatch:' + role)
+                raise ValueError('registry-manifest-digest-mismatch:' + role) from None
         if image_id(docker, expected) != expected:
             raise ValueError('admitted-image-missing:' + role)
     return LINUX_IMAGE

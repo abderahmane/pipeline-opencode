@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -19,10 +21,41 @@ from .v2_docker import Docker, bounded
 from .v2_image_lock import load_lock
 from .v2_output_guard import MAX_ARCHIVE, inspect_export
 from .v2_progress import ProgressCallback, emit
+from .v2_recovery import durable
 from .v2_run_state import RunJournal
 from .v2_staging import scan_archive
 from .v2_test_sandbox import run_tests_v2
 from .v2_worktree_guard import pack_tree
+
+MAX_DIAGNOSTICS_BYTES = 6 * 1024
+DIAGNOSTICS_MARKER = '[earlier test diagnostics omitted; full logs retained by host]\n'
+
+
+def bounded_diagnostics(text: str) -> str:
+    raw = text.encode('utf-8')
+    if len(raw) <= MAX_DIAGNOSTICS_BYTES:
+        return text
+    # Retain a valid UTF-8 tail, including the explicit omission marker.
+    return DIAGNOSTICS_MARKER + raw[-(MAX_DIAGNOSTICS_BYTES - len(DIAGNOSTICS_MARKER.encode())):].decode('utf-8', 'ignore')
+
+
+def write_qualification(path: Path, report: dict[str, Any]) -> None:
+    # Publish the complete fsynced report atomically, never replace evidence.
+    fd, name = tempfile.mkstemp(prefix='.qualification-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(json.dumps(report, sort_keys=True).encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(name, path, follow_symlinks=False)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        os.unlink(name)
+
 
 OID = re.compile(r'[0-9a-f]{40}')
 
@@ -173,10 +206,9 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             diagnostics = (result.stdout + '\n' + result.stderr).encode('utf-8')
             scan_output(diagnostics, scanner, scanner_sha)
             snapshot = out / 'failed-candidate.tar'
-            from .v2_recovery import durable
             durable(snapshot, raw)
             report['autocorrection_attempts'] = 1
-            candidate = fix(snapshot, diagnostics.decode('utf-8'))
+            candidate = fix(snapshot, bounded_diagnostics(diagnostics.decode('utf-8')))
     finally:
-        (out / 'qualification.json').write_text(json.dumps(report, sort_keys=True))
+        write_qualification(out / 'qualification.json', report)
     return report

@@ -37,11 +37,10 @@ def write(tmp_path, row):
 
 def test_profile(tmp_path):
     row = profile(tmp_path)
-    row.pop('seconds')
     args = launch.load_config(write(tmp_path, row))
     assert args.source == tmp_path / 'source'
     assert args.allow == ['app.py']
-    assert args.seconds == 180
+    assert args.seconds == row['seconds']
     assert args.authorize_local_provider is False
 
 
@@ -183,4 +182,11 @@ def test_generation_profile_rejects_invalid(tmp_path, key, value):
     row = profile(tmp_path)
     row[key] = value
     with pytest.raises(ValueError, match='local-generation-limits'):
+        launch.load_config(write(tmp_path, row))
+
+
+def test_native_budget_required(tmp_path):
+    row = profile(tmp_path)
+    row.pop('seconds')
+    with pytest.raises(ValueError, match='profile-schema'):
         launch.load_config(write(tmp_path, row))

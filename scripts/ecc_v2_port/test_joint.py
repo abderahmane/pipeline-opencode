@@ -2,9 +2,8 @@
 import json
 import shutil
 
-import pytest
-
 import native_smoke as smoke
+import pytest
 
 
 @pytest.fixture

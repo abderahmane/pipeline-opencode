@@ -127,7 +127,7 @@ Les cibles spécialisées anciennes (`make smoke`, `make test`, `make lint`,
 `make egress-up`, etc.) conservent volontairement leur comportement V1 ;
 utiliser `make smoke-v2` pour R12.0. Les cibles de recherche historiques
 `opencode-v2-*` restent accessibles et ne désignent pas la nouvelle
-installation R12.0. Pas de sélection implicite de V1 si V2 est bloquée.
+installation R12.0. Pas de sélection implicite de V1 si V2 est bloquée. Depuis R12.2, les options V1 `ARGS`, `FLUTTER`, `SCANNER`, `OMNIROUTE`, `ECC_SHIELD_BUILD` et `PERMISSIONS_PROBE` sont refusées sur les commandes V2 principales ; utiliser explicitement V1.
 
 ## 4. Validation et limites
 

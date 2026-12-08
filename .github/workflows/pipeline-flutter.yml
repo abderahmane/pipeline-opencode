@@ -58,7 +58,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      RUNTIME: v1 # historical Compose workflow, never promoted implicitly
       # Sous-arbre cgroup délégué. SANS TIRET dans le nom : systemd lit le tiret
       # d'un nom de slice comme une HIÉRARCHIE (« opencode-agent.slice » devient
       # /opencode.slice/opencode-agent.slice, pas /opencode-agent.slice). Constat
@@ -707,7 +706,7 @@ jobs:
       - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: |
-          make build
+          make build RUNTIME=v1
           make build-agent-flutter
 
       - name: Amorce la config ECC de l'agent depuis l'image (montée en lecture seule par le compose agent)

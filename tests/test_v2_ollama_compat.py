@@ -7,7 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from scripts.ecc_v2_port import ollama_compat as shim, local_runner as runner
+from scripts.ecc_v2_port import local_runner as runner
+from scripts.ecc_v2_port import ollama_compat as shim
 
 MODEL = 'probe'
 HEADERS = {'Authorization': 'Bearer local-no-secret', 'Content-Type': 'application/json'}
@@ -54,7 +55,7 @@ def test_custom_settings_and_penalty():
 
 
 @contextlib.contextmanager
-def upstream(*, finish='stop', done=True, status=200, count=8):
+def upstream(*, finish='stop', done=True, status=200, count=8, prompt=20, usage=True):
     seen = []
     class Mock(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -64,7 +65,7 @@ def upstream(*, finish='stop', done=True, status=200, count=8):
             seen.append((row, dict(self.headers)))
             frames = [{'choices': [{'index': 0, 'delta': {'content': 'OK'}, 'finish_reason': None}]},
                       {'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}]},
-                      {'choices': [], 'usage': {'completion_tokens': count}}]
+                      {'choices': [], **({'usage': {'completion_tokens': count, 'prompt_tokens': prompt}} if usage else {})}]
             if row.get('stream'):
                 payload = b''.join(b'data: '+json.dumps(f).encode()+b'\n\n' for f in frames)
                 if done:
@@ -72,7 +73,7 @@ def upstream(*, finish='stop', done=True, status=200, count=8):
                 ctype = 'text/event-stream'
             else:
                 payload = json.dumps({'choices': [{'index': 0, 'message': {'content': 'OK'},
-                    'finish_reason': finish}], 'usage': {'completion_tokens': count}}).encode()
+                    'finish_reason': finish}], **({'usage': {'completion_tokens': count, 'prompt_tokens': prompt}} if usage else {})}).encode()
                 ctype = 'application/json'
             self.send_response(status)
             self.send_header('Content-Type', ctype)
@@ -161,3 +162,19 @@ def test_generation_config_preserves_policies():
 def test_no_request_no_success():
     with pytest.raises(ValueError):
         shim.Witness().verify()
+
+
+@pytest.mark.parametrize('stream', [True, False])
+@pytest.mark.parametrize('kwargs', [{'prompt': 8184}, {'prompt': 8192}, {'prompt': -1}, {'usage': False}])
+def test_reject_exhausted_or_unverified_context(stream, kwargs):
+    with upstream(**kwargs) as (port, _), shim.proxy('127.0.0.1', port, MODEL, fixture=True) as (local, witness):
+        post(local, stream=stream)
+        with pytest.raises(ValueError, match='incomplete'):
+            witness.verify()
+
+
+def test_request_size_and_usage_requested():
+    raw, _, _ = shim.rewrite(request(stream=True, stream_options={'include_usage': False}), MODEL, 512, .8)
+    assert json.loads(raw)['stream_options'] == {'include_usage': True}
+    with pytest.raises(ValueError, match='provider-input-size'):
+        shim.rewrite(json.dumps({'model': MODEL, 'messages': [{'role': 'user', 'content': 'x' * shim.MAX_REQUEST_BYTES}]}).encode(), MODEL, 512, .8)

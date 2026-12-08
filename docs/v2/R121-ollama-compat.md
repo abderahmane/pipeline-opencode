@@ -32,8 +32,7 @@ options natives susceptibles de contourner le plafond et sérialise les
 appels amont. Aucun retry interne au shim, aucune trace du contenu des
 requêtes ou des réponses. Réponses JSON/SSE bornées ; une génération sans
 terminaison normale, tronquée (`length`), invalide ou en erreur empêche
-l'export, même si le CLI retourne zéro. Les compteurs d'usage disponibles
-sont vérifiés. Le shim ne peut pas mesurer des tokens que le fournisseur
+l'export, même si le CLI retourne zéro. Depuis R12.2, les compteurs d'usage sont exigés et vérifiés (voir R122-audit-fixes.md). Le shim ne peut pas mesurer des tokens que le fournisseur
 ne rapporte pas et n'est pas une garantie contre un fournisseur malveillant.
 
 ## Utilisation
@@ -77,7 +76,7 @@ Les trois nouveaux champs sont facultatifs et ont les valeurs suivantes :
   automatique si le shim échoue. Les verrous réseau restent applicables.
 
 Le délai HTTP reste 900 secondes et le budget natif par tentative 7200 s
-maximum (défaut 180 s). Le réglage Ollama 4 threads, Flash Attention,
+maximum (R12.2 : `seconds` explicite obligatoire, voir R122-audit-fixes.md). Le réglage Ollama 4 threads, Flash Attention,
 cache q8_0 et modèle chargé est une responsabilité du fournisseur existant.
 
 ```sh

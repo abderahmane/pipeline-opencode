@@ -32,7 +32,7 @@ def migration(old, installed: Path, manifest=None):
         if not text.startswith('---\n') or '\n---\n' not in text[4:]:
             raise ValueError('invalid ECC Markdown')
         body = text.split('---\n', 2)[2].strip()
-        if '!`' in body or '{file:' in body or not '$ARGUMENTS' in body:
+        if '!`' in body or '{file:' in body or '$ARGUMENTS' not in body:
             raise ValueError('unsafe or unsupported ECC command template')
         heading = next(line for line in body.splitlines() if line.startswith('# '))
         first_line = next(line for line in prompt.splitlines() if line.strip())

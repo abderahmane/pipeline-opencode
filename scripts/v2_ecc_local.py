@@ -26,16 +26,22 @@ from opencode_pipeline.v2_confinement import canonical_component, seccomp_digest
 from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_image_lock import load_lock
 from opencode_pipeline.v2_output_guard import MAX_ARCHIVE, validate_archive
-from opencode_pipeline.v2_progress import Progress, private_directory, snapshot as phase_snapshot
+from opencode_pipeline.v2_progress import Progress, private_directory
+from opencode_pipeline.v2_progress import snapshot as phase_snapshot
 from opencode_pipeline.v2_real_flow import review_bundle
-from opencode_pipeline.v2_real_git import inventory, prepare, qualify
+from opencode_pipeline.v2_real_git import (
+    bounded_diagnostics,
+    inventory,
+    prepare,
+    qualify,
+)
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_test_sandbox import scan_output
-from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
 from scripts.ecc_v2_port.ollama_compat import settings as generation_settings
+from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
-# Explicit per-attempt ceiling for slow local CPU inference; default stays 180.
+# Explicit per-attempt ceiling for slow local CPU inference.
 MAX_NATIVE_SECONDS = 7200
 MAX_LINE = 4 * ((MAX_ARCHIVE + 2) // 3) + 32
 NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete', 'generation-incomplete'})
@@ -208,7 +214,7 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
             raise ValueError('mount-path')
         (context / 'baseline.tar').write_bytes(raw)
         (context / 'spec.json').write_text(json.dumps({'sha256': hashlib.sha256(raw).hexdigest(),
-            'task': task, 'diagnostics': diagnostics, 'allowed': allowed, 'model': model,
+            'task': task, 'diagnostics': bounded_diagnostics(diagnostics), 'allowed': allowed, 'model': model,
             'address': address, 'port': port, 'seconds': seconds,
             'generation': generation_settings(**(generation or {}))}))
         for file in ('local_runner.py', 'local_plugin.mjs', 'ollama_compat.py'):
@@ -345,7 +351,7 @@ def main() -> int:
         run.add_argument('--' + name, required=True)
     run.add_argument('--allow', action='append', required=True)
     run.add_argument('--provider-port', type=int, required=True)
-    run.add_argument('--seconds', type=int, default=180)
+    run.add_argument('--seconds', type=int, required=True)
     run.add_argument('--test-timeout', type=int, default=120)
     run.add_argument('--provider-mode', choices=('ollama', 'openai-compatible'), default='ollama')
     run.add_argument('--output-tokens', type=int, default=512)

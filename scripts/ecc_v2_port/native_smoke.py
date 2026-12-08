@@ -11,8 +11,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from workflows import migration, PRIORITY
+
 from catalog import catalog
+from workflows import PRIORITY, migration
 
 ROOT = Path('/tmp/ecc-v2-work')
 CONFIG = Path('/tmp/ecc-v2-config')
@@ -580,7 +581,7 @@ def main():
         env={k:os.environ[k] for k in ('PATH','LANG','LC_ALL','TZ','HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','ECC_V2_PORT_EXPERIMENT','ECC_V2_WORKFLOWS','ECC_V2_PACKAGED') if k in os.environ}
         env.update(OPENCODE_CONFIG_DIR=str(CONFIG),ECC_FIXTURE_TOKEN=TOKEN,NO_PROXY='*')
         try:
-            p=subprocess.run([EXE,'run','--standalone','--agent','ecc-port-check','--model','ecc-fixture/probe','--format','json','--',parent_message],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=150)
+            p=subprocess.run([EXE,'run','--standalone','--agent','ecc-port-check','--model','ecc-fixture/probe','--format','json','--',parent_message],cwd=ROOT,env=env,capture_output=True,timeout=150)
             rc=p.returncode
             text=p.stdout.decode(errors='replace')
             diagnostics=(text+'\n'+p.stderr.decode(errors='replace'))
@@ -604,7 +605,8 @@ def main():
                     try:
                         event=json.loads(line)
                         if event.get('type')=='step_start' and isinstance(event.get('sessionID'),str):
-                            restart_sid=event['sessionID']; break
+                            restart_sid=event['sessionID']
+                            break
                     except (ValueError,AttributeError):
                         pass
                 if restart_sid:
@@ -614,7 +616,7 @@ def main():
                         resume_cases.append(('ecc-memory-search',{'query':'R105_VAULT_PERSISTENCE_MARKER'},'R105_VAULT_PERSISTENCE_MARKER'))
                     resume_fixture=Fixture(resume_cases, parent_message='Resume ECC memory fixture only.', parent_id=restart_sid)
                     fixture=resume_fixture
-                    q=subprocess.run([EXE,'run','--standalone','--session',restart_sid,'--agent','ecc-port-check','--model','ecc-fixture/probe','--format','json','--','Resume ECC memory fixture only.'],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=65)
+                    q=subprocess.run([EXE,'run','--standalone','--session',restart_sid,'--agent','ecc-port-check','--model','ecc-fixture/probe','--format','json','--','Resume ECC memory fixture only.'],cwd=ROOT,env=env,capture_output=True,timeout=65)
                     restart_rc=q.returncode
                     restart_text=q.stdout.decode(errors='replace')
                     restart_diagnostics=restart_text+'\n'+q.stderr.decode(errors='replace')
