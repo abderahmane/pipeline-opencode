@@ -171,6 +171,9 @@ def main():
                         or self.headers.get('Authorization') != 'Bearer ' + TOKEN):
                     raise ValueError('fixture framing')
                 data = json.loads(self.rfile.read(size))
+                if (type(data.get('max_tokens')) is not int or not 1 <= data['max_tokens'] <= 512
+                        or 'max_completion_tokens' in data or data.get('frequency_penalty') != 0.8):
+                    raise ValueError('fixture generation cap')
                 text, call = fixture.reply(data, self.headers.get('x-ecc-fixture-session'), self.headers.get('x-ecc-fixture-kind'))
                 self.send(response(data.get('stream', False), text, call),
                           'text/event-stream' if data.get('stream') else 'application/json')
@@ -195,7 +198,7 @@ def main():
             or len({row['childID'] for row in links}) != len(links)
             or any(row['childID'] not in fixture.children[row['name']] for row in links)):
         raise ValueError('fixture linked child identity')
-    print('R112_NATIVE_PASS ' + json.dumps({'calls': len(fixture.calls), 'children': sorted(fixture.children)}), flush=True)
+    print('R112_NATIVE_PASS ' + json.dumps({'calls': len(fixture.calls), 'children': sorted(fixture.children), 'shim': True}), flush=True)
 
 
 if __name__ == '__main__':

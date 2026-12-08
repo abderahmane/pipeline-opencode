@@ -27,7 +27,7 @@ def frames(files=None):
     raw = b''.join(b'R111_EVENT ' + json.dumps({'event': event, 'name': name}).encode()+b'\n'
                    for name in check.COMMANDS for event in ('child-request', 'child-waited'))
     raw += b'R111_EXPORT ' + base64.b64encode(archive(files or {'app.py': check.AFTER, 'test_app.py': check.TEST})) + b'\n'
-    return raw + b'R112_NATIVE_PASS ' + json.dumps({'calls': 9, 'children': sorted(check.COMMANDS)}).encode()+b'\n'
+    return raw + b'R112_NATIVE_PASS ' + json.dumps({'calls': 9, 'children': sorted(check.COMMANDS), 'shim': True}).encode()+b'\n'
 
 
 def test_native_report():

@@ -163,3 +163,24 @@ def test_http_monitor(tmp_path):
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+
+def test_generation_profile_defaults_and_explicit(tmp_path):
+    row = profile(tmp_path)
+    for key in ('provider_mode', 'output_tokens', 'frequency_penalty'):
+        row.pop(key)
+    args = launch.load_config(write(tmp_path, row))
+    assert local.generation(args) == {'mode': 'ollama', 'output': 512, 'frequency': .8}
+    row.update(provider_mode='openai-compatible', output_tokens=1024, frequency_penalty=0)
+    assert local.generation(launch.load_config(write(tmp_path, row))) == {
+        'mode': 'openai-compatible', 'output': 1024, 'frequency': 0}
+
+
+@pytest.mark.parametrize('key,value', [('provider_mode', 'external'), ('output_tokens', 0),
+    ('output_tokens', True), ('output_tokens', 4097), ('frequency_penalty', -1),
+    ('frequency_penalty', 2.5), ('frequency_penalty', '0.8')])
+def test_generation_profile_rejects_invalid(tmp_path, key, value):
+    row = profile(tmp_path)
+    row[key] = value
+    with pytest.raises(ValueError, match='local-generation-limits'):
+        launch.load_config(write(tmp_path, row))

@@ -210,8 +210,9 @@ def test_orchestration_reuses_independent_gate(monkeypatch, tmp_path, seconds):
         out.mkdir()
         (out/'baseline.tar').write_bytes(b'base')
     monkeypatch.setattr(local, 'prepare', prepare)
-    def producer(raw, task, diagnostics, out, allowed, *args):
+    def producer(raw, task, diagnostics, out, allowed, *args, **kwargs):
         assert args[-1] == seconds
+        assert kwargs['generation'] == {'mode': 'ollama', 'output': 512, 'frequency': 0.8}
         history.append(('producer', raw, task, diagnostics, allowed))
         p = out/('candidate-'+str(len(history)))
         p.write_bytes(b'candidate')

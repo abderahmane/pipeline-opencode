@@ -21,6 +21,7 @@ from pathlib import Path
 
 from opencode_pipeline.v2_output_guard import validate_archive
 from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
+from scripts.v2_ecc_local import candidate_image
 from scripts.v2_ecc_mac_probe import image_id, probe_args
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +63,7 @@ def parse(raw: bytes, rc: int) -> bytes:
             export = base64.b64decode(line[12:], validate=True)
         elif line.startswith(b'R112_NATIVE_PASS ') and export is not None:
             row = json.loads(line[17:])
-            if row != {'calls': 9, 'children': sorted(COMMANDS)}:
+            if row != {'calls': 9, 'children': sorted(COMMANDS), 'shim': True}:
                 raise ValueError('offline native report')
             final = True
         else:
@@ -83,7 +84,7 @@ def context(path: Path) -> None:
     (path/'spec.json').write_text(json.dumps({'sha256': hashlib.sha256(raw).hexdigest(),
         'task': 'R112_PARENT_FIXED: change answer to return 3.', 'diagnostics': '', 'allowed': ['app.py'],
         'model': 'probe', 'address': '127.0.0.1', 'port': 0, 'seconds': 180}))
-    for name in ('local_runner.py', 'local_plugin.mjs', 'local_fixture.py'):
+    for name in ('local_runner.py', 'local_plugin.mjs', 'local_fixture.py', 'ollama_compat.py'):
         shutil.copyfile(ROOT/'scripts/ecc_v2_port'/name, path/name)
     package = path/'opencode_pipeline'
     package.mkdir()
@@ -94,13 +95,13 @@ def context(path: Path) -> None:
         file.chmod(0o755 if file.is_dir() else 0o444)
 
 
-def docker_args(path: Path, name: str, cid: Path, program: list[str]) -> list[str]:
+def docker_args(path: Path, name: str, cid: Path, program: list[str], image: str = IMAGE) -> list[str]:
     if ',' in str(path):
         raise ValueError('mount path')
-    args = probe_args(IMAGE, name, 'v2', None)
+    args = probe_args(image, name, 'v2', None)
     args = args[:args.index('--entrypoint')]
     return ['docker', *args, '--pull', 'never', '--cidfile', str(cid), '--mount',
-            f'type=bind,source={path},target=/r111-input,readonly', '--entrypoint', 'python3', IMAGE, *program]
+            f'type=bind,source={path},target=/r111-input,readonly', '--entrypoint', 'python3', image, *program]
 
 
 def execute(args: list[str], log: Path, cid: Path, timeout: int) -> int:
@@ -120,14 +121,15 @@ def run_check(parent: Path) -> int:
     result = {'status': 'FAIL_OR_INCONCLUSIVE', 'production_ready': False, 'qualified': False}
     print(f'Reports: {out}', flush=True)
     try:
-        if image_id(IMAGE) != IMAGE:
-            raise ValueError('exact R10.5 image required')
+        image = candidate_image()
+        if image_id(image) != image:
+            raise ValueError('exact native candidate image required')
         with tempfile.TemporaryDirectory(prefix='input-', dir=out) as tmp:
             path = Path(tmp)
             context(path)
             cid = out/'native.cid'
             rc = execute(docker_args(path, 'ecc-'+out.name.lower(), cid,
-                         ['-I', '/r111-input/local_fixture.py']), out/'native.log', cid, 240)
+                         ['-I', '/r111-input/local_fixture.py'], image), out/'native.log', cid, 240)
             result['native_exit'] = rc
             log = out/'native.log'
             if log.stat().st_size > MAX_LOG:
@@ -153,13 +155,13 @@ def run_check(parent: Path) -> int:
                 code = execute(docker_args(testdir, 'ecc-'+out.name.lower()+'-'+label, cid,
                     ['-I', '-B', '-c', 'import sys,unittest;sys.path.insert(0,"/r111-input");'
                      'r=unittest.TextTestRunner().run(unittest.defaultTestLoader.discover("/r111-input"));'
-                     'sys.exit(0 if r.wasSuccessful() and r.testsRun==1 else 1 if r.testsRun==1 and not r.errors and len(r.failures)==1 and \"AssertionError: 1 != 3\" in r.failures[0][1] else 2)']),
+                     'sys.exit(0 if r.wasSuccessful() and r.testsRun==1 else 1 if r.testsRun==1 and not r.errors and len(r.failures)==1 and \"AssertionError: 1 != 3\" in r.failures[0][1] else 2)'], image),
                     out/(label+'.log'), cid, 60)
                 test_codes.append(code)
             result['test_codes'] = test_codes
             if test_codes != [1, 0]:
                 raise ValueError('independent fixture test')
-            result.update(status='PASS_R112_NATIVE_OFFLINE', native_calls=9, children=sorted(COMMANDS), image=IMAGE)
+            result.update(status='PASS_R112_NATIVE_OFFLINE', native_calls=9, children=sorted(COMMANDS), image=image, shim_caps_verified=True)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         result['error_type'] = type(exc).__name__
         print(f'Incomplete: {type(exc).__name__}', flush=True)

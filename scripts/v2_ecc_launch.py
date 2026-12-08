@@ -14,7 +14,7 @@ from scripts.v2_operator import serve
 PATHS = frozenset({'source', 'out', 'task_file', 'lock', 'seccomp', 'scanner', 'monitor_directory'})
 STRINGS = frozenset({'commit', 'scanner_sha256', 'network', 'provider', 'model'})
 REQUIRED = PATHS | STRINGS | {'allow', 'provider_port', 'schema'}
-OPTIONAL = {'seconds', 'test_timeout'}
+OPTIONAL = {'seconds', 'test_timeout', 'provider_mode', 'output_tokens', 'frequency_penalty'}
 # Fixed public codes only: never echo arbitrary exceptions or command contents.
 PUBLIC_REASONS = frozenset({
     'scanner-identity', 'scanner-untrusted-mode', 'scanner-digest-mismatch',
@@ -22,7 +22,7 @@ PUBLIC_REASONS = frozenset({
     'image-evidence-changed', 'image-evidence-mismatch', 'not-regular-file',
     'docker-not-local', 'docker-command-failed:image', 'image-identity-or-volumes',
     'dedicated-local-network-required', 'provider-must-be-alone-on-private-internal-network',
-    'provider-address', 'local-provider-limits', 'task-size',
+    'provider-address', 'local-provider-limits', 'local-generation-limits', 'task-size',
     'fresh-output-outside-source-required', 'fresh-separate-monitor-required',
     'allowed-existing-files-required', 'repository-runtime-config-refused',
     'test-files-protected', 'real-git-commit', 'real-git-empty',
@@ -63,6 +63,10 @@ def load_config(path: Path) -> argparse.Namespace:
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError('profile-limit')
         args[name] = value
+    generation = local.generation_settings(row.get('provider_mode', 'ollama'),
+                                           row.get('output_tokens', 512), row.get('frequency_penalty', 0.8))
+    args.update(provider_mode=generation['mode'], output_tokens=generation['output'],
+                frequency_penalty=generation['frequency'])
     args['authorize_local_provider'] = False
     return argparse.Namespace(**args)
 

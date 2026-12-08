@@ -32,12 +32,13 @@ from opencode_pipeline.v2_real_git import inventory, prepare, qualify
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_test_sandbox import scan_output
 from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
+from scripts.ecc_v2_port.ollama_compat import settings as generation_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit per-attempt ceiling for slow local CPU inference; default stays 180.
 MAX_NATIVE_SECONDS = 7200
 MAX_LINE = 4 * ((MAX_ARCHIVE + 2) // 3) + 32
-NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete'})
+NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete', 'generation-incomplete'})
 
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
@@ -194,7 +195,7 @@ def receive(name: str, children: ChildProgress, seconds: int) -> bytes:
 
 def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[str, ...],
              docker: Docker, network: str, provider: str, port: int, model: str, seccomp: Path,
-             children: ChildProgress, seconds: int) -> Path:
+             children: ChildProgress, seconds: int, *, generation: dict | None = None) -> Path:
     image = candidate_image()
     docker.image(image)
     cid, address = endpoint(docker, network, provider)
@@ -208,8 +209,9 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
         (context / 'baseline.tar').write_bytes(raw)
         (context / 'spec.json').write_text(json.dumps({'sha256': hashlib.sha256(raw).hexdigest(),
             'task': task, 'diagnostics': diagnostics, 'allowed': allowed, 'model': model,
-            'address': address, 'port': port, 'seconds': seconds}))
-        for file in ('local_runner.py', 'local_plugin.mjs'):
+            'address': address, 'port': port, 'seconds': seconds,
+            'generation': generation_settings(**(generation or {}))}))
+        for file in ('local_runner.py', 'local_plugin.mjs', 'ollama_compat.py'):
             shutil.copyfile(ROOT / 'scripts/ecc_v2_port' / file, context / file)
         package = context / 'opencode_pipeline'
         package.mkdir()
@@ -255,12 +257,18 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
     return target
 
 
+def generation(a: argparse.Namespace) -> dict:
+    return generation_settings(getattr(a, 'provider_mode', 'ollama'),
+                               getattr(a, 'output_tokens', 512), getattr(a, 'frequency_penalty', 0.8))
+
+
 def preflight(a: argparse.Namespace) -> tuple[str, Path, Path, Path, Path, Path, tuple[str, ...], Docker, Path]:
     """Read-only admission checks shared by the operator and the actual run."""
     if (not MODEL.fullmatch(a.model) or not 1 <= a.provider_port <= 65535
             or type(a.seconds) is not int or not 1 <= a.seconds <= MAX_NATIVE_SECONDS
             or not 1 <= a.test_timeout <= 300):
         raise ValueError('local-provider-limits')
+    generation(a)
     if a.task_file.stat().st_size > 32000:
         raise ValueError('task-size')
     task = a.task_file.read_text()
@@ -302,7 +310,7 @@ def run_local(a: argparse.Namespace) -> dict[str, Any]:
         progress('DEVELOPMENT')
         def generate(raw: bytes, diagnostics: str) -> Path:
             return producer(raw, task, diagnostics, out, allowed, docker, a.network, a.provider, a.provider_port,
-                            a.model, seccomp, children, a.seconds)
+                            a.model, seccomp, children, a.seconds, generation=generation(a))
         candidate = generate((out / 'baseline.tar').read_bytes(), '')
         def fix(path: Path, diagnostics: str) -> Path:
             progress('CORRECTION')
@@ -339,6 +347,9 @@ def main() -> int:
     run.add_argument('--provider-port', type=int, required=True)
     run.add_argument('--seconds', type=int, default=180)
     run.add_argument('--test-timeout', type=int, default=120)
+    run.add_argument('--provider-mode', choices=('ollama', 'openai-compatible'), default='ollama')
+    run.add_argument('--output-tokens', type=int, default=512)
+    run.add_argument('--frequency-penalty', type=float, default=0.8)
     run.add_argument('--authorize-local-provider', action='store_true')
     monitor = sub.add_parser('monitor')
     monitor.add_argument('--directory', type=Path, required=True)

@@ -14,7 +14,7 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
 - Code publié sur **GitLab (y compris auto-hébergé), GitHub, Bitbucket Cloud, Gitea/Forgejo ou Azure DevOps Repos** (voir [guide des forges](FORGES.md)).
 
-## Démarrage rapide V2 (R12.0)
+## Démarrage rapide V2 (R12.1)
 
 Sur Linux amd64 avec Docker local/cgroup v2, Git, Make et Python 3.11+ :
 
@@ -30,6 +30,8 @@ restaurer les images admises et configurer un fournisseur local ; aucune
 admission automatique d'une image reconstruite, aucun appel modèle implicite.
 Voir **[Installation R12.0](docs/v2/R120-installation.md)** pour les deux
 modes (reconstruction et restauration par digest), les prérequis et limites.
+Le correctif de compatibilité Ollama R12.1 est intégré au runner local ; voir
+**[Génération bornée R12.1](docs/v2/R121-ollama-compat.md)**.
 
 ## Démarrage rapide V1 (historique)
 

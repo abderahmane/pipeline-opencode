@@ -18,6 +18,11 @@ from opencode_pipeline.v2_confinement import classify_name  # noqa: E402
 from opencode_pipeline.v2_output_guard import validate_archive  # noqa: E402
 from opencode_pipeline.v2_worktree_guard import pack_tree  # noqa: E402
 
+if __package__:
+    from . import ollama_compat
+else:
+    import ollama_compat
+
 ROOT = Path('/tmp/ecc-local-work')
 CONFIG = Path('/tmp/ecc-local-config')
 PORT = Path('/opt/ecc-port')
@@ -29,7 +34,7 @@ TOOLS = ('run-tests', 'check-coverage', 'security-audit', 'format-code', 'lint-c
 AGENTS = ('planner', 'tdd-guide', 'build-error-resolver', 'code-reviewer', 'security-reviewer')
 
 
-def config(catalog: dict, model: str, address: str, port: int, allowed: list[str]) -> dict:
+def config(catalog: dict, model: str, address: str, port: int, allowed: list[str], generation: dict | None = None) -> dict:
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}', model):
         raise ValueError('model')
     if set(COMMANDS) - set(catalog['commands']) or set(AGENTS) - set(catalog['agents']):
@@ -71,7 +76,8 @@ def config(catalog: dict, model: str, address: str, port: int, allowed: list[str
                 'package': '@opencode/ai/providers/openai-compatible',
                 'settings': {'baseURL': f'http://{address}:{port}/v1', 'encoding': 'none',
                              'headerTimeout': 900_000},
-                'models': {model: {'name': model}}}}, 'model': selected, 'small_model': selected,
+                'models': {model: {'name': model, **({'limit': {'context': ollama_compat.CONTEXT,
+                    'output': generation['output']}} if generation and generation['mode'] == 'ollama' else {})}}}}, 'model': selected, 'small_model': selected,
             'default_agent': 'ecc-local', 'agents': agents, 'permissions': rules,
             'policies': [{'action': 'provider.use', 'resource': '*', 'effect': 'deny'},
                          {'action': 'provider.use', 'resource': 'local-ecc', 'effect': 'allow'},
@@ -108,7 +114,7 @@ def setup(raw: bytes, spec: dict) -> None:
         path.chmod(0o700 if path.is_dir() else 0o600)
     shutil.copyfile(INPUT / 'local_plugin.mjs', plugin / 'index.js')
     catalog = json.loads((PORT / 'catalog.json').read_text())
-    (CONFIG / 'opencode.json').write_text(json.dumps(config(catalog, spec['model'], spec['address'], spec['port'], spec['allowed'])))
+    (CONFIG / 'opencode.json').write_text(json.dumps(config(catalog, spec['model'], spec['address'], spec['port'], spec['allowed'], spec.get('generation'))))
     # Never transfer the real repository's .git, config, hooks or remotes.
     for args in (('init', '-q'), ('add', '.'), ('-c', 'user.name=ECC local', '-c', 'user.email=local@invalid', 'commit', '-qm', 'snapshot')):
         subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *args], cwd=ROOT, check=True,
@@ -144,6 +150,19 @@ def main(*, offline: bool = False, fixture_port: int | None = None) -> None:
         if spec['address'] != '127.0.0.1' or not fixture_port or spec['model'] != 'probe':
             raise ValueError('offline-fixture-spec')
         spec['port'] = fixture_port
+    generation = ollama_compat.settings(**spec.get('generation', {}))
+    spec['generation'] = generation
+    if generation['mode'] == 'ollama':
+        with ollama_compat.proxy(spec['address'], spec['port'], spec['model'],
+                                 generation['output'], generation['frequency'], fixture=offline) as (port, witness):
+            run_native({**spec, 'address': '127.0.0.1', 'port': port}, offline, witness)
+    else:
+        if offline:
+            raise ValueError('offline-shim-required')
+        run_native(spec, offline, None)
+
+
+def run_native(spec: dict, offline: bool, witness) -> None:
     raw = (INPUT / 'baseline.tar').read_bytes()
     if hashlib.sha256(raw).hexdigest() != spec['sha256']:
         raise ValueError('source-identity')
@@ -192,6 +211,8 @@ def main(*, offline: bool = False, fixture_port: int | None = None) -> None:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+    if witness is not None:
+        witness.verify()
     export, _ = pack_tree(ROOT)
     print('R111_EXPORT ' + base64.b64encode(export).decode('ascii'), flush=True)
 
@@ -199,7 +220,7 @@ def main(*, offline: bool = False, fixture_port: int | None = None) -> None:
 if __name__ == '__main__':
     try:
         main()
-    except Exception:
+    except Exception as exc:
         # No raw model output, request, source or credentials in the host stream.
         log = Path('/tmp/ecc-native.log')
         text = b''
@@ -212,5 +233,7 @@ if __name__ == '__main__':
                       'provider': (b'econnrefused', b'connection refused', b'connection reset')}
         reason = next((key for key, needles in categories.items() if any(n in text for n in needles)),
                       'native-incomplete' if log.is_file() else 'setup-incomplete')
+        if isinstance(exc, ValueError) and str(exc) == 'local-generation-incomplete':
+            reason = 'generation-incomplete'
         print('R111_ERROR ' + reason, flush=True)
         raise SystemExit(1)
