@@ -11,7 +11,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from v2_ecc_mac_probe import AGENT, BINARY_SHA, image_id, probe_args, run
+if __package__:
+    from .v2_ecc_mac_probe import AGENT, BINARY_SHA, image_id, probe_args, run
+else:
+    from v2_ecc_mac_probe import AGENT, BINARY_SHA, image_id, probe_args, run
 
 PORT = Path(__file__).resolve().parent/'ecc_v2_port'
 

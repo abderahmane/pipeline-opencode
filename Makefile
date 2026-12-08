@@ -1,8 +1,21 @@
+# R12.0 : V2 par défaut ; V1 et son Compose ne sont jamais démarrés implicitement
+# par les trois nouvelles commandes. Les anciennes cibles spécialisées restent
+# V1, sauf celles explicitement nommées opencode-v2-*, pipeline-* et ecc-*.
+RUNTIME ?= v2
+ifneq ($(RUNTIME),v1)
+ifneq ($(RUNTIME),v2)
+$(error RUNTIME doit valoir v1 ou v2)
+endif
+endif
+.DEFAULT_GOAL := build
+V2_CONFIG ?=
+PIPELINE_ARGS ?= --help
+V2_MONITOR_PORT ?= 8787
+
+ifeq ($(RUNTIME),v1)
 # Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
 IMAGE ?= opencode-pipeline
 
-# R11.3: default operator entry is V2. Explicit legacy build/Compose targets remain V1.
-.DEFAULT_GOAL := pipeline
 
 # Conteneur durci (lot 14, README « Conteneur durci ») : appliqué à smoke et check-config.
 # Pour s'en passer : make smoke HARDEN=
@@ -326,12 +339,61 @@ opencode-v2-ecc-check:
 ecc-pipeline-v2:
 	python3 -m scripts.v2_ecc_joint_mac run
 
+else
+# Fresh Linux build or exact admitted registry restore. No model calls.
+V2_REGISTRY_MAP ?=
+V2_FROM_SOURCE ?=
+.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status
+build:
+	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
+
+# No daemon to start on the host: the V2 native runner creates its own
+# disposable hardened container when an authorized task is launched.
+agent-up: v2-status
+ifneq ($(strip $(V2_CONFIG)),)
+	$(MAKE) pipeline-setup V2_CONFIG="$(V2_CONFIG)"
+	$(MAKE) pipeline-check V2_CONFIG="$(V2_CONFIG)"
+else
+	@echo 'Image installée ; aucun fournisseur ni tâche démarrés. Pour le pipeline : V2_CONFIG=profil.json.'
+endif
+
+run-agent:
+ifneq ($(strip $(V2_CONFIG)),)
+	$(MAKE) pipeline V2_CONFIG="$(V2_CONFIG)" V2_AUTHORIZE="$(V2_AUTHORIZE)"
+else
+	@echo 'Essai natif hors ligne uniquement. Pour une tâche : V2_CONFIG=profil.json V2_AUTHORIZE=1.'
+	python3 -m scripts.v2_install smoke
+endif
+
+check-agent: agent-up
+smoke-v2:
+	python3 -m scripts.v2_install smoke
+v2-status:
+	python3 -m scripts.v2_install check
+
+# Preserve the historical CI/dev recipes without accidentally changing the
+# Compose image underneath them. Explicit RUNTIME=v1 is recommended.
+LEGACY_TARGETS := test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress build-agent-flutter omniroute-up omniroute-logs npm-lock-check logs-up logs-down viewer-test version version-check opencode-v2-lock opencode-v2-lock-check opencode-v2-build opencode-v2-smoke opencode-v2-test opencode-v2-recipe opencode-v2-capture opencode-v2-r10-test opencode-v2-ecc-check ecc-pipeline-v2
+.PHONY: $(LEGACY_TARGETS)
+$(LEGACY_TARGETS):
+	$(MAKE) RUNTIME=v1 $@
+endif
+
+# Explicit V2 entry points work even if the operator selected RUNTIME=v1.
+.PHONY: install-v2 build-v2 agent-up-v2 run-agent-v2
+install-v2 build-v2:
+	$(MAKE) RUNTIME=v2 build
+agent-up-v2 run-agent-v2:
+	$(MAKE) RUNTIME=v2 $(@:-v2=)
+
+# Explicit V1 entry points preserve all historical Make options.
+.PHONY: build-v1 agent-up-v1 run-agent-v1 check-agent-v1
+build-v1 agent-up-v1 run-agent-v1 check-agent-v1:
+	$(MAKE) RUNTIME=v1 $(@:-v1=)
+
 # R11.2 : point d'entrée opérateur V2 (le Compose historique V1 reste distinct).
 # PIPELINE_ARGS doit être fourni explicitement ; aucun appel implicite.
-V2_CONFIG ?=
-PIPELINE_ARGS ?= --help
-V2_MONITOR_PORT ?= 8787
-.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup build-v1
+.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup
 pipeline:
 ifneq ($(strip $(V2_CONFIG)),)
 	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
@@ -348,7 +410,6 @@ pipeline-check:
 pipeline-monitor:
 	python3 -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
 
-build-v1: build
 
 ecc-local-check:
 	python3 -m scripts.v2_ecc_local_check
