@@ -136,9 +136,9 @@ def native_results(fixture, path):
 
 def main():
     # No external interface may be up. This check is never enabled by run_local.
+    import fcntl
     import socket
     import struct
-    import fcntl
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for _, name in socket.if_nameindex():
             flags = struct.unpack_from('H', fcntl.ioctl(sock, 0x8913, struct.pack('256s', name.encode())), 16)[0]

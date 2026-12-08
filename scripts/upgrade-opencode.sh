@@ -11,7 +11,7 @@
 #   scripts/upgrade-opencode.sh --version 1.18.34    # version précise
 #   scripts/upgrade-opencode.sh --auth-dir-only --dedicated-auth-dir   # SEULEMENT sauvegarde + dossier dédié
 #
-# Prérequis : node + npm sur la machine, et docker pour `make npm-lock-check` et `make build`.
+# Prérequis : node + npm sur la machine, et docker pour `make npm-lock-check` et `make build RUNTIME=v1`.
 # Ce script ne touche pas aux conteneurs en cours : recréer `agent` reste à faire une fois le run terminé.
 # Les sauvegardes vont dans ~/.opencode-pipeline-backups (hors dépôt : elles contiennent des secrets).
 set -euo pipefail
@@ -41,7 +41,7 @@ Options :
   --same-minor       reste dans la même version mineure (ex. 1.18.x)
   --allow-major      autorise un changement de version majeure
   --dry-run          affiche le choix et s'arrête
-  --no-build         ne lance pas `make build`
+  --no-build         ne lance pas `make build RUNTIME=v1`
   --skip-lock-check  ne lance pas `make npm-lock-check` (sans docker)
   --force            passe outre l'âge minimal (déconseillé : risque de version compromise)
   --no-backup        ne sauvegarde pas le dossier d'identifiants d'opencode
@@ -314,11 +314,11 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
 fi
 
 if [ "$BUILD" = "1" ]; then
-  echo "→ make build"
-  make build
+  echo "→ make build RUNTIME=v1"
+  make build RUNTIME=v1
   BUILT="image construite"
 else
-  BUILT="image NON construite : lance make build"
+  BUILT="image NON construite : lance make build RUNTIME=v1"
 fi
 
 echo
@@ -331,5 +331,5 @@ Quand AUCUN run n'est en cours :
   docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml up -d --no-deps --force-recreate agent
   docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml exec agent opencode --version
   docker compose -f docker-compose.egress.yml -f docker-compose.agent.yml exec agent opencode run "dis bonjour"
-Retour arrière : git checkout -- $TOOLS Dockerfile && make build   (identifiants : $BACKUP_ROOT)
+Retour arrière : git checkout -- $TOOLS Dockerfile && make build RUNTIME=v1   (identifiants : $BACKUP_ROOT)
 EOF

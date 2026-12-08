@@ -400,8 +400,8 @@ def main():
     if os.environ.get('ECC_V2_PORT_EXPERIMENT') != '1':
         raise RuntimeError('offline fixture only')
     # Refuse any routable interface; Docker --network none may expose inactive kernel tunnels.
-    import socket
     import fcntl
+    import socket
     import struct
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for _, name in socket.if_nameindex():
