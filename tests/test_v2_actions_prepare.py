@@ -148,3 +148,51 @@ def test_gateway_copied_package_imports_outside_checkout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(prep, 'build', inspect_build)
     assert prep.gateway(None, 'pinned:base', context) == 'staged-image'
+
+
+def test_gateway_permissions_under_private_controller_umask(monkeypatch):
+    import os
+    import stat
+    import subprocess
+    import sys
+    import tempfile
+
+    # Docker copies the public contents into /opt/r10, not the private
+    # controller's ancestors. Reproduce that layout outside the checkout.
+    with tempfile.TemporaryDirectory(prefix='gateway-permissions-') as folder:
+        parent = Path(folder)
+        parent.chmod(0o755)
+        context = parent / 'gateway'
+
+        def inspect_build(docker, actual):
+            assert stat.S_IMODE(actual.stat().st_mode) == 0o700
+            staged = actual / 'gateway-src'
+            assert stat.S_IMODE(staged.stat().st_mode) == 0o755
+            for path in staged.rglob('*'):
+                assert stat.S_IMODE(path.stat().st_mode) == (0o755 if path.is_dir() else 0o644)
+            # Model the COPY destination, which is accessible to UID 1000.
+            copied = parent / 'image-root'
+            import shutil
+            shutil.copytree(staged, copied)
+            program = (actual / 'Dockerfile').read_text().splitlines()[-1]
+            prefix = 'RUN python3 -c "'
+            assert program.startswith(prefix) and program.endswith('"')
+            program = program[len(prefix):-1].replace('/opt/r10', str(copied))
+            env = dict(os.environ, PYTHONPATH=str(copied), PYTHONDONTWRITEBYTECODE='1')
+            # On a privileged test host exercise the real unprivileged UID;
+            # otherwise the mode assertions still enforce cross-UID access.
+            identity = dict(user=1000, group=1000, extra_groups=[]) if os.geteuid() == 0 else {}
+            subprocess.run([sys.executable, '-P', '-c', program], cwd=copied,
+                           env=env, check=True, capture_output=True, **identity)
+            return 'staged-image'
+
+        monkeypatch.setattr(prep, 'build', inspect_build)
+        previous = os.umask(0o077)
+        try:
+            assert prep.gateway(None, 'pinned:base', context) == 'staged-image'
+            # The preparation must not relax the controller's umask.
+            secret = parent / 'private-key'
+            secret.write_text('test-only')
+            assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+        finally:
+            os.umask(previous)

@@ -144,6 +144,14 @@ def gateway(docker: Docker, base: str, context: Path) -> str:
     # Make scripts a regular package and do not depend on the base image's
     # inherited working directory or Python search path.
     shutil.copyfile(ROOT / 'scripts/__init__.py', context / 'gateway-src/scripts/__init__.py')
+    # The Actions controller uses umask 077 for credentials. Docker COPY
+    # preserves source modes, but the pinned gateway runs as UID 1000.
+    # Make only these public build inputs readable/traversable, retaining
+    # the private outer context and the controller's restrictive umask.
+    source = context / 'gateway-src'
+    source.chmod(0o755)
+    for path in source.rglob('*'):
+        path.chmod(0o755 if path.is_dir() else 0o644)
     (context / 'Dockerfile').write_text('FROM ' + base + '\n'
         'WORKDIR /opt/r10\nENV PYTHONPATH=/opt/r10 PYTHONDONTWRITEBYTECODE=1\n'
         'COPY gateway-src/ /opt/r10/\n'
