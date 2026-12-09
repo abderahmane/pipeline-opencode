@@ -106,11 +106,14 @@ def test_dry_run_never_pulls_or_calls_model(monkeypatch, tmp_path):
     assert result['status'] == 'PASS' and result['provider_called'] is False and result['published'] is False
 
 
-def test_live_missing_key_stops(monkeypatch, tmp_path):
+@pytest.mark.parametrize('key', ['', 'token', 'other-key'])
+def test_live_adapter_defers_key_validation_to_native_pipeline(monkeypatch, tmp_path, key):
     dry_setup(monkeypatch)
-    monkeypatch.setattr(a, 'admitted_resources', lambda *args: pytest.fail('resources without key'))
-    with pytest.raises(ValueError, match='separate-opencode-key-required'):
-        a.run(BASE | {'DRY_RUN_INPUT': 'false'}, tmp_path, {}, 'token', '')
+    def stop_before_live_resources(*args):
+        raise ValueError('qualified-v2-resources-missing')
+    monkeypatch.setattr(a, 'admitted_resources', stop_before_live_resources)
+    with pytest.raises(ValueError, match='qualified-v2-resources-missing'):
+        a.run(BASE | {'DRY_RUN_INPUT': 'false'}, tmp_path, {}, 'token', key)
 
 
 def test_previous_branch_blocks_replay():
