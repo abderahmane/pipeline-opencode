@@ -31,11 +31,11 @@ def private_key(path: Path) -> str:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError('real-key-permissions')
-        raw = stream.read(4097)
-    if not 0 < len(raw) <= 4096:
-        raise ValueError('real-key-size')
+        # This is a private, regular operator-owned file, not agent input.
+        # Do not impose a provider-independent credential length.
+        raw = stream.read()
     key = raw.decode('utf-8').strip()
-    if len(key) < 8 or any(c.isspace() or ord(c) < 32 for c in key):
+    if not key or any(c.isspace() or ord(c) < 32 for c in key):
         raise ValueError('real-key-format')
     return key
 

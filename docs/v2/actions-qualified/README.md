@@ -22,7 +22,12 @@ ECC code-review/security ni une parité fonctionnelle complète avec V1.
 
 ## Configuration GitHub
 
-Déposer `OPENCODE_API_KEY` et `GITLAB_TOKEN` en Secrets Actions, jamais dans Git.
+Réutiliser le secret `GITLAB_TOKEN` et le secret V1 `OPENCODE_AUTH_JSON`
+(entrée `{"type":"api","key":"…"}` du fournisseur de `MODEL_DEV`). Le secret
+`OPENCODE_API_KEY`, s'il est non vide, reste prioritaire. Aucun nouveau secret
+n'est nécessaire si l'entrée API du fournisseur est déjà configurée. La passerelle
+HTTP exige une vraie clé API ; une entrée OAuth ou une clé d'un autre fournisseur
+ne peut pas s'y substituer. Les secrets ne sont jamais dans Git ni dans l'agent.
 Utiliser un jeton GitLab limité au projet d'issues et aux dépôts de test,
 révocable, avec les droits API et push requis. Restreindre les accès GitHub,
 utiliser une branche privée/revue, et ne pas exécuter des workflows non fiables
@@ -164,12 +169,14 @@ sur la branche par défaut après revue, sans copier les sources V2.
   contrôle GitLab, du dépôt, du profil, du commit et du périmètre des fichiers,
   sans IA ni publication. Les champs de périmètre peuvent rester vides.
 - Pour un LIVE : `dry_run=false`, `publish=true`, `sonde=false`, `batch=false`,
-  issue précise ; périmètre automatique par défaut. `publish=false` fait un essai réel
+  numéro facultatif : vide = issue admissible `status::todo` au plus grand IID ;
+  aucune issue admissible = succès sans travail ni appel IA. Périmètre automatique par défaut. `publish=false` fait un essai réel
   sans MR ; le candidat local est temporaire et n'est pas archivé.
 - Lot : numéro d'issue vide, `batch=true`, `batch_limit` entier positif choisi par l’opérateur (défaut 1). La durée maximale du job GitHub reste applicable. Utiliser
   `V2_ALLOWED_PATHS` et `V2_NEW_PATHS` par dépôt si une restriction explicite est souhaitée ; sinon périmètre automatique.
   Le lot s'arrête au premier échec, blocage ou état de publication incertain.
-  Une sonde n'est pas un lot. Aucun traitement implicite de toutes les issues.
+  Une sonde n'est pas un lot. Hors lot, une seule issue est traitée ; la sélection
+  automatique privilégie la plus récente (V1 sélectionnait le plus petit IID).
 - `feedback=true` : après MR brouillon vérifiée et seulement si l'issue approuvée
   n'a pas changé, passer de `status::todo` à `status::to_test` et ajouter une note
   avec l'URL de la MR. En cas d'échec ou réponse incertaine, signaler le retour

@@ -188,3 +188,20 @@ def test_nonlegacy_toolchain_probe_blocks_before_provider(tmp_path, monkeypatch)
                       test_profile='python-pytest')
     assert result['status'] == 'BLOCKED' and result['provider_called'] is False
     assert result['reason'] == 'v2-test-toolchain-unavailable-or-unqualified'
+
+
+@pytest.mark.parametrize('key', ['a', 'x'*4097, 'x'*16000])
+def test_private_key_has_no_arbitrary_length_restriction(tmp_path, key):
+    p = tmp_path / 'key'
+    p.write_text(key)
+    p.chmod(0o600)
+    assert flow.private_key(p) == key
+
+
+@pytest.mark.parametrize('key', ['', '  ', 'a b', 'a\x00b'])
+def test_private_key_rejects_empty_or_unsafe_header_value(tmp_path, key):
+    p = tmp_path / 'key'
+    p.write_text(key)
+    p.chmod(0o600)
+    with pytest.raises(ValueError, match='real-key-format'):
+        flow.private_key(p)

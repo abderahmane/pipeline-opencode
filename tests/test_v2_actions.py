@@ -106,7 +106,7 @@ def test_dry_run_never_pulls_or_calls_model(monkeypatch, tmp_path):
     assert result['status'] == 'PASS' and result['provider_called'] is False and result['published'] is False
 
 
-@pytest.mark.parametrize('key', ['', 'token', 'other-key'])
+@pytest.mark.parametrize('key', ['token', 'other-key'])
 def test_live_adapter_defers_key_validation_to_native_pipeline(monkeypatch, tmp_path, key):
     dry_setup(monkeypatch)
     def stop_before_live_resources(*args):
@@ -369,3 +369,102 @@ def test_unstructured_issue_uses_body_for_automatic_new_path(monkeypatch, tmp_pa
     report = {}
     a.run(BASE | {'ALLOW_INPUT': ''}, tmp_path, report, 'token', '')
     assert report['new_files'] == ['src/helper.py'] and report['status'] == 'PASS'
+
+
+@pytest.mark.parametrize('issue_input', ['', '  '])
+def test_automatic_issue_selects_newest_admissible(monkeypatch, tmp_path, issue_input):
+    class API(FakeAPI):
+        def request(self, path, **kwargs):
+            if '/issues?' in path:
+                return [ROW | {'iid': 7}, ROW | {'iid': 15}, ROW | {'iid': 19, 'author': {'username': 'other'}},
+                        ROW | {'iid': 18, 'labels': ['status::done', 'repo::app']}]
+            if '/issues/' in path:
+                assert path.endswith('/15')
+                return ROW | {'iid': 15}
+            return super().request(path, **kwargs)
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'GitLab', API)
+    report = {}
+    a.dispatch(BASE | {'ISSUE_INPUT': issue_input}, tmp_path, report, 'token', '')
+    assert report['issue'] == 15 and report['status'] == 'PASS'
+    assert report['provider_called'] is False
+
+
+def test_automatic_no_work_is_success_without_resources(monkeypatch, tmp_path):
+    class API(FakeAPI):
+        def request(self, path, **kwargs):
+            assert '/issues?' in path
+            return []
+    monkeypatch.setattr(a, 'GitLab', API)
+    monkeypatch.setattr(a, 'clone_pinned', lambda *_: pytest.fail('clone when queue empty'))
+    report = {}
+    a.dispatch(BASE | {'ISSUE_INPUT': '', 'DRY_RUN_INPUT': 'false'}, tmp_path, report, 'token', '')
+    assert report == {'status': 'PASS', 'mode': 'no_work', 'provider_called': False, 'published': False}
+
+
+def test_explicit_issue_still_overrides_automatic_selection(monkeypatch, tmp_path):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'eligible_issues', lambda *_: pytest.fail('unexpected listing'))
+    report = {}
+    a.dispatch(BASE, tmp_path, report, 'token', '')
+    assert report['issue'] == 10 and report['status'] == 'PASS'
+
+
+def test_v1_auth_json_selected_provider_and_explicit_precedence():
+    env = {'OPENCODE_AUTH_JSON': json.dumps({'opencode': {'type': 'api', 'key': 'zen-key'},
+                                            'google': {'type': 'api', 'key': 'other-key'}})}
+    assert a.provider_api_key(env, '', 'opencode/big-pickle') == 'zen-key'
+    assert a.provider_api_key(env, '', 'google/gemini') == 'other-key'
+    assert a.provider_api_key(env, 'explicit-key', 'opencode/big-pickle') == 'explicit-key'
+
+
+@pytest.mark.parametrize('auth,reason', [('', 'selected-provider-api-credential-missing'),
+    ('{"google":{"type":"api","key":"other"}}', 'selected-provider-api-credential-missing'),
+    ('{"opencode":{"type":"oauth","access":"other"}}', 'selected-provider-api-credential-missing'),
+    ('{invalid', 'opencode-auth-json-invalid')])
+def test_missing_or_wrong_credential_does_not_trigger_preparation(monkeypatch, tmp_path, auth, reason):
+    dry_setup(monkeypatch)
+    from scripts import v2_actions_prepare
+    monkeypatch.setattr(v2_actions_prepare, 'prepare', lambda *a, **kw: pytest.fail('preparation without key'))
+    with pytest.raises(ValueError, match=reason):
+        a.run(BASE | {'DRY_RUN_INPUT':'false', 'V2_AUTO_PREPARE':'true', 'OPENCODE_AUTH_JSON': auth},
+              tmp_path, {}, 'gitlab-key', '')
+
+
+def test_auto_prepare_receives_v1_api_key_in_private_file(monkeypatch, tmp_path):
+    dry_setup(monkeypatch)
+    from scripts import v2_actions_prepare
+    def stop(*args, **kwargs):
+        assert (tmp_path / 'provider.key').read_text() == 'zen-key'
+        assert (tmp_path / 'provider.key').stat().st_mode & 0o777 == 0o600
+        assert (tmp_path / 'gitlab.key').read_text() == 'gitlab-key'
+        raise ValueError('test-stop-before-build')
+    monkeypatch.setattr(v2_actions_prepare, 'prepare', stop)
+    env = BASE | {'DRY_RUN_INPUT':'false', 'V2_AUTO_PREPARE':'true',
+                  'OPENCODE_AUTH_JSON':'{"opencode":{"type":"api","key":"zen-key"}}'}
+    with pytest.raises(ValueError, match='test-stop-before-build'):
+        a.run(env, tmp_path, {}, 'gitlab-key', '')
+
+
+def test_workflow_entrypoint_reads_existing_secret_without_inheriting_it(monkeypatch, tmp_path, capsys):
+    auth = '{"opencode":{"type":"api","key":"dummy-zen-secret-1234"}}'
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setenv('GITLAB_TOKEN', 'dummy-gitlab-secret-1234')
+    monkeypatch.setenv('OPENCODE_API_KEY', '')
+    monkeypatch.setenv('OPENCODE_AUTH_JSON', auth)
+    monkeypatch.setenv('OPENCODE_RUNTIME', 'v2')
+    def dispatch(env, temp, report, token, key):
+        assert token == 'dummy-gitlab-secret-1234'
+        assert a.provider_api_key(env, key, 'opencode/big-pickle') == 'dummy-zen-secret-1234'
+        assert 'OPENCODE_AUTH_JSON' not in a.os.environ
+        assert 'OPENCODE_AUTH_JSON' not in a.clean_env()
+        report.update(status='PASS')
+    monkeypatch.setattr(a, 'dispatch', dispatch)
+    # main() intentionally tightens the runner's umask; restore it in pytest.
+    previous_umask = a.os.umask(0o077)
+    try:
+        assert a.main() == 0
+    finally:
+        a.os.umask(previous_umask)
+    assert 'dummy-zen-secret-1234' not in capsys.readouterr().out
+    assert 'dummy-gitlab-secret-1234' not in (tmp_path / 'pipeline-v2-summary.json').read_text()

@@ -285,6 +285,31 @@ def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str)
         return 'FAILED_OR_UNCERTAIN'
 
 
+def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
+    """Accept the dedicated key or V1's existing auth.json API credential.
+
+    Only the selected provider's API entry is used; never forward an auth.json
+    document, another provider's key, or an OAuth token as a bearer API key.
+    """
+    if explicit.strip():
+        return explicit.strip()
+    auth_json = env.get('OPENCODE_AUTH_JSON', '')
+    if auth_json.strip():
+        try:
+            auth = json.loads(auth_json)
+        except (ValueError, TypeError):
+            raise ValueError('opencode-auth-json-invalid') from None
+        provider = model.partition('/')[0]
+        entry = auth.get(provider) if isinstance(auth, dict) else None
+        if isinstance(entry, dict) and entry.get('type') == 'api':
+            key = entry.get('key')
+            if isinstance(key, str) and key.strip():
+                return key.strip()
+    # An authenticated HTTP transport cannot use an absent credential.
+    # Do not start expensive preparation in that case.
+    raise ValueError('selected-provider-api-credential-missing')
+
+
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
     api = GitLab(cfg['base'], token)
@@ -292,8 +317,17 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     if flag(env['SONDE_INPUT']):
         report.update(status='PASS', mode='sonde', candidate_issues=eligible_issues(api, cfg))
         return
-    require(bool(re.fullmatch(r'[1-9][0-9]{0,9}', env.get('ISSUE_INPUT', ''))), 'explicit-issue-number-required')
-    iid = int(env['ISSUE_INPUT'])
+    requested = env.get('ISSUE_INPUT', '').strip()
+    if requested:
+        require(bool(re.fullmatch(r'[1-9][0-9]{0,9}', requested)), 'invalid-issue-number')
+        iid = int(requested)
+    else:
+        candidates = eligible_issues(api, cfg)
+        if not candidates:
+            report.update(status='PASS', mode='no_work', provider_called=False, published=False)
+            return
+        # A single newest admissible todo by default; explicit batch remains opt-in.
+        iid = max(candidates)
     row = api.request(p + '/issues/' + str(iid))
     name, project, target = select_issue(row, cfg, iid)
     snapshot = issue_snapshot(api, cfg['tasks'], iid, cfg['authors'])
@@ -327,9 +361,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # From here on, explicit live dispatch. The trusted runner can prepare the
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
+    key = provider_api_key(env, key, model)
     keyfile, gitkey, providerfile = (temp / n for n in ('provider.key', 'gitlab.key', 'provider.json'))
-    # Reuse the native credential validation, without comparing values or
-    # making a separate provider call. Invalid keys must not waste a build.
+    # Native file permission/format checks, not a provider-specific length
+    # requirement. No separate provider call before resource preparation.
     automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
     resources = RESOURCES
     evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
@@ -501,7 +536,9 @@ def dispatch(env: dict[str, str], temp: Path, report: dict, token: str, key: str
 def main() -> int:
     token = os.environ.pop('GITLAB_TOKEN', '')
     key = os.environ.pop('OPENCODE_API_KEY', '')
+    auth_json = os.environ.pop('OPENCODE_AUTH_JSON', '')
     env = dict(os.environ)
+    env['OPENCODE_AUTH_JSON'] = auth_json
     report: dict = {'status': 'FAIL', 'production_ready': False, 'published': False}
     destination = Path(env['RUNNER_TEMP']) / 'pipeline-v2-summary.json'
     os.umask(0o077)
@@ -513,7 +550,11 @@ def main() -> int:
     except Exception as exc:
         report['status'] = 'BLOCKED' if report.get('mode') != 'live' else 'FAIL'
         report['reason'] = reason_code(exc)
-    if any(s and s in str(report) for s in (token, key)):
+    try:
+        selected_key = provider_api_key(env, key, env.get('MODEL_DEV') or 'opencode/big-pickle')
+    except ValueError:
+        selected_key = ''
+    if any(s and s in str(report) for s in (token, key, selected_key, auth_json)):
         report = {'status': 'FAIL', 'reason': 'redacted', 'production_ready': False}
     text = json.dumps(report, sort_keys=True, ensure_ascii=True)
     destination.write_text(text + '\n')

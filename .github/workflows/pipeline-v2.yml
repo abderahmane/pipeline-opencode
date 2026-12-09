@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: 'Numéro de l’issue GitLab (ou lot explicite)'
+        description: 'Numéro de l’issue GitLab (vide = dernière status::todo admissible)'
         type: string
         required: false
         default: ''
@@ -95,6 +95,7 @@ jobs:
           V2_TEST_TIMEOUT: ${{ vars.V2_TEST_TIMEOUT || '120' }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_AUTH_JSON: ${{ secrets.OPENCODE_AUTH_JSON }}
         run: python -m scripts.v2_actions
       - name: Rapport opérateur (aucune source ni secret)
         if: always()
