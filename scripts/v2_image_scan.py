@@ -80,7 +80,8 @@ def copy_bounded(src: BinaryIO, dest: BinaryIO, limit: int) -> tuple[int, str]:
     return count, digest.hexdigest()
 
 
-def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, diagnostics: bool = False) -> dict[str, Any]:
+def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, diagnostics: bool = False,
+               qualified_base: dict[str, Any] | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {'schema': 'v2-image-layer-scan/1', 'status': 'INCONCLUSIVE', 'image': image,
                               'qualified': False, 'scope': 'docker-save-config-and-all-referenced-layers-scanner-coverage',
                               'layers': [], 'secret_absence_proved': False,
@@ -129,6 +130,17 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                     or any(not isinstance(v, str) or not DIGEST.fullmatch(v) for v in diff_ids)
                     or any(not isinstance(v, str) for v in layers) or len(set(layers)) != len(layers)):
                 raise ValueError('image-layer-inventory')
+            # The caller may provide an authenticated historical scan. Reuse
+            # only an exact prefix of immutable diff IDs, still checking the
+            # uncompressed layer bytes against their content address below.
+            reused = []
+            if qualified_base is not None:
+                reused = qualified_base['layers']
+                if (not diagnostics or qualified_base.get('diagnostics_complete') is not True
+                        or qualified_base.get('error') or len(reused) > len(diff_ids)
+                        or [r['diff_id'] for r in reused] != diff_ids[:len(reused)]
+                        or any(r['scan']['status'] not in ('PASS', 'VIOLATION') for r in reused)):
+                    raise ValueError('image-base-evidence-mismatch')
             root = Path(tmp)
             config_dir = root / 'config'
             config_dir.mkdir()
@@ -157,6 +169,14 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                         size, actual = copy_bounded(src, dest, MAX_LAYER)
                 if 'sha256:' + actual != expected or not size or size % 512:
                     raise ValueError('image-layer-diff-id-mismatch')
+                if i < len(reused):
+                    # Exact bytes, same index and scanner identity; no new
+                    # review, and never reuse the image config scan.
+                    if reused[i]['index'] != i or reused[i]['bytes'] != size:
+                        raise ValueError('image-base-layer-evidence-mismatch')
+                    report['layers'].append(reused[i])
+                    shutil.rmtree(work)
+                    continue
                 blobs = work / 'blobs'
                 blobs.mkdir()
                 counts = dict.fromkeys(('files', 'links', 'special', 'sensitive_names', 'entries', 'file_bytes'), 0)
@@ -228,6 +248,8 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                                 'PASS' if not report['sensitive_names'] else 'INCONCLUSIVE')
             if diagnostics:
                 report['diagnostics_complete'] = True
+                if reused:
+                    report['reused_layer_count'] = len(reused)
             if report['sensitive_names'] and not violation:
                 report['reason'] = 'sensitive-name-review-required'
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, tarfile.TarError, subprocess.SubprocessError) as exc:

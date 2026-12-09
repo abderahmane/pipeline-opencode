@@ -18,6 +18,10 @@ on:
         description: 'Lecture et précontrôle uniquement, sans IA ni publication'
         type: boolean
         default: true
+      qualify_only:
+        description: 'Qualifier les ressources de cette issue, sans appel IA ni MR'
+        type: boolean
+        default: false
       publish:
         description: 'Autoriser la création de la MR brouillon après tests'
         type: boolean
@@ -64,10 +68,22 @@ jobs:
           python-version: '3.12'
       - name: Dépendances verrouillées
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: Restaurer les ressources déjà qualifiées
+        if: ${{ !inputs.sonde && (!inputs.dry_run || inputs.qualify_only) }}
+        id: qualified-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/v2-qualified-cache
+          key: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-
       - name: Exécuter le pipeline V2 (admission, issue, tests et MR)
+        id: execution
         env:
           OPENCODE_RUNTIME: v2
           V2_AUTO_PREPARE: 'true'
+          V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
+          QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
           V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
           ISSUE_INPUT: ${{ inputs.issue }}
           SONDE_INPUT: ${{ inputs.sonde }}
@@ -91,12 +107,20 @@ jobs:
           V2_NEW_PATHS: ${{ vars.V2_NEW_PATHS }}
           V2_ECC_EVIDENCE_SHA256: ${{ vars.V2_ECC_EVIDENCE_SHA256 }}
           V2_MAX_CALLS: ${{ vars.V2_MAX_CALLS || '12' }}
+          V2_MAX_CORRECTIONS: ${{ vars.V2_MAX_CORRECTIONS || '1' }}
           V2_SECONDS: ${{ vars.V2_SECONDS || '180' }}
           V2_TEST_TIMEOUT: ${{ vars.V2_TEST_TIMEOUT || '120' }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_AUTH_JSON: ${{ secrets.OPENCODE_AUTH_JSON }}
         run: python -m scripts.v2_actions
+      - name: Conserver uniquement les ressources qualifiées
+        if: ${{ always() && steps.execution.outputs.qualified_cache_ready == 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/v2-qualified-cache
+          key: ${{ steps.qualified-cache.outputs.cache-primary-key }}
       - name: Rapport opérateur (aucune source ni secret)
         if: always()
         uses: actions/upload-artifact@v4

@@ -205,3 +205,33 @@ def test_private_key_rejects_empty_or_unsafe_header_value(tmp_path, key):
     p.chmod(0o600)
     with pytest.raises(ValueError, match='real-key-format'):
         flow.private_key(p)
+
+
+def test_two_corrections_share_the_explicit_total_budget(tmp_path, monkeypatch):
+    source, oid, _ = setup(tmp_path, monkeypatch)
+    key = tmp_path/'key'; key.write_text('dummy-test-key'); key.chmod(0o600)
+    out = tmp_path/'multi'
+    monkeypatch.setattr(flow, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(flow, 'Docker', lambda: SimpleNamespace())
+    monkeypatch.setattr(real, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
+    codes = iter([1, 1, 0]); timeouts = []
+    def tests(*a, **kw):
+        timeouts.append(a[2]); return SimpleNamespace(exit_code=next(codes), stdout='failed', stderr='')
+    monkeypatch.setattr(real, 'run_tests_v2', tests)
+    monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_output', lambda *a, **k: None)
+    seen = []
+    def producer(raw, prompt, dest, allowed, *a, **kw):
+        seen.append((kw['calls'], kw['seconds']))
+        staging = tmp_path / ('stage-' + str(len(seen)))
+        shutil.copytree(source, staging, ignore=shutil.ignore_patterns('.git'))
+        (staging/'app.py').write_text('value = ' + str(len(seen)+1) + '\n')
+        path = dest / ('produced-' + str(len(seen)) + '.tar')
+        path.write_bytes(pack_tree(staging, exclude_generated=True)[0]); return path
+    monkeypatch.setattr(flow, 'produce', producer)
+    result = flow.run(source, oid, out, 'fix value', ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
+                      key_file=key, model='chosen', egress='external', authorized=True,
+                      max_calls=31, max_corrections=2, seconds=600, test_timeout=480)
+    assert result['status'] == 'PASS' and result['autocorrection_attempts'] == 2
+    assert seen == [(11,600), (10,600), (10,600)] and timeouts == [480]*3
+    assert (out/'failed-candidate.tar').is_file() and (out/'failed-candidate-1.tar').is_file()

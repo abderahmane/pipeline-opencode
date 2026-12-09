@@ -22,9 +22,7 @@ def configure(row: dict):
     address = ipaddress.IPv4Address(row['bind'])
     if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
         raise ValueError('real-gateway-bind')
-    if (type(row['calls']) is not int or not 1 <= row['calls'] <= 24
-            or type(row['seconds']) is not int or not 1 <= row['seconds'] <= 240
-            or not isinstance(row['key'], str) or not 1 <= len(row['key']) <= 4096
+    if (not isinstance(row['key'], str) or not row['key']
             or any(c.isspace() for c in row['key'])):
         raise ValueError('real-gateway-limits')
     for k in ('readable', 'editable'):

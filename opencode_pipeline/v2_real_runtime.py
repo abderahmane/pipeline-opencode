@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
-from .v2_budget import valid_id
+from .v2_budget import Limits, valid_id
 from .v2_confinement import canonical_component, seccomp_digest
 from .v2_direct_provider import GATEWAY_IP, PROXY_IP, PROXY_NAME, validate_config
 from .v2_direct_sessions import agent_snapshot, independent_read
@@ -91,8 +91,9 @@ class RealGatewayRun:
                  egress: str, seccomp: Path, readable: tuple[str, ...], editable: tuple[str, ...],
                  calls: int, seconds: int, *, direct: dict[str, str] | None = None):
         if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}', egress) or egress in ('host', 'bridge', 'none', 'default')
-                or not valid_id(model) or not 1 <= calls <= 24 or not 1 <= seconds <= 240):
+                or not valid_id(model)):
             raise ValueError('real-gateway-parameters')
+        Limits(calls, seconds, 1)
         self.docker, self.run, self.model, self.calls = docker, run, model, calls
         self.name, self.network = 'pl2-' + run + '-real-gateway', 'pl2-' + run + '-net'
         self.egress = egress

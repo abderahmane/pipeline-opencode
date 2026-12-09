@@ -1,4 +1,4 @@
-"""One real local repository, one development phase, at most one correction."""
+"""One real local repository, bounded development and correction phases."""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from .v2_budget import valid_id
+from .v2_budget import Limits, valid_id
 from .v2_docker import Docker
 from .v2_direct_provider import load_config, upstream_model
 from .v2_image_lock import load_lock
@@ -67,12 +67,14 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         model: str, egress: str, authorized: bool, max_calls: int = 12, seconds: int = 180,
         test_timeout: int = 120, progress: ProgressCallback | None = None,
         ecc_native_proof: Path | None = None, provider_config: Path | None = None,
-        test_profile: str = 'python-unittest', new_files: tuple[str, ...] = ()) -> dict[str, Any]:
+        test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
+        max_corrections: int = 1) -> dict[str, Any]:
     if (authorized is not True or not valid_id(model) or type(max_calls) is not int
-            or not 2 <= max_calls <= 24 or type(seconds) is not int or not 1 <= seconds <= 240
-            or not 0 < test_timeout <= 300 or not allowed or len(set(allowed)) != len(allowed)
+            or type(max_corrections) is not int or not 0 <= max_corrections < max_calls
+            or type(test_timeout) is not int or test_timeout <= 0 or not allowed or len(set(allowed)) != len(allowed)
             or test_profile not in PROFILES or not task.strip() or len(task.encode()) > 32000):
         raise ValueError('real-flow-authorization-or-parameters')
+    Limits(max_calls, seconds, 1)
     emit(progress, 'ADMISSION')
     # Fail before any paid request when the image lock is stale or unavailable.
     admission_lock = load_lock(lock, seccomp, scanner, scanner_sha)
@@ -106,10 +108,12 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
             return {'status': 'BLOCKED', 'reason': 'v2-test-toolchain-unavailable-or-unqualified',
                     'production_ready': False, 'published': False, 'provider_called': False,
                     'test_profile': test_profile}
-    # Fixed split: total paid attempts cannot exceed the operator's budget,
-    # even after a failure or a fresh isolated correction session.
-    dev_calls = (max_calls + 1) // 2
-    fix_calls = max_calls - dev_calls
+    # Split the operator's immutable total across planned phases. Unused
+    # calls are not reclaimed or silently added after failures.
+    phases = max_corrections + 1
+    quotient, extra = divmod(max_calls, phases)
+    allocation = [quotient + int(i < extra) for i in range(phases)]
+    correction_calls = iter(allocation[1:])
     report: dict[str, Any] = dict(status='FAIL', scope='REAL_EDIT_ONLY_PILOT', production_ready=False,
                                    published=False, commit_before=commit, commit_after=None, max_calls=max_calls,
                                    native_ecc_hooks_requested=ecc_native_proof is not None)
@@ -125,13 +129,14 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     try:
         emit(progress, 'DEVELOPMENT')
         first = generate(seeded_archive((out / 'baseline.tar').read_bytes(), new_files),
-                         {'task': task, 'allowed': allowed, 'operator_new_files': new_files}, dev_calls)
+                         {'task': task, 'allowed': allowed, 'operator_new_files': new_files}, allocation[0])
         def correction(snapshot: Path, diagnostics: str) -> Path:
             emit(progress, 'CORRECTION')
             return generate(snapshot.read_bytes(), {'task': task, 'allowed': allowed,
-                            'failed_tests': diagnostics, 'operator_new_files': new_files}, fix_calls)
+                            'failed_tests': diagnostics, 'operator_new_files': new_files}, next(correction_calls))
         report.update(qualify(out, first, allowed, lock, seccomp, scanner, scanner_sha,
-                              timeout=test_timeout, fix=correction, progress=progress, test_profile=test_profile, new_files=new_files))
+                              timeout=test_timeout, fix=correction if max_corrections else None, progress=progress,
+                              test_profile=test_profile, new_files=new_files, max_corrections=max_corrections))
         if report['status'] == 'PASS':
             emit(progress, 'BUNDLE')
             bundle = review_bundle(out, report)

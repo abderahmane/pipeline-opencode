@@ -355,13 +355,15 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         report['scope_mode'] = 'explicit'
     report.update(editable_count=len(paths), new_files=list(new))
     check_inventory(files, paths, profile, new)
-    if flag(env['DRY_RUN_INPUT']):
+    qualification_only = flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
+    if flag(env['DRY_RUN_INPUT']) and not qualification_only:
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
     # From here on, explicit live dispatch. The trusted runner can prepare the
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
-    key = provider_api_key(env, key, model)
+    if not qualification_only:
+        key = provider_api_key(env, key, model)
     keyfile, gitkey, providerfile = (temp / n for n in ('provider.key', 'gitlab.key', 'provider.json'))
     # Native file permission/format checks, not a provider-specific length
     # requirement. No separate provider call before resource preparation.
@@ -372,10 +374,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     if automatic:
         from opencode_pipeline.v2_real_flow import private_key
         from scripts.v2_actions_prepare import prepare as prepare_resources
-        private_write(keyfile, key)
-        private_write(gitkey, token)
-        private_key(keyfile)
-        private_key(gitkey)
+        if not qualification_only:
+            private_write(keyfile, key)
+            private_write(gitkey, token)
+            private_key(keyfile)
+            private_key(gitkey)
         provider_name, sep, _ = model.partition('/')
         require(bool(sep), 'configured-model-provider-required')
         example = json.loads((ROOT / 'config/v2-direct/provider.example.json').read_text())
@@ -385,7 +388,21 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         def stage(name: str) -> None:
             report['preparation_phase'] = name
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
-        prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
+        from scripts import v2_actions_cache as cache
+        try:
+            cache_dir = cache.cache_root(env)
+            cache_id = cache.cache_key(profile, provider_name, url, source, commit, files) if cache_dir else None
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+            # The cache is optional and cannot prevent a normal preparation.
+            cache_dir = cache_id = None
+            print(json.dumps({'v2_qualification_cache': 'unavailable-rebuild'}), flush=True)
+        prepared = cache.restore(cache_dir, cache_id, resources) if cache_dir else None
+        cache_hit = prepared is not None
+        if cache_hit:
+            stage('reuse-qualified-resources')
+        else:
+            prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
+        report['qualification_cache'] = 'hit' if cache_hit else 'prepared'
         evidence_sha = prepared['ecc_evidence_sha256']
         lock, scanner, refs, provider = admitted_resources(resources, local=True)
         require(prepared['lock'] == lock['content_key'], 'prepared-lock-identity-mismatch')
@@ -412,13 +429,26 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     import_proof(evidence, evidence_sha, lock, proof_dir)
     if automatic:
         restore_images(lock, refs, provider, local=True)
+        if cache_dir and not cache_hit:
+            # Only after the genuine lock, ECC evidence and image identities
+            # have all been rechecked. Saving is optional, never an IA gate.
+            try:
+                cache.save(cache_dir, cache_id, resources, refs)
+                if env.get('GITHUB_OUTPUT'):
+                    with Path(env['GITHUB_OUTPUT']).open('a') as f:
+                        f.write('qualified_cache_ready=true\n')
+            except Exception as exc:
+                print(json.dumps({'v2_qualification_cache': 'save-unavailable', 'error_type': type(exc).__name__}), flush=True)
     else:
         restore_images(lock, refs, provider)
+    if qualification_only:
+        report.update(status='PASS', mode='qualification_only', provider_called=False, published=False)
+        return
     if not automatic:
         private_write(keyfile, key)
         private_write(gitkey, token)
     private_write(providerfile, json.dumps(provider))
-    limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120')))
+    limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120'), ('V2_MAX_CORRECTIONS', '1')))
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
@@ -441,7 +471,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 '--ecc-source', str(resources / 'ecc-source.zip'), '--ecc-joint-evidence', str(evidence),
                 '--ecc-evidence-sha256', evidence_sha, '--monitor-dir', str(temp / 'monitor'),
                 '--test-profile', profile, '--max-calls', str(limits[0]), '--seconds', str(limits[1]), '--timeout', str(limits[2]),
-                '--authorize-real-provider']
+                '--max-corrections', str(limits[3]), '--authorize-real-provider']
         for path in (*paths, *new):
             args += ['--allow', path]
         for path in new:
@@ -451,7 +481,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if flag(env['PUBLISH_INPUT']):
             args.append('--authorize-draft-publication')
         proc = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=900, check=False)
+                              stderr=subprocess.DEVNULL,
+                              timeout=max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180), check=False)
         # Never upload raw CLI output, prompt, target source or run directory.
         try:
             result = json.loads(proc.stdout)

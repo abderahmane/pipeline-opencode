@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--ecc-source', type=Path, help='Original ecc-source.zip, required with --ecc-command')
             s.add_argument('--monitor-dir', type=Path, help='New private host directory for redacted ECC pilot progress')
             s.add_argument('--max-calls', type=int, default=12)
+            s.add_argument('--max-corrections', type=int, default=1)
             s.add_argument('--seconds', type=int, default=180)
         if action == 'issue-run':
             s.add_argument('--gitlab-url', required=True)
@@ -118,7 +119,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, progress=progress,
-                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file))
+                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1))
     elif a.action == 'issue-run':
         from opencode_pipeline.v2_real_publish import issue_run
         result = issue_run(a.source.absolute(), a.commit, a.out.absolute(), tuple(a.allow),
@@ -128,7 +129,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file))
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1))
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,

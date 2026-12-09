@@ -196,3 +196,36 @@ def test_gateway_permissions_under_private_controller_umask(monkeypatch):
             assert stat.S_IMODE(secret.stat().st_mode) == 0o600
         finally:
             os.umask(previous)
+
+
+def test_public_package_name_warnings_do_not_mask_content_findings(capsys):
+    old = {'scan': {'layers': [{'diff_id': 'sha256:' + 'a'*64}]}}
+    new = {'layers': [*old['scan']['layers'], {'diff_id': 'sha256:' + 'b'*64}]}
+    original = old['scan']['layers'][0]['diff_id']
+    added = new['layers'][1]['diff_id']
+    name = {'kind': 'sensitive-name', 'layer': added, 'path': 'usr/lib/node_modules/npm/.npmrc', 'identity': '1'*64}
+    secret = {'kind': 'finding', 'layer': added, 'path': name['path'], 'identity': '2'*64,
+              'rule': 'generic-api-key', 'line': 1, 'value_sha256': '3'*64}
+    inherited = dict(name, layer=original, identity='4'*64)
+    config = dict(secret, layer='config', identity='5'*64)
+    resolution = {'status': 'FAIL', 'unresolved': 4, 'resolved': 0, 'remaining': [name, secret, inherited, config]}
+    result = prep.package_name_advisories(new, old, resolution, 'test')
+    assert result['remaining'] == [secret, inherited, config]
+    assert result['status'] == 'FAIL' and result['unresolved'] == 3
+    assert result['public_package_name_advisories'] == [name]
+    assert prep.package_name_advisories(new, old, resolution, 'gateway') is resolution
+    clean = prep.package_name_advisories(new, old, resolution | {'remaining': [name], 'unresolved': 1}, 'test')
+    assert clean['status'] == 'PASS' and clean['unresolved'] == 0
+    assert clean['resolved'] == 0  # not a fabricated manual approval
+    prep.report_findings('test', result)
+    log = capsys.readouterr().out
+    assert 'generic-api-key' in log and 'public-package-name-advisory' in log
+    assert 'value_sha256' not in log and '3'*64 not in log
+
+
+def test_opaque_key_store_remains_blocking_in_public_package_layer():
+    old = {'scan': {'layers': []}}
+    scan = {'layers': [{'diff_id': 'sha256:' + 'a'*64}]}
+    row = {'kind': 'sensitive-name', 'layer': scan['layers'][0]['diff_id'], 'path': 'node_modules/example/fixture.p12', 'identity': 'a'*64}
+    result = prep.package_name_advisories(scan, old, {'remaining': [row], 'unresolved': 1, 'status': 'FAIL'}, 'test')
+    assert result['remaining'] == [row] and result['status'] == 'FAIL'

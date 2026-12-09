@@ -126,14 +126,16 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             scanner: Path, scanner_sha: str, *, timeout: int = 120,
             fix: Callable[[Path, str], Path] | None = None,
             progress: ProgressCallback | None = None,
-            test_profile: str = 'python-unittest', new_files: tuple[str, ...] = ()) -> dict[str, Any]:
-    """One initial export and at most one correction, no commit on failed tests.
+            test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
+            max_corrections: int = 1) -> dict[str, Any]:
+    """One initial export and bounded corrections, no commit on failed tests.
 
-    A trusted host producer may supply a second full archive on a genuine test
+    A trusted host producer may supply another full archive on a genuine test
     failure. It receives a private snapshot path and scanned test diagnostics,
     not the mutable Git checkout. Infrastructure errors never invoke it.
     """
-    if out.resolve() != out or not 0 < timeout <= 300 or not allowed or len(set(allowed)) != len(allowed):
+    if (out.resolve() != out or type(timeout) is not int or timeout <= 0 or not allowed
+            or len(set(allowed)) != len(allowed) or type(max_corrections) is not int or max_corrections < 0):
         raise ValueError('real-git-qualification-parameters')
     repo = out / 'candidate'
     row = json.loads((out / 'admission.json').read_text())
@@ -171,7 +173,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
               'new_files': list(new_files), 'prior_suite_required': prior_suite}
     previous = base
     try:
-        for attempt in range(2 if fix is not None else 1):
+        for attempt in range(1 + (max_corrections if fix is not None else 0)):
             if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > MAX_ARCHIVE:
                 raise ValueError('real-git-candidate')
             raw = candidate.read_bytes()
@@ -237,14 +239,14 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                 report.update(status='PASS', commit_after=git(repo, 'rev-parse', 'HEAD').decode().strip(),
                               final_tree_sha256=hashlib.sha256(pack_tree(repo, exclude_generated=True)[0]).hexdigest())
                 break
-            if result.exit_code != 1 or attempt != 0 or fix is None:
+            if result.exit_code != 1 or attempt >= max_corrections or fix is None:
                 break
             from .v2_test_sandbox import scan_output
             diagnostics = (result.stdout + '\n' + result.stderr).encode('utf-8')
             scan_output(diagnostics, scanner, scanner_sha)
-            snapshot = out / 'failed-candidate.tar'
+            snapshot = out / ('failed-candidate.tar' if attempt == 0 else f'failed-candidate-{attempt}.tar')
             durable(snapshot, raw)
-            report['autocorrection_attempts'] = 1
+            report['autocorrection_attempts'] = attempt + 1
             candidate = fix(snapshot, bounded_diagnostics(diagnostics.decode('utf-8')))
     finally:
         write_qualification(out / 'qualification.json', report)

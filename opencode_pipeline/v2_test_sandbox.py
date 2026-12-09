@@ -68,7 +68,7 @@ def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker:
                  journal: RunJournal, dependencies: WorkVolume | None = None,
                  probe_only: bool = False, planned_new: tuple[str, ...] = (),
                  omit_new_tests: tuple[str, ...] = (), required_new_tests: tuple[str, ...] = ()) -> CmdResult:
-    if repo_type not in PROFILES | {'r10-synthetic'} or not 0 < timeout <= 300 or (repo_type == 'r10-synthetic' and dependencies is not None):
+    if repo_type not in PROFILES | {'r10-synthetic'} or type(timeout) is not int or timeout <= 0 or (repo_type == 'r10-synthetic' and dependencies is not None):
         return CmdResult(125, '', 'unsupported-test-profile')
     try:
         raw, before = pack_tree(repo_dir, exclude_generated=True)
