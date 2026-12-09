@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urlsplit
 from opencode_pipeline.config import _parse_repos
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
-from opencode_pipeline.v2_confinement import classify_name
+from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_test_profiles import select_profile, plan, protected_edit, validate_profile_scope
 from opencode_pipeline.v2_progress import snapshot as progress_snapshot
 from opencode_pipeline.v2_new_files import validate_new_paths
@@ -198,7 +198,7 @@ def prior_publication(api: GitLab, project: str, iid: int) -> bool:
                           'search': f'OpenCode V2 issue {iid}'}))
 
 
-def admitted_resources(root: Path) -> tuple[dict, Path, dict, dict]:
+def admitted_resources(root: Path, *, local: bool = False) -> tuple[dict, Path, dict, dict]:
     # Fixed source-controlled directory; no arbitrary downloaded ZIP extraction.
     required = ('agent-image.lock.json', 'agent-image.json', 'helper-image.json', 'test-image.json',
                 'gateway-image.json', 'seccomp.json', 'registry.json', 'provider.json', 'gitleaks',
@@ -214,19 +214,36 @@ def admitted_resources(root: Path) -> tuple[dict, Path, dict, dict]:
     lock = load_lock(lock_path, root / 'seccomp.json', scanner, SCANNER_SHA)
     refs = json.loads((root / 'registry.json').read_text())
     require(isinstance(refs, dict) and set(refs) == {'agent', 'helper', 'test', 'gateway', 'proxy'}
-            and all(isinstance(v, str) and PIN.fullmatch(v) for v in refs.values()), 'registry-digests-required')
+            and all(isinstance(v, str) and (DIGEST.fullmatch(v) if local else PIN.fullmatch(v)) for v in refs.values()), 'registry-digests-required')
     provider = validate_config(json.loads((root / 'provider.json').read_text()))
+    if local:
+        marker = json.loads((root / 'prepared.json').read_text())
+        require(marker.get('status') == 'PASS' and marker.get('lock') == lock['content_key']
+                and marker.get('production_ready') is False and marker.get('provider_called') is False,
+                'prepared-resources-incomplete')
+        require(refs == {r: v['image_id'] for r, v in lock['images'].items()} | {'proxy': provider['proxy_image']},
+                'prepared-resource-image-identity-mismatch')
+        require(marker.get('proxy_report_sha256') == sha(root / 'proxy-image.json')
+                and marker.get('proxy_config_sha256') == {n: sha(root / 'build-contexts/proxy' / n)
+                                                          for n in ('squid.conf', 'allowlist.txt')},
+                'prepared-proxy-evidence-digest-mismatch')
+        proof = json.loads((root / 'proxy-image.json').read_text())
+        require(proof['image'] == provider['proxy_image'] and proof['review']['status'] == 'PASS'
+                and proof['review']['unresolved'] == 0 and proof['smoke']['status'] == 'PASS',
+                'prepared-proxy-evidence-invalid')
     return lock, scanner, refs, provider
 
 
-def restore_images(lock: dict, refs: dict, provider: dict) -> None:
+def restore_images(lock: dict, refs: dict, provider: dict, *, local: bool = False) -> None:
     for role, ref in refs.items():
-        command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=600)
+        if not local:
+            command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=600)
         image = command(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], timeout=30, capture=True)
         expected = provider['proxy_image'] if role == 'proxy' else lock['images'][role]['image_id']
         require(image == expected, 'qualified-image-id-mismatch-' + role)
         if role == 'proxy':
-            command(['docker', 'tag', ref, 'opencode-egress-proxy'], timeout=30)
+            tag = 'opencode-v2-direct-proxy:prepared' if local else 'opencode-egress-proxy'
+            command(['docker', 'tag', ref, tag], timeout=30)
 
 
 def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
@@ -307,36 +324,71 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     if flag(env['DRY_RUN_INPUT']):
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
-    # From here on, only a validated resource set and an explicit live dispatch.
-    lock, scanner, refs, provider = admitted_resources(RESOURCES)
+    # From here on, explicit live dispatch. The trusted runner can prepare the
+    # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
+    keyfile, gitkey, providerfile = (temp / n for n in ('provider.key', 'gitlab.key', 'provider.json'))
+    # Reuse the native credential validation, without comparing values or
+    # making a separate provider call. Invalid keys must not waste a build.
+    automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
+    resources = RESOURCES
+    evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
+    compose_env = clean_env()
+    if automatic:
+        from opencode_pipeline.v2_real_flow import private_key
+        from scripts.v2_actions_prepare import prepare as prepare_resources
+        private_write(keyfile, key)
+        private_write(gitkey, token)
+        private_key(keyfile)
+        private_key(gitkey)
+        provider_name, sep, _ = model.partition('/')
+        require(bool(sep), 'configured-model-provider-required')
+        example = json.loads((ROOT / 'config/v2-direct/provider.example.json').read_text())
+        url = env.get('V2_PROVIDER_BASE_URL') or (example['base_url'] if provider_name == example['provider'] else '')
+        require(bool(url), 'provider-base-url-required-for-selected-provider')
+        resources = temp / 'resources'
+        def stage(name: str) -> None:
+            report['preparation_phase'] = name
+            print(json.dumps({'v2_preparation_phase': name}), flush=True)
+        prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
+        evidence_sha = prepared['ecc_evidence_sha256']
+        lock, scanner, refs, provider = admitted_resources(resources, local=True)
+        require(prepared['lock'] == lock['content_key'], 'prepared-lock-identity-mismatch')
+        compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
+                        'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
+        report['qualification'] = {'scope': 'local-image-admission-and-synthetic-ecc',
+                                   'lock': lock['content_key'], 'ecc_evidence_sha256': evidence_sha}
+        allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
+    else:
+        lock, scanner, refs, provider = admitted_resources(resources)
+        allowlist_path = ROOT / 'config/v2-direct/allowlist.txt'
     upstream_model(provider, model)
     host = urlsplit(provider['base_url']).hostname
-    allowlist = (ROOT / 'config/v2-direct/allowlist.txt').read_text().splitlines()
-    require(host in allowlist, 'provider-host-not-in-operator-allowlist')
+    require(host in allowlist_path.read_text().splitlines(), 'provider-host-not-in-operator-allowlist')
     require(command(['docker', 'info', '--format', '{{.OSType}}/{{.Architecture}}/{{.CgroupVersion}}'], timeout=30, capture=True)
             in ('linux/x86_64/2', 'linux/amd64/2'), 'linux-amd64-cgroup-v2-required')
     from scripts.ecc_v2_port.real_guidance import guidance
     from scripts.v2_ecc_evidence import import_proof
-    # Validate both ECC resources before any live request or Git mutation.
-    guidance(RESOURCES / 'ecc-source.zip', 'tdd')
-    evidence = RESOURCES / 'ecc-joint-evidence.zip'
+    guidance(resources / 'ecc-source.zip', 'tdd')
+    evidence = resources / 'ecc-joint-evidence.zip'
     proof_dir = temp / 'ecc-proof'
     proof_dir.mkdir(mode=0o700)
-    evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
     require(bool(re.fullmatch(r'[a-f0-9]{64}', evidence_sha)) and sha(evidence) == evidence_sha, 'ecc-evidence-operator-pin-required')
     import_proof(evidence, evidence_sha, lock, proof_dir)
-    restore_images(lock, refs, provider)
-    keyfile, gitkey, providerfile = (temp / n for n in ('provider.key', 'gitlab.key', 'provider.json'))
-    private_write(keyfile, key)
-    private_write(gitkey, token)
+    if automatic:
+        restore_images(lock, refs, provider, local=True)
+    else:
+        restore_images(lock, refs, provider)
+    if not automatic:
+        private_write(keyfile, key)
+        private_write(gitkey, token)
     private_write(providerfile, json.dumps(provider))
     limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120')))
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
     try:
-        command(compose + ['up', '-d', '--no-build'], timeout=90)
+        command(compose + ['up', '-d', '--no-build'], timeout=90, env=compose_env)
         # Recheck the selected issue (including labels), before the real adapter's
         # own snapshot and before any model call.
         fresh = api.request(p + '/issues/' + str(iid))
@@ -346,12 +398,12 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         args = [sys.executable, '-m', 'scripts.v2_operator', 'ecc-issue-run',
                 '--source', str(source), '--commit', commit, '--out', str(out),
                 '--scanner', str(scanner), '--scanner-sha256', SCANNER_SHA,
-                '--lock', str(RESOURCES / 'agent-image.lock.json'), '--seccomp', str(RESOURCES / 'seccomp.json'),
+                '--lock', str(resources / 'agent-image.lock.json'), '--seccomp', str(resources / 'seccomp.json'),
                 '--key-file', str(keyfile), '--gitlab-key-file', str(gitkey), '--model', model,
                 '--provider-config', str(providerfile), '--egress-network', 'opencode-v2-direct-internal',
                 '--gitlab-url', cfg['base'], '--project', project, '--target', target,
                 '--issue-project', cfg['tasks'], '--issue', str(iid),
-                '--ecc-source', str(RESOURCES / 'ecc-source.zip'), '--ecc-joint-evidence', str(evidence),
+                '--ecc-source', str(resources / 'ecc-source.zip'), '--ecc-joint-evidence', str(evidence),
                 '--ecc-evidence-sha256', evidence_sha, '--monitor-dir', str(temp / 'monitor'),
                 '--test-profile', profile, '--max-calls', str(limits[0]), '--seconds', str(limits[1]), '--timeout', str(limits[2]),
                 '--authorize-real-provider']
@@ -394,8 +446,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['phases'] = [r['phase'] for r in progress['history']]
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        if result.get('status') == 'BLOCKED' and result.get('reason') == 'v2-test-toolchain-unavailable-or-unqualified':
-            report.update(status='BLOCKED', reason=result['reason'], provider_called=False)
+        if result.get('status') == 'BLOCKED' and isinstance(result.get('reason'), str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', result['reason']):
+            report.update(status='BLOCKED', reason=result['reason'])
+            if result.get('provider_called') is False:
+                report['provider_called'] = False
             return
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
@@ -405,7 +459,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                                         if 'mr_url' in report else 'FAILED_OR_UNCERTAIN')
     finally:
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
-        subprocess.run(compose + ['down'], env=clean_env(), stdin=subprocess.DEVNULL,
+        subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
 
 

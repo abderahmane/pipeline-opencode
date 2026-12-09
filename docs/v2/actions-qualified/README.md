@@ -105,48 +105,49 @@ qualifiées sur de vrais projets. L'image de test reste le rôle `test` du
 verrou admis : ne pas substituer un conteneur V1 non qualifié.
 
 Issue : ouverte, auteur autorisé, labels `status::todo` et `repo::<nom>`
-unique, section `## Prompt` non vide. Ne pas confondre le dépôt des tâches
+unique, description non vide (section `## Prompt` facultative). Ne pas confondre le dépôt des tâches
 et le dépôt de code sélectionné par le label. La branche cible est celle
 configurée par dépôt. Une branche ou MR V2 antérieure impose une revue humaine
 avant toute reprise. Aucune suppression ou fusion de ref distante.
 
-## Ressources opérateur — réutiliser les preuves déjà qualifiées
+## Préparation automatique sur le runner GitHub
 
-Ce répertoire ne contient volontairement aucun verrou réécrit et aucune
-preuve inventée. Réutiliser les ressources de la qualification déjà effectuée
-si elles sont présentes et conformes au verrou de la version utilisée. Le
-présent patch d'exploitation ne change pas les sources de build de la Gateway
-ni `policy_key()` par rapport au correctif OmniRoute optionnel. Ne reconstruire
-que les images qui doivent réellement changer (p. ex. le rôle `test` si le
-SDK n'est pas présent). Un nouveau verrou et les preuves associées sont alors
-nécessaires. Avant LIVE, ce répertoire doit contenir :
+`V2_AUTO_PREPARE=true` dans le workflow. Les références GHCR historiques
+sont épinglées dans `config/v2-direct/registry-r1221.json`. Le runner vérifie
+les preuves historiques, restaure les images exactes, extrait Gitleaks et les
+53 fichiers ECC vérifiés de l'image ECC, reconstruit la Gateway avec les sources
+courantes et prépare un proxy dédié. Les rôles agent/helper inchangés sont
+réutilisés par identité. Pour Node.js, le rôle test reçoit node/npm ; les
+dépendances publiques npm épinglées par un package-lock v2/v3 sont téléchargées
+et vérifiées SHA512, puis installées hors réseau sans scripts de cycle de vie.
+Les projets privés, workspaces, scripts postinstall nécessaires et les autres
+SDK ne sont pas automatiquement provisionnés par cette version.
 
-- `agent-image.lock.json`, `agent-image.json`, `helper-image.json`,
-  `test-image.json`, `gateway-image.json`, `seccomp.json` : ensemble G1 admis,
-  cohérent avec la politique actuelle et `docs/v2/q1-review.json` ;
-- `registry.json` : exactement agent, helper, test, gateway, proxy ; chaque
-  valeur est une référence de registre immuable `nom@sha256:...`, pullable
-  anonymement. Les ID des quatre images doivent correspondre au verrou, le
-  proxy au fichier opérateur. Les images agent/helper/test déjà qualifiées
-  peuvent être réutilisées ; aucune reconstruction dans l'exploitation ;
-- `provider.json` : configuration opérateur de `config/v2-direct/provider.example.json`,
-  avec le véritable ID SHA256 du proxy préalablement qualifié, son URL HTTPS
-  et le domaine admis dans `config/v2-direct/allowlist.txt` ;
-- `gitleaks` : exécutable Linux x64 exact, SHA256
-  `88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509` ;
-- `ecc-source.zip` : export original accepté par le catalogue de recettes ;
-- `ecc-joint-evidence.zip` : preuve ECC compacte correspondant au **nouveau**
-  verrou. Poser son empreinte vérifiée dans `V2_ECC_EVIDENCE_SHA256`.
+Les images dérivées sont scannées et éprouvées ; seules les anciennes revues
+sur les mêmes couches et identités de constats peuvent être réutilisées.
+Tout nouveau constat non résolu bloque. La nouvelle preuve ECC est produite
+par le contrôleur synthétique existant et vérifiée par son lecteur, jamais
+copiée de l'ancien verrou. Les phases de préparation sont affichées et la
+synthèse contient les empreintes du verrou et de la preuve ECC quand admis.
+Les ressources sont temporaires et non publiées. Ce chemin ne constitue pas
+une qualification du fournisseur réel, une revue ECC indépendante ni une
+promotion en production. Il nécessite Docker Linux amd64/cgroup v2 et l'accès
+aux registres GHCR, Alpine et npm. Les APK sont authentifiés par apk ; leurs
+versions et IDs dérivés peuvent varier entre exécutions. Le temps de préparation
+compte dans le budget GitHub Actions. Les builds sont distincts du sandbox
+agent et ne reçoivent ni les secrets ni le code cible exécutable.
 
-Ne pas substituer les ressources r114-qualified anciennes : le correctif
-OmniRoute facultatif change la policy_key. La qualification (nouvelle gateway,
-proxy et preuves ECC) n'est pas faite par ce workflow et ne doit pas être
-simulée. Le workflow vérifie le verrou, les rapports, le scanner, les preuves
-ECC et les ID Docker ; il refuse une ressource absente ou invalide. Les
-preuves du réseau réel et l'acceptation du fournisseur restent à établir.
-La voie HTTPS teste le prix exact via le contrat du correctif. Le précédent
-HTTP 429 sur Big Pickle via API directe peut encore bloquer, même si le CLI
-officiel fonctionne. Aucun contournement ni remplacement implicite du modèle.
+`V2_PROVIDER_BASE_URL` est facultatif pour OpenCode (URL HTTPS du fichier
+exemple) et nécessaire pour un autre fournisseur sélectionné. Le proxy est
+restreint à l'hôte choisi par l'opérateur. L'authentification et le contrôle
+de coût nul avant inférence restent obligatoires. L'HTTP 429 précédemment
+observé avec Big Pickle reste à vérifier ; aucune simulation de client officiel
+ni contournement du fournisseur n'est prévu.
+
+Le mode manuel reste disponible si `V2_AUTO_PREPARE=false` : l'opérateur doit
+alors fournir les onze ressources admises dans ce dossier et le SHA de la preuve
+ECC via `V2_ECC_EVIDENCE_SHA256`. Le mode automatique ne lit pas cet ancien dossier.
+Ne pas modifier un verrou ou inventer une preuve pour faire passer le contrôle.
 
 ## Lancement
 

@@ -1,6 +1,6 @@
 # Exploitation V2: pas de déclenchement sur push, pas de repli V1.
-# Le verrou et les preuves qualifiés sont des ressources opérateur, pas des
-# artefacts que ce workflow peut auto-certifier.
+# Le runner prépare les ressources et vérifie les preuves réelles avant tout LIVE.
+# Aucun remplacement de verrou ou de preuve sans scan et témoin effectifs.
 name: pipeline-v2
 on:
   workflow_dispatch:
@@ -67,6 +67,8 @@ jobs:
       - name: Exécuter le pipeline V2 (admission, issue, tests et MR)
         env:
           OPENCODE_RUNTIME: v2
+          V2_AUTO_PREPARE: 'true'
+          V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
           ISSUE_INPUT: ${{ inputs.issue }}
           SONDE_INPUT: ${{ inputs.sonde }}
           DRY_RUN_INPUT: ${{ inputs.dry_run }}

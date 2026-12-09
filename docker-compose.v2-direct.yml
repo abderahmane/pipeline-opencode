@@ -3,7 +3,7 @@ name: opencode-v2-direct
 services:
   proxy:
     container_name: v2-provider-proxy
-    image: opencode-egress-proxy
+    image: ${V2_DIRECT_PROXY_IMAGE:-opencode-egress-proxy}
     pull_policy: never
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
@@ -12,8 +12,8 @@ services:
         ipv4_address: 10.214.0.10
       provider-egress: {}
     volumes:
-      - ./config/v2-direct/squid.conf:/etc/squid/squid.conf:ro
-      - ./config/v2-direct/allowlist.txt:/etc/squid/allowlist-v2-direct.txt:ro
+      - ${V2_DIRECT_CONFIG_DIR:-./config/v2-direct}/squid.conf:/etc/squid/squid.conf:ro
+      - ${V2_DIRECT_CONFIG_DIR:-./config/v2-direct}/allowlist.txt:/etc/squid/allowlist-v2-direct.txt:ro
 networks:
   provider-internal:
     name: opencode-v2-direct-internal

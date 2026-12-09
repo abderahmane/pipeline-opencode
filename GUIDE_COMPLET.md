@@ -5035,11 +5035,11 @@ des tâches (`MODEL_DEV`), et `/build-fix` le modèle de correction (`MODEL_FIX`
 Cinq variables permettent désormais de leur donner à chacune le modèle voulu :
 
 ```dotenv
-ECC_MODEL=opencode/deepseek-v4.1-flash-free           # modèle de TOUTES les actions ECC (repli commun)
-ECC_MODEL_SECURITY=opencode/deepseek-v4.1-flash-free  # revue de sécurité /security
-ECC_MODEL_REVIEW=opencode/glm-5.3-flash-free          # relecture /code-review
-ECC_MODEL_COMMIT_MESSAGE=opencode/glm-5.3-flash-free  # message de commit Conventional Commits
-ECC_MODEL_BUILD_FIX=opencode/deepseek-v4.1-flash-free # /build-fix dans l'auto-correction des tests
+ECC_MODEL=opencode/big-pickle           # modèle de TOUTES les actions ECC (repli commun)
+ECC_MODEL_SECURITY=opencode/big-pickle  # revue de sécurité /security
+ECC_MODEL_REVIEW=opencode/big-pickle          # relecture /code-review
+ECC_MODEL_COMMIT_MESSAGE=opencode/big-pickle  # message de commit Conventional Commits
+ECC_MODEL_BUILD_FIX=opencode/big-pickle # /build-fix dans l'auto-correction des tests
 ```
 
 - **Priorité par action** : variable dédiée (`ECC_MODEL_SECURITY`...) >
