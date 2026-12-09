@@ -157,7 +157,7 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               max_calls: int = 12, seconds: int = 180, test_timeout: int = 120,
               ecc_guidance: dict[str, str] | None = None,
               progress: ProgressCallback | None = None,
-              ecc_native_proof: Path | None = None) -> dict[str, Any]:
+              ecc_native_proof: Path | None = None, provider_config: Path | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -184,7 +184,7 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
-                 ecc_native_proof=ecc_native_proof)
+                 ecc_native_proof=ecc_native_proof, provider_config=provider_config)
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')

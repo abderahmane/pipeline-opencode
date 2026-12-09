@@ -10,13 +10,14 @@ from wsgiref.simple_server import make_server
 from opencode_pipeline.v2_budget import Budget, Limits
 from opencode_pipeline.v2_ledger import Ledger
 from opencode_pipeline.v2_real_provider import build_gateway
+from opencode_pipeline.v2_direct_provider import transport
 from scripts.v2_r10_gateway import Quiet
 
 ROOT = Path('/tmp/r10-gateway')
 
 
 def configure(row: dict):
-    if set(row) != {'bind', 'token', 'key', 'run', 'model', 'readable', 'editable', 'calls', 'seconds'}:
+    if set(row) - {'direct'} != {'bind', 'token', 'key', 'run', 'model', 'readable', 'editable', 'calls', 'seconds'}:
         raise ValueError('real-gateway-config')
     address = ipaddress.IPv4Address(row['bind'])
     if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
@@ -32,8 +33,9 @@ def configure(row: dict):
             raise ValueError('real-gateway-inventory')
     budget = Budget(ROOT / 'budget.db', row['run'], Limits(row['calls'], row['seconds'], 1))
     ledger = Ledger(ROOT / 'ledger.db', row['run'], 'tdd')
+    options = {} if 'direct' not in row else {'transport': transport(row['direct'], row['model'])}
     gateway = build_gateway(budget, ledger, model=row['model'], token=row['token'], upstream_key=row['key'],
-                            readable=frozenset(row['readable']), editable=frozenset(row['editable']), authorized=True)
+                            readable=frozenset(row['readable']), editable=frozenset(row['editable']), authorized=True, **options)
     return str(address), gateway
 
 

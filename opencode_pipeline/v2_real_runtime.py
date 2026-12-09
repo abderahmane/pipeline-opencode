@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from .v2_budget import valid_id
 from .v2_confinement import canonical_component, seccomp_digest
+from .v2_direct_provider import GATEWAY_IP, PROXY_IP, PROXY_NAME, validate_config
 from .v2_direct_sessions import agent_snapshot, independent_read
 from .v2_docker import Docker, DockerError, WorkVolume
 from .v2_gateway_run import TOKEN_LOAD
@@ -57,32 +58,64 @@ def ledger_proof(rows: list[dict], model: str, calls: int) -> dict[str, Any]:
     return {'ledger': rows}
 
 
+def direct_proxy(docker: Docker, network: str, image: str, *, gateway_id: str | None = None) -> dict:
+    """Only the pinned operator proxy may join this dedicated internal bridge."""
+    ext = docker.inspect('network', 'inspect', network)
+    if (ext.get('Driver') != 'bridge' or ext.get('Scope') != 'local'
+            or ext.get('Internal') is not True or ext.get('EnableIPv6') is not False):
+        raise DockerError('real-direct-internal-network')
+    proxy = docker.inspect('inspect', PROXY_NAME)
+    networks = proxy.get('NetworkSettings', {}).get('Networks', {})
+    endpoint = networks.get(network, {})
+    host = proxy.get('HostConfig', {})
+    expected = {proxy['Id']} | ({gateway_id} if gateway_id else set())
+    if (proxy.get('Image') != image or proxy.get('State', {}).get('Running') is not True
+            or endpoint.get('IPAddress') != PROXY_IP or len(networks) != 2
+            or set(ext.get('Containers') or {}) != expected
+            or host.get('Privileged') is not False or host.get('PortBindings')
+            or host.get('PublishAllPorts') or host.get('Devices')
+            or host.get('NetworkMode') == 'host'):
+        raise DockerError('real-direct-proxy-attestation')
+    other = next(n for n in networks if n != network)
+    outside = docker.inspect('network', 'inspect', other)
+    if (outside.get('Driver') != 'bridge' or outside.get('Scope') != 'local'
+            or outside.get('Internal') is not False
+            or set(outside.get('Containers') or {}) != {proxy['Id']}):
+        raise DockerError('real-direct-proxy-egress')
+    docker.image(image)
+    return endpoint
+
+
 class RealGatewayRun:
     def __init__(self, docker: Docker, image: str, run: str, token: str, key: str, model: str,
                  egress: str, seccomp: Path, readable: tuple[str, ...], editable: tuple[str, ...],
-                 calls: int, seconds: int):
+                 calls: int, seconds: int, *, direct: dict[str, str] | None = None):
         if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}', egress) or egress in ('host', 'bridge', 'none', 'default')
                 or not valid_id(model) or not 1 <= calls <= 24 or not 1 <= seconds <= 240):
             raise ValueError('real-gateway-parameters')
         self.docker, self.run, self.model, self.calls = docker, run, model, calls
         self.name, self.network = 'pl2-' + run + '-real-gateway', 'pl2-' + run + '-net'
         self.egress = egress
-        # Require an operator-controlled Docker bridge containing the trusted
-        # OmniRoute service. No host networking, published ports or agent egress.
-        ext = docker.inspect('network', 'inspect', egress)
-        if ext.get('Driver') != 'bridge' or ext.get('Scope') != 'local':
-            raise DockerError('real-egress-network')
-        omni = docker.inspect('inspect', 'omniroute')
-        endpoint = omni.get('NetworkSettings', {}).get('Networks', {}).get(egress)
-        if not endpoint or omni.get('State', {}).get('Running') is not True or omni['Id'] not in (ext.get('Containers') or {}):
-            raise DockerError('real-omniroute-network')
-        # Reject ambiguity: another container may not claim the same service alias.
-        for cid in ext.get('Containers', {}):
-            if cid != omni['Id']:
-                other = docker.inspect('inspect', cid)
-                aliases = other.get('NetworkSettings', {}).get('Networks', {}).get(egress, {}).get('Aliases') or []
-                if 'omniroute' in aliases or other.get('Name') == '/omniroute':
-                    raise DockerError('real-omniroute-alias')
+        if direct is not None:
+            direct = validate_config(direct)
+            endpoint = direct_proxy(docker, egress, direct['proxy_image'])
+        else:
+            # Require an operator-controlled Docker bridge containing the trusted
+            # OmniRoute service. No host networking, published ports or agent egress.
+            ext = docker.inspect('network', 'inspect', egress)
+            if ext.get('Driver') != 'bridge' or ext.get('Scope') != 'local':
+                raise DockerError('real-egress-network')
+            omni = docker.inspect('inspect', 'omniroute')
+            endpoint = omni.get('NetworkSettings', {}).get('Networks', {}).get(egress)
+            if not endpoint or omni.get('State', {}).get('Running') is not True or omni['Id'] not in (ext.get('Containers') or {}):
+                raise DockerError('real-omniroute-network')
+            # Reject ambiguity: another container may not claim the same service alias.
+            for cid in ext.get('Containers', {}):
+                if cid != omni['Id']:
+                    other = docker.inspect('inspect', cid)
+                    aliases = other.get('NetworkSettings', {}).get('Networks', {}).get(egress, {}).get('Aliases') or []
+                    if 'omniroute' in aliases or other.get('Name') == '/omniroute':
+                        raise DockerError('real-omniroute-alias')
         docker.image(image)
         docker.command('network', 'create', '--internal', '--label', 'pl2.run=' + run, self.network)
         try:
@@ -98,7 +131,10 @@ class RealGatewayRun:
                            '--tmpfs', '/tmp:rw,nosuid,nodev,size=67108864,mode=1777',
                            '--entrypoint', 'python3', image, '-m', 'scripts.v2_real_gateway')
             docker.command('start', self.name)
-            docker.command('network', 'connect', egress, self.name)
+            if direct is None:
+                docker.command('network', 'connect', egress, self.name)
+            else:
+                docker.command('network', 'connect', '--ip', GATEWAY_IP, egress, self.name)
             row = docker.inspect('inspect', self.name)
             host, config = row['HostConfig'], row['Config']
             networks = row['NetworkSettings']['Networks']
@@ -122,10 +158,18 @@ class RealGatewayRun:
                 if docker.command('exec', self.name, 'cat', path).strip() != b'0':
                     raise DockerError('real-gateway-forwarding')
             ip = str(ipaddress.IPv4Address(networks[self.network]['IPAddress']))
-            if docker.command('exec', self.name, 'python3', '-c', 'import socket; print(socket.gethostbyname("omniroute"))').decode().strip() != endpoint['IPAddress']:
-                raise DockerError('real-omniroute-resolution')
-            payload = json.dumps(dict(bind=ip, token=token, key=key, run=run, model=model, readable=readable,
-                                      editable=editable, calls=calls, seconds=seconds)).encode()
+            if direct is None:
+                if docker.command('exec', self.name, 'python3', '-c', 'import socket; print(socket.gethostbyname("omniroute"))').decode().strip() != endpoint['IPAddress']:
+                    raise DockerError('real-omniroute-resolution')
+            else:
+                direct_proxy(docker, egress, direct['proxy_image'], gateway_id=row['Id'])
+                if networks[egress]['IPAddress'] != GATEWAY_IP:
+                    raise DockerError('real-direct-gateway-address')
+            settings = dict(bind=ip, token=token, key=key, run=run, model=model, readable=readable,
+                            editable=editable, calls=calls, seconds=seconds)
+            if direct is not None:
+                settings['direct'] = direct
+            payload = json.dumps(settings).encode()
             if len(payload) > 2_000_000:
                 raise ValueError('real-gateway-config-size')
             docker.command('exec', '-i', self.name, 'python3', '-c', LOAD, data=payload)
@@ -151,7 +195,7 @@ class RealGatewayRun:
 
 
 def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
-            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False) -> Path:
+            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None) -> Path:
     if not prompt or len(prompt.encode()) > 96000:
         raise ValueError('real-prompt-size')
     entries = validate_archive(raw)
@@ -180,7 +224,7 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
         try:
             volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
             gateway = RealGatewayRun(docker, images['gateway']['image_id'], rid, token, key, model, egress, seccomp,
-                                     tuple(sorted(baseline)), allowed, calls, seconds)
+                                     tuple(sorted(baseline)), allowed, calls, seconds, direct=direct)
             cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}, editable=allowed), sort_keys=True)
             journal.transition('RUNNING')
             observed: dict[str, Any] | None = {} if native_ecc_hooks else None

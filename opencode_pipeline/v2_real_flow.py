@@ -10,6 +10,7 @@ from typing import Any
 
 from .v2_budget import valid_id
 from .v2_docker import Docker
+from .v2_direct_provider import load_config, upstream_model
 from .v2_image_lock import load_lock
 from .v2_progress import ProgressCallback, emit
 from .v2_real_git import git, prepare, qualify
@@ -60,7 +61,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         lock: Path, seccomp: Path, scanner: Path, scanner_sha: str, *, key_file: Path,
         model: str, egress: str, authorized: bool, max_calls: int = 12, seconds: int = 180,
         test_timeout: int = 120, progress: ProgressCallback | None = None,
-        ecc_native_proof: Path | None = None) -> dict[str, Any]:
+        ecc_native_proof: Path | None = None, provider_config: Path | None = None) -> dict[str, Any]:
     if (authorized is not True or not valid_id(model) or type(max_calls) is not int
             or not 2 <= max_calls <= 24 or type(seconds) is not int or not 1 <= seconds <= 240
             or not 0 < test_timeout <= 300 or not allowed or len(set(allowed)) != len(allowed)
@@ -77,6 +78,9 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         docker.image(image['image_id'])
     if key_file == source or source in key_file.parents or out in key_file.parents:
         raise ValueError('real-key-inside-project')
+    direct = None if provider_config is None else load_config(provider_config, source, out)
+    if direct is not None:
+        model = upstream_model(direct, model)
     key = private_key(key_file)
     base = prepare(source, commit, out, scanner, scanner_sha)
     if (not set(allowed) <= set(base['baseline']['manifest'])
@@ -95,7 +99,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     def generate(raw: bytes, data: dict, calls: int) -> Path:
         return produce(raw, instruction + json.dumps(data, ensure_ascii=False), out, allowed,
                        lock, seccomp, scanner, scanner_sha, key=key, model=model, egress=egress,
-                       calls=calls, seconds=seconds, native_ecc_hooks=ecc_native_proof is not None)
+                       calls=calls, seconds=seconds, native_ecc_hooks=ecc_native_proof is not None, direct=direct)
     try:
         emit(progress, 'DEVELOPMENT')
         first = generate((out / 'baseline.tar').read_bytes(), {'task': task, 'allowed': allowed}, dev_calls)

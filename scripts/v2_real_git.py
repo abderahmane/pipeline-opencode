@@ -28,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--key-file', type=Path, required=True)
             s.add_argument('--model', required=True)
             s.add_argument('--egress-network', required=True)
+            s.add_argument('--provider-config', type=Path, help='Operator HTTPS provider configuration; omit for legacy OmniRoute mode')
             s.add_argument('--authorize-real-provider', action='store_true')
             s.add_argument('--ecc-command', help='Optional verified ECC recipe; advisory only, not native plugin')
             s.add_argument('--ecc-native-proof', type=Path, help='Successful same-lock ECC native hook probe; no additional tools or delegation')
@@ -114,7 +115,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, progress=progress,
-                     ecc_native_proof=a.ecc_native_proof)
+                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None)
     elif a.action == 'issue-run':
         from opencode_pipeline.v2_real_publish import issue_run
         result = issue_run(a.source.absolute(), a.commit, a.out.absolute(), tuple(a.allow),
@@ -124,7 +125,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof)
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None)
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,
