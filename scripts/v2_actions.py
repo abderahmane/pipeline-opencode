@@ -511,13 +511,20 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         proc = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL,
                               timeout=max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180), check=False)
+        # Retain safe progress and exit status even when the child has no JSON.
+        report['pipeline_exit'] = proc.returncode
+        try:
+            progress = progress_snapshot(temp / 'monitor')
+            report['last_phase'] = progress['phase']
+            report['phases'] = [r['phase'] for r in progress['history']]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         # Never upload raw CLI output, prompt, target source or run directory.
         try:
             result = json.loads(proc.stdout)
         except (ValueError, UnicodeError):
             raise ValueError('real-v2-no-json-result') from None
         require(isinstance(result, dict), 'real-v2-invalid-result')
-        report['pipeline_exit'] = proc.returncode
         report['published'] = result.get('published') is True
         report['native_ecc_hooks_requested'] = result.get('native_ecc_hooks_requested') is True
         if type(result.get('test_exit')) is int:
@@ -534,12 +541,9 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['mr_url'] = publication['mr_url']
         if isinstance(result.get('error_type'), str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', result['error_type']):
             report['pipeline_error_type'] = result['error_type']
-        try:
-            progress = progress_snapshot(temp / 'monitor')
-            report['last_phase'] = progress['phase']
-            report['phases'] = [r['phase'] for r in progress['history']]
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+        location = result.get('error_location')
+        if isinstance(location, str) and re.fullmatch(r'(?:scripts|opencode_pipeline)/[A-Za-z0-9_/]+\.py:[1-9][0-9]{0,6}', location):
+            report['pipeline_error_location'] = location
         if result.get('status') == 'BLOCKED' and isinstance(result.get('reason'), str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', result['reason']):
             report.update(status='BLOCKED', reason=result['reason'])
             if result.get('provider_called') is False:

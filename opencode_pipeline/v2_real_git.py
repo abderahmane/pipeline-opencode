@@ -107,7 +107,15 @@ def prepare(source: Path, commit: str, out: Path, scanner: Path, scanner_sha: st
     git(repo, '-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--no-recurse-submodules', str(source), commit)
     if git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip() != commit:
         raise ValueError('real-git-fetch-mismatch')
-    git(repo, 'checkout', '--detach', commit)
+    # Actions deliberately runs with umask 077 to protect credentials. Git
+    # otherwise checks out ordinary tracked files as 0600/0700, which the
+    # archive validator rejects. Only this checkout uses the Git file modes;
+    # its enclosing private directories remain 0700 and the umask is restored.
+    previous_umask = os.umask(0o022)
+    try:
+        git(repo, 'checkout', '--detach', commit)
+    finally:
+        os.umask(previous_umask)
     raw, base = pack_tree(repo, exclude_generated=True)
     if base['modes'] != expected or set(base['manifest']) != set(expected):
         raise ValueError('real-git-staging-inventory')

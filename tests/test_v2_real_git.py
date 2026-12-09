@@ -100,3 +100,32 @@ def test_qualification_atomic_no_overwrite(tmp_path):
         real.write_qualification(target, {'status': 'FAIL'})
     assert json.loads(target.read_text()) == {'status': 'PASS'}
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_real_git_checkout_under_actions_private_umask(tmp_path, monkeypatch):
+    import os
+    source = tmp_path / 'source'
+    source.mkdir()
+    real.git(source, 'init')
+    (source / 'app.js').write_text('let x = 1;\n')
+    (source / 'run.sh').write_text('#!/bin/sh\nexit 0\n')
+    (source / 'run.sh').chmod(0o755)
+    real.git(source, 'add', '--', 'app.js', 'run.sh')
+    real.git(source, 'commit', '-m', 'initial')
+    oid = real.git(source, 'rev-parse', 'HEAD').decode().strip()
+    # Scanner unrelated to this regression; no scanner or Docker emulation
+    # is claimed as a live qualification.
+    monkeypatch.setattr(real, 'scan_archive', lambda *a: {'status': 'PASS'})
+    previous = os.umask(0o077)
+    try:
+        out = tmp_path / 'run'
+        result = real.prepare(source, oid, out, tmp_path/'scanner', 'a'*64)
+        assert result['baseline']['modes'] == {'app.js': 0o644, 'run.sh': 0o755}
+        assert out.stat().st_mode & 0o777 == 0o700
+        assert (out/'candidate').stat().st_mode & 0o777 == 0o700
+        assert (out/'baseline.tar').stat().st_mode & 0o777 == 0o600
+        key = tmp_path/'secret'
+        key.write_text('dummy-secret')
+        assert key.stat().st_mode & 0o777 == 0o600
+    finally:
+        os.umask(previous)

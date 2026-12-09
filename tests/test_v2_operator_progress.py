@@ -103,3 +103,16 @@ def test_preflight_reports_missing_image_without_pulling(tmp_path, monkeypatch):
     data = v2_operator.preflight(tmp_path, tmp_path, tmp_path, 'a'*64, tmp_path)
     assert data['status'] == 'MISSING' and data['images']['gateway'] == 'MISSING_OR_MISMATCH'
     assert data['lock'] and data['ecc_guidance'] and not data['native_ecc_in_pipeline']
+
+
+def test_operator_reports_exception_as_redacted_json(monkeypatch, capsys):
+    def fail(args):
+        raise ValueError('private-token-that-must-not-appear')
+    monkeypatch.setattr(v2_real_git, 'main', fail)
+    assert v2_operator.main(['issue-run', '--ecc-source', 'x.zip']) == 1
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert result['status'] == 'FAIL' and result['error_type'] == 'ValueError'
+    assert result['error_location'].startswith('scripts/v2_operator.py:')
+    assert 'private-token' not in raw
+    assert result['published'] is False

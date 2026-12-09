@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import traceback
 import zipfile
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -114,7 +115,25 @@ def main(argv: list[str] | None = None) -> int:
         from scripts.v2_real_git import main as pilot
         if not any(a == '--ecc-command' or a.startswith('--ecc-command=') for a in args):
             args += ['--ecc-command', 'tdd']
-        return pilot(args)
+        try:
+            return pilot(args)
+        except Exception as exc:
+            # No raw exception, arguments, source text or environment: these
+            # may contain credentials or task content. Report trusted code
+            # locations only, including failures before the pilot emits JSON.
+            root = Path(__file__).resolve().parents[1]
+            frames = []
+            for frame in traceback.extract_tb(exc.__traceback__):
+                try:
+                    relative = Path(frame.filename).resolve().relative_to(root)
+                except (OSError, ValueError):
+                    continue
+                if relative.parts[0] in ('scripts', 'opencode_pipeline'):
+                    frames.append(f'{relative.as_posix()}:{frame.lineno}')
+            result = {'status': 'FAIL', 'published': False, 'production_ready': False,
+                      'error_type': type(exc).__name__, 'error_location': frames[-1] if frames else None}
+            print(json.dumps(result, sort_keys=True))
+            return 1
     p = argparse.ArgumentParser(description=__doc__, epilog='ecc-run / ecc-issue-run: real pilot with mandatory joint evidence; run / issue-run: existing optional native hooks. Same flags as scripts.v2_real_git; ECC tdd recipe by default (requires --ecc-source).')
     sub = p.add_subparsers(dest='action', required=True)
     monitor = sub.add_parser('monitor', help='Serve a redacted progress file on loopback only')
