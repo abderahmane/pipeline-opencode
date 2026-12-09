@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: 'Numéro de l’issue GitLab (vide = dernière status::todo admissible)'
+        description: 'Numéro de l’issue GitLab (vide = plus ancienne status::todo admissible)'
         type: string
         required: false
         default: ''
@@ -35,7 +35,7 @@ on:
         type: string
         default: '1'
       feedback:
-        description: 'Après MR vérifiée : label status::to_test et commentaire'
+        description: 'Option historique (statut et commentaire automatiques après MR vérifiée)'
         type: boolean
         default: true
       allow:

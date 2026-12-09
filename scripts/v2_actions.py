@@ -338,8 +338,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if not candidates:
             report.update(status='PASS', mode='no_work', provider_called=False, published=False)
             return
-        # A single newest admissible todo by default; explicit batch remains opt-in.
-        iid = max(candidates)
+        # Match V1: the lowest admissible issue number is processed first.
+        iid = min(candidates)
     row = api.request(p + '/issues/' + str(iid))
     name, project, target = select_issue(row, cfg, iid)
     snapshot = issue_snapshot(api, cfg['tasks'], iid, cfg['authors'])
@@ -558,7 +558,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
         report['status'] = 'PASS'
-        if report['published'] and flag(env.get('FEEDBACK_INPUT', 'false')):
+        # Publication always advances the issue, regardless of the legacy feedback input.
+        if report['published']:
             report['issue_feedback'] = (published_feedback(api, cfg, iid, snapshot, report['mr_url'])
                                         if 'mr_url' in report else 'FAILED_OR_UNCERTAIN')
     finally:

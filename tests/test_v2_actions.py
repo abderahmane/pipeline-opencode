@@ -372,21 +372,21 @@ def test_unstructured_issue_uses_body_for_automatic_new_path(monkeypatch, tmp_pa
 
 
 @pytest.mark.parametrize('issue_input', ['', '  '])
-def test_automatic_issue_selects_newest_admissible(monkeypatch, tmp_path, issue_input):
+def test_automatic_issue_selects_oldest_admissible(monkeypatch, tmp_path, issue_input):
     class API(FakeAPI):
         def request(self, path, **kwargs):
             if '/issues?' in path:
-                return [ROW | {'iid': 7}, ROW | {'iid': 15}, ROW | {'iid': 19, 'author': {'username': 'other'}},
-                        ROW | {'iid': 18, 'labels': ['status::done', 'repo::app']}]
+                return [ROW | {'iid': 15}, ROW | {'iid': 7}, ROW | {'iid': 1, 'author': {'username': 'other'}},
+                        ROW | {'iid': 2, 'labels': ['status::done', 'repo::app']}]
             if '/issues/' in path:
-                assert path.endswith('/15')
-                return ROW | {'iid': 15}
+                assert path.endswith('/7')
+                return ROW | {'iid': 7}
             return super().request(path, **kwargs)
     dry_setup(monkeypatch)
     monkeypatch.setattr(a, 'GitLab', API)
     report = {}
     a.dispatch(BASE | {'ISSUE_INPUT': issue_input}, tmp_path, report, 'token', '')
-    assert report['issue'] == 15 and report['status'] == 'PASS'
+    assert report['issue'] == 7 and report['status'] == 'PASS'
     assert report['provider_called'] is False
 
 
@@ -470,10 +470,22 @@ def test_workflow_entrypoint_reads_existing_secret_without_inheriting_it(monkeyp
     assert 'dummy-gitlab-secret-1234' not in (tmp_path / 'pipeline-v2-summary.json').read_text()
 
 
-def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path):
+@pytest.mark.parametrize('feedback,publish,child_pass', [
+    (None, True, True), ('false', True, True), ('true', True, True),
+    ('true', False, True), ('false', True, False),
+])
+def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path, feedback, publish, child_pass):
     from scripts import v2_actions_prepare, v2_ecc_evidence, v2_actions_cache
     from scripts.ecc_v2_port import real_guidance
     dry_setup(monkeypatch)
+    issue_api = FeedbackAPI()
+    class API(FakeAPI):
+        def request(self, path, body=None, **kwargs):
+            if '/issues/' in path:
+                return issue_api.request(path, body, **kwargs)
+            assert body is None
+            return super().request(path, **kwargs)
+    monkeypatch.setattr(a, 'GitLab', API)
     provider = {'provider': 'opencode', 'base_url': 'https://opencode.ai/inference/openai/v1', 'proxy_image': 'sha256:'+'a'*64}
     def forbid(*args, **kwargs):
         pytest.fail('qualification gate in automatic live run')
@@ -500,11 +512,38 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
         assert args[1:4] == ['-m', 'scripts.v2_operator', 'issue-run']
         assert '--runtime-unqualified' in args and '--ecc-source' in args
         assert '--ecc-joint-evidence' not in args and '--ecc-evidence-sha256' not in args
-        assert '--authorize-real-provider' in args and '--authorize-draft-publication' not in args
-        return subprocess.CompletedProcess(args, 0, b'{"status":"PASS","published":false,"test_exit":0,"native_ecc_hooks_requested":true}')
+        assert '--authorize-real-provider' in args
+        assert ('--authorize-draft-publication' in args) == publish
+        result = {'status': 'PASS' if child_pass else 'FAIL',
+                  'published': publish and child_pass, 'test_exit': 0 if child_pass else 1,
+                  'native_ecc_hooks_requested': True}
+        if result['published']:
+            result['publication'] = {'mr_url': 'https://gitlab.com/example/app/-/merge_requests/1'}
+        return subprocess.CompletedProcess(args, 0 if child_pass else 1, json.dumps(result).encode())
     monkeypatch.setattr(a.subprocess, 'run', execute)
     result = {}
-    a.run(BASE | {'DRY_RUN_INPUT': 'false', 'V2_AUTO_PREPARE': 'true'}, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
-    assert len(called) == 1 and result['status'] == 'PASS'
+    env = BASE | {'DRY_RUN_INPUT': 'false', 'V2_AUTO_PREPARE': 'true',
+                  'PUBLISH_INPUT': str(publish).lower()}
+    if feedback is not None:
+        env['FEEDBACK_INPUT'] = feedback
+    if child_pass:
+        a.run(env, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
+        assert result['status'] == 'PASS'
+    else:
+        with pytest.raises(ValueError, match='real-v2-run-failed'):
+            a.run(env, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
+    assert len(called) == 1
     assert result['qualification']['status'] == 'NOT_PERFORMED'
-    assert result['native_ecc_hooks_requested'] is True and result['published'] is False
+    assert result['native_ecc_hooks_requested'] is True
+    assert result['published'] is (publish and child_pass)
+    if publish and child_pass:
+        assert result['issue_feedback'] == 'PASS'
+        assert issue_api.row['labels'] == ['status::to_test', 'repo::app']
+        assert issue_api.row['state'] == 'opened'
+        assert len(issue_api.calls) == 2
+        assert issue_api.calls[0][2]['method'] == 'PUT'
+        assert issue_api.calls[1][0].endswith('/notes')
+    else:
+        assert 'issue_feedback' not in result
+        assert issue_api.row['labels'] == ROW['labels']
+        assert issue_api.calls == []
