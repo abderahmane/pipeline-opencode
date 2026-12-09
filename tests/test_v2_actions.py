@@ -547,3 +547,47 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
         assert 'issue_feedback' not in result
         assert issue_api.row['labels'] == ROW['labels']
         assert issue_api.calls == []
+
+
+def test_reports_after_status_transition(monkeypatch, tmp_path):
+    from scripts import v2_actions_prepare
+    from scripts.ecc_v2_port import real_guidance
+    from opencode_pipeline import v2_test_sandbox
+    dry_setup(monkeypatch)
+    issue_api = FeedbackAPI()
+    class API(FakeAPI):
+        def request(self, path, body=None, **kwargs):
+            if '/issues/' in path:
+                return issue_api.request(path, body, **kwargs)
+            return super().request(path, **kwargs)
+    monkeypatch.setattr(a, 'GitLab', API)
+    provider = {'provider':'opencode','base_url':'https://opencode.ai/inference/openai/v1','proxy_image':'sha256:'+'a'*64}
+    def prepare(resources, profile, provider_name, url, stage, **kw):
+        resources.mkdir()
+        proxy = resources/'build-contexts/proxy'; proxy.mkdir(parents=True)
+        (proxy/'allowlist.txt').write_text('opencode.ai\n')
+        return {'lock':'a'*64,'qualification':'NOT_PERFORMED'}
+    monkeypatch.setattr(v2_actions_prepare,'prepare',prepare)
+    monkeypatch.setattr(a,'runtime_resources',lambda r:({'content_key':'a'*64},r/'gitleaks',{},provider))
+    monkeypatch.setattr(a,'restore_images',lambda *args,**kw:None)
+    monkeypatch.setattr(real_guidance,'guidance',lambda *args:{})
+    monkeypatch.setattr(a,'command',lambda *args,**kw:'linux/x86_64/2' if kw.get('capture') else '')
+    monkeypatch.setattr(v2_test_sandbox,'scan_output',lambda *a,**k:None)
+    def execute(args,**kwargs):
+        if args[0]=='docker':return subprocess.CompletedProcess(args,0)
+        assert json.loads(args[args.index('--review-options')+1])['review']
+        result={'status':'PASS','published':True,'test_exit':0,
+                'publication':{'mr_url':'https://gitlab.com/example/app/-/merge_requests/1'},
+                'test_reports':[{'kind':'tests','status':'PASS','text':'actual tests'}],
+                'review_reports':[{'kind':'review','status':'COMPLETED','text':'actual review'},
+                                  {'kind':'security','status':'UNAVAILABLE','reason':'AgentExit'}]}
+        return subprocess.CompletedProcess(args,0,json.dumps(result).encode())
+    monkeypatch.setattr(a.subprocess,'run',execute)
+    result={}
+    a.run(BASE|{'DRY_RUN_INPUT':'false','V2_AUTO_PREPARE':'true','PUBLISH_INPUT':'true'},tmp_path,result,'gl-key-secret','oc-key-secret')
+    assert result['status']=='PASS' and result['issue_feedback']=='PASS'
+    assert result['reports_feedback']=={'posted':3,'expected':3}
+    assert issue_api.calls[0][2]['method']=='PUT'
+    assert 'actual tests' in issue_api.calls[2][1]['body']
+    assert 'actual review' in issue_api.calls[3][1]['body']
+    assert 'UNAVAILABLE' in issue_api.calls[4][1]['body']

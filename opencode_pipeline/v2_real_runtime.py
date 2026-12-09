@@ -258,6 +258,13 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                 raise ValueError('real-agent-exit')
             scan_output(output, scanner, scanner_sha, forbidden=forbidden)
             if native:
+                # Logging is advisory; never invalidate an otherwise valid export.
+                try:
+                    from .v2_review_reports import trace
+                    durable(journal.root / 'agent-log.txt', trace(output).encode())
+                except (OSError, ValueError):
+                    pass
+            if native:
                 ledger = None
                 session = {'status': 'NATIVE_OBSERVED', 'independent_reader': False, 'http': native_http}
             else:

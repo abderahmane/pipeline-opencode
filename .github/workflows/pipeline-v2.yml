@@ -102,6 +102,15 @@ jobs:
           GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
+          ECC_ENABLED: ${{ vars.ECC_ENABLED || 'true' }}
+          ECC_CODE_REVIEW_ENABLED: ${{ vars.ECC_CODE_REVIEW_ENABLED || 'true' }}
+          ECC_SECURITY_REVIEW_ENABLED: ${{ vars.ECC_SECURITY_REVIEW_ENABLED || 'true' }}
+          ECC_AGENTSHIELD_ENABLED: ${{ vars.ECC_AGENTSHIELD_ENABLED || 'true' }}
+          ECC_MODEL: ${{ vars.ECC_MODEL || '' }}
+          ECC_MODEL_REVIEW: ${{ vars.ECC_MODEL_REVIEW || '' }}
+          ECC_MODEL_SECURITY: ${{ vars.ECC_MODEL_SECURITY || '' }}
+          V2_REVIEW_CALLS: ${{ vars.V2_REVIEW_CALLS || '20' }}
+          V2_REVIEW_SECONDS: ${{ vars.V2_REVIEW_SECONDS || '180' }}
           V2_ALLOWED_PATHS: ${{ vars.V2_ALLOWED_PATHS }}
           V2_TEST_PROFILES: ${{ vars.V2_TEST_PROFILES }}
           V2_NEW_PATHS: ${{ vars.V2_NEW_PATHS }}

@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -322,6 +324,96 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
     raise ValueError('selected-provider-api-credential-missing')
 
 
+def review_options(env: dict, model: str) -> dict:
+    # Reuse V1 variable names and their precedence. Explicit disable remains valid.
+    enabled = env.get('ECC_ENABLED', 'true') != 'false'
+    return {'review': enabled and env.get('ECC_CODE_REVIEW_ENABLED', 'true') != 'false',
+            'security': enabled and env.get('ECC_SECURITY_REVIEW_ENABLED', 'true') != 'false',
+            'shield': enabled and env.get('ECC_AGENTSHIELD_ENABLED', 'true') != 'false',
+            'review_model': env.get('ECC_MODEL_REVIEW') or env.get('ECC_MODEL') or model,
+            'security_model': env.get('ECC_MODEL_SECURITY') or env.get('ECC_MODEL') or model,
+            'calls': env.get('V2_REVIEW_CALLS') or '20', 'seconds': env.get('V2_REVIEW_SECONDS') or '180'}
+
+
+def run_with_progress(args: list, monitor: Path, timeout: int):
+    # Poll the trusted, redacted phase journal while the child runs. Keep its
+    # final stdout machine-readable; never forward arbitrary stderr.
+    seen = 0
+    def show():
+        nonlocal seen
+        try:
+            state = progress_snapshot(monitor)
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        for item in state['history'][seen:]:
+            stamp = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(item['at']))
+            print(f'{stamp} INFO V2 | {item["phase"]}', flush=True)
+        seen = len(state['history'])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(subprocess.run, args, env=clean_env(), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+        while True:
+            try:
+                result = future.result(timeout=1)
+            except FutureTimeout:
+                show()
+                continue
+            finally:
+                show()
+            return result
+
+
+def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[bytes,...]) -> tuple[list[dict], list[str]]:
+    from opencode_pipeline.v2_review_reports import TITLES, clean_text
+    from opencode_pipeline.v2_test_sandbox import scan_output
+    rows = []
+    notes = []
+    def safe(text):
+        # Check original AND normalized bytes, before either output sink.
+        cleaned = clean_text(text)
+        try:
+            for v in (text, cleaned):
+                scan_output(v.encode(), scanner, SCANNER_SHA, forbidden=forbidden)
+        except Exception:
+            return '[contenu non publié : contrôle de confidentialité]'
+        return cleaned
+    def log(label, text):
+        for line in text.splitlines():
+            line = line.replace('##[', '＃＃[').replace('::', '∷')
+            print(f'V2 | {label} | {line}', flush=True)
+    for path in sorted(out.glob('*/agent-log.txt')):
+        if path.is_file() and not path.is_symlink() and path.stat().st_size <= 8*1024**2:
+            log('Développement OpenCode', safe(path.read_text(errors='replace')))
+    for item in [*result.get('test_reports', []), *result.get('review_reports', [])]:
+        if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
+            continue
+        title = TITLES[item['kind']]
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic') if k in item}
+        label = safe(json.dumps(meta, ensure_ascii=False))
+        body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
+        log(title, label+'\n'+body)
+        rows.append({'kind':item['kind'],'status':item['status']})
+        # Use plain indented text so model-generated Markdown cannot create
+        # GitLab quick actions, mentions or a fabricated status heading.
+        raw = body.encode()[:45000].decode('utf-8','ignore')
+        if raw != body:
+            raw += '\n[Rapport tronqué ici ; voir le journal GitHub.]'
+        note = f'**{title} — {item["status"]}** (OpenCode V2)\n\n' + '\n'.join('    '+line for line in (label+'\n'+raw).splitlines())
+        notes.append(note)
+    return rows, notes
+
+
+def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
+    sent = 0
+    for note in notes:
+        try:
+            api.request(path + '/notes', {'body':note})
+            sent += 1
+        except Exception:
+            pass  # Never replay an uncertain write or invalidate an existing MR.
+    return {'posted':sent, 'expected':len(notes)}
+
+
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
     api = GitLab(cfg['base'], token)
@@ -348,6 +440,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     profile = test_profile(env, cfg['repos'][name])
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target,
                   repo_type=cfg['repos'][name].type, test_profile=profile)
+    print(f'INFO V2 | Issue #{iid} | Dépôt {project} | Branche {target} | Tests {profile}', flush=True)
     new = new_paths(env, name)
     paths = allowed_paths(env, name)
     commit = branch_commit(api, project, target)
@@ -445,6 +538,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     from scripts.ecc_v2_port.real_guidance import guidance
     from scripts.v2_ecc_evidence import import_proof
     guidance(resources / 'ecc-source.zip', 'tdd')
+    print('INFO V2 | Hôte Docker compatible, catalogue ECC vérifié, fournisseur configuré', flush=True)
     if unqualified:
         restore_images(lock, refs, provider, local=True)
     else:
@@ -509,9 +603,16 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             args += ['--allowed-author', author]
         if flag(env['PUBLISH_INPUT']):
             args.append('--authorize-draft-publication')
-        proc = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,
-                              timeout=max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180), check=False)
+        review = review_options(env, model)
+        if unqualified:
+            args += ['--review-options', json.dumps(review)]
+            print('INFO V2 | Revues consultatives : ' + json.dumps({k:review[k] for k in ('review','security','shield')}), flush=True)
+        try:
+            review_time = max(0, int(review['seconds'])) * 3 if unqualified else 0
+        except ValueError:
+            review_time = 0  # invalid review options are reported, not a development gate
+        proc = run_with_progress(args, temp / 'monitor',
+                         max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time))
         # Retain safe progress and exit status even when the child has no JSON.
         report['pipeline_exit'] = proc.returncode
         try:
@@ -555,6 +656,21 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             if result.get('provider_called') is False:
                 report['provider_called'] = False
             return
+        # Reports are independent of the verified publication result. No issue
+        # notes before publish_draft's strict snapshot checks or status feedback.
+        notes = []
+        try:
+            rows, notes = operation_reports(result, out, scanner, (token.encode(), key.encode()))
+            if rows:
+                report['operation_reports'] = rows
+        except Exception as exc:
+            report['operation_reports_error'] = type(exc).__name__
+        if (proc.returncode != 0 or result.get('status') != 'PASS') and notes and flag(env['PUBLISH_INPUT']) and not report['published']:
+            try:
+                if issue_snapshot(api, cfg['tasks'], iid, cfg['authors']) == snapshot:
+                    report['reports_feedback'] = send_report_notes(api, p + '/issues/' + str(iid), notes)
+            except Exception:
+                report['reports_feedback'] = {'posted':0,'expected':len(notes)}
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
         report['status'] = 'PASS'
@@ -562,6 +678,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if report['published']:
             report['issue_feedback'] = (published_feedback(api, cfg, iid, snapshot, report['mr_url'])
                                         if 'mr_url' in report else 'FAILED_OR_UNCERTAIN')
+            if report['issue_feedback'] == 'PASS' and notes:
+                report['reports_feedback'] = send_report_notes(api, p + '/issues/' + str(iid), notes)
     finally:
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,

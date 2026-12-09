@@ -163,7 +163,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               progress: ProgressCallback | None = None,
               ecc_native_proof: Path | None = None, provider_config: Path | None = None,
               test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-              max_corrections: int = 1, runtime_unqualified: bool = False) -> dict[str, Any]:
+              max_corrections: int = 1, runtime_unqualified: bool = False,
+              review_options: dict | None = None, ecc_source: Path | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -192,6 +193,14 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
                  ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
                  **({'runtime_unqualified': True} if runtime_unqualified else {}))
+    if result.get('status') == 'PASS' and runtime_unqualified and review_options is not None and ecc_source is not None:
+        from .v2_review_reports import reviews
+        try:
+            result['review_reports'] = reviews(source, out, result, lock, seccomp, scanner, scanner_sha,
+                provider_config=provider_config, ecc_source=ecc_source, model=model, egress=egress,
+                key=private_key(key_file), gitlab_token=token, options=review_options, progress=progress)
+        except Exception as exc:
+            result['review_reports'] = [{'kind':k,'status':'UNAVAILABLE','reason':type(exc).__name__} for k in ('review','security','shield')]
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')

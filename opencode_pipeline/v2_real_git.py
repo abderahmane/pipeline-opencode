@@ -232,10 +232,14 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             def test_attempt(*, original_only: bool = False):
                 rid = secrets.token_hex(12)
                 with RunJournal(out / rid, rid) as journal:
-                    return run_tests_v2(repo, test_profile, timeout, docker=docker, images=lock['images'],
+                    outcome = run_tests_v2(repo, test_profile, timeout, docker=docker, images=lock['images'],
                                         seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal,
                                         **({'omit_new_tests': new_tests} if original_only else
                                            {'required_new_tests': new_tests} if new_tests else {}))
+                report.setdefault('test_reports', []).append({'kind':'prior_tests' if original_only else 'tests',
+                    'status':'PASS' if outcome.exit_code == 0 else 'FAIL', 'exit':outcome.exit_code,
+                    'attempt':attempt+1, 'text':getattr(outcome,'stdout','')+'\n'+getattr(outcome,'stderr','')})
+                return outcome
             if prior_suite:
                 result = test_attempt(original_only=True)
                 report.setdefault('prior_suite_exits', []).append(result.exit_code)

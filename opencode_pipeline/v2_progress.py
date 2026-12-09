@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 PHASES = frozenset({'STARTING', 'ISSUE_ADMISSION', 'ADMISSION', 'DEVELOPMENT', 'TESTS',
-                    'CORRECTION', 'RETEST', 'COMMIT', 'BUNDLE', 'DRAFT_PUBLICATION',
+                    'CORRECTION', 'RETEST', 'COMMIT', 'ECC_REVIEW', 'ECC_SECURITY', 'AGENTSHIELD', 'BUNDLE', 'DRAFT_PUBLICATION',
                     'LOCAL_PASS', 'DRAFT_PASS', 'FAIL', 'INTERRUPTED'})
 TERMINAL = frozenset({'LOCAL_PASS', 'DRAFT_PASS', 'FAIL', 'INTERRUPTED'})
 ProgressCallback = Callable[[str], None]

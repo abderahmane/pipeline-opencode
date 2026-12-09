@@ -191,7 +191,7 @@ class WorkVolume:
             raise DockerError('volume-keeper-lost')
 
     def create(self, name: str, image: str, role: str, network: str, entry: str, args: list[str], *, stdin: bool = False, dependencies: WorkVolume | None = None, native_ip: bool = False) -> None:
-        if native_ip and (network != 'opencode-v2-direct-internal' or role != 'developer'):
+        if native_ip and (network != 'opencode-v2-direct-internal' or role not in ('developer', 'auditor')):
             raise ValueError('native-provider-network')
         self.docker.image(image)
         if dependencies is not None:

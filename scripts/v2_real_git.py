@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--allowed-author', action='append', required=True)
             s.add_argument('--gitlab-key-file', type=Path, required=True)
             s.add_argument('--authorize-draft-publication', action='store_true')
+            s.add_argument('--review-options', type=json.loads, help='Trusted operator review configuration')
         if action == 'qualify':
             s.add_argument('--candidate', type=Path, required=True)
             s.add_argument('--fix-candidate', type=Path, help='Second independently produced archive; used only on test exit 1')
@@ -132,7 +133,8 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}))
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}),
+                           **({'review_options': a.review_options, 'ecc_source': a.ecc_source.absolute()} if getattr(a,'review_options',None) is not None and a.ecc_source else {}))
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,
