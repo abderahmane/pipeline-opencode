@@ -1,0 +1,81 @@
+# Exploitation V2: pas de déclenchement sur push, pas de repli V1.
+# Le verrou et les preuves qualifiés sont des ressources opérateur, pas des
+# artefacts que ce workflow peut auto-certifier.
+name: pipeline-v2
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: 'Numéro de l’issue GitLab (obligatoire hors sonde)'
+        type: string
+        required: false
+        default: ''
+      sonde:
+        description: 'Lister les issues admissibles, sans IA ni publication'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Lecture et précontrôle uniquement, sans IA ni publication'
+        type: boolean
+        default: true
+      publish:
+        description: 'Autoriser la création de la MR brouillon après tests'
+        type: boolean
+        default: false
+      allow:
+        description: 'Fichiers existants modifiables (virgules), sinon V2_ALLOWED_PATHS'
+        type: string
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: opencode-pipeline
+  cancel-in-progress: false
+jobs:
+  pipeline:
+    # Les secrets ne doivent jamais être utilisés depuis une branche non revue.
+    if: github.ref == 'refs/heads/opecode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dépendances verrouillées
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: Exécuter le pipeline V2 (admission, issue, tests et MR)
+        env:
+          OPENCODE_RUNTIME: v2
+          ISSUE_INPUT: ${{ inputs.issue }}
+          SONDE_INPUT: ${{ inputs.sonde }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+          ALLOW_INPUT: ${{ inputs.allow }}
+          GITLAB_URL: ${{ vars.GITLAB_URL || 'https://gitlab.com' }}
+          GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE }}
+          GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT }}
+          GITLAB_REPOS: ${{ vars.GITLAB_REPOS }}
+          REPOS: ${{ vars.REPOS }}
+          GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
+          ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
+          MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
+          V2_ALLOWED_PATHS: ${{ vars.V2_ALLOWED_PATHS }}
+          V2_ECC_EVIDENCE_SHA256: ${{ vars.V2_ECC_EVIDENCE_SHA256 }}
+          V2_MAX_CALLS: ${{ vars.V2_MAX_CALLS || '12' }}
+          V2_SECONDS: ${{ vars.V2_SECONDS || '180' }}
+          V2_TEST_TIMEOUT: ${{ vars.V2_TEST_TIMEOUT || '120' }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: python -m scripts.v2_actions
+      - name: Rapport opérateur (aucune source ni secret)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pipeline-v2-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
