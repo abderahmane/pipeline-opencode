@@ -203,7 +203,7 @@ class RealGatewayRun:
 
 
 def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
-            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None, runtime_unqualified: bool = False) -> Path:
+            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None, runtime_unqualified: bool = False, native_original: dict[str, Any] | None = None) -> Path:
     if not prompt or len(prompt.encode()) > 96000:
         raise ValueError('real-prompt-size')
     entries = validate_archive(raw)
@@ -212,7 +212,9 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
     if any(any(canonical_component(part) in {'.opencode', 'opencode.json', 'opencode.jsonc', '.mcp.json'}
                    for part in name.split('/')) for name in baseline):
         raise ValueError('real-repository-runtime-config')
-    if not allowed or not set(allowed) <= set(baseline):
+    from . import v2_native_provider as native_provider
+    native = native_provider.selected(direct, runtime_unqualified=runtime_unqualified)
+    if not native and (not allowed or not set(allowed) <= set(baseline)):
         raise ValueError('real-scope')
     if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
         raise ValueError('input-secret-scan')
@@ -231,8 +233,6 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
         gateway = None
         try:
             volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
-            from . import v2_native_provider as native_provider
-            native = native_provider.selected(direct, runtime_unqualified=runtime_unqualified)
             observed: dict[str, Any] | None = {} if native_ecc_hooks else None
             native_http: dict[str, Any] = {}
             if native:
@@ -267,9 +267,15 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
             journal.transition('EXPORTING')
             exported = volume.export()
             guard = inspect_export(exported, baseline, baseline_modes=modes)
-            if (guard.get('ok') is not True or not guard.get('changed') or guard.get('removed')
-                    or not set(cast(list[str], guard['changed'])) <= set(allowed) or guard['modes'] != modes
-                    or any(marker in exported for marker in forbidden)
+            if native:
+                from .v2_new_files import native_candidate_changes
+                original = native_original or {'manifest': baseline, 'modes': modes}
+                original_guard = inspect_export(exported, original['manifest'], baseline_modes=original['modes'])
+                native_candidate_changes(original_guard, original['manifest'], original['modes'])
+            elif (guard.get('ok') is not True or not guard.get('changed') or guard.get('removed')
+                    or not set(cast(list[str], guard['changed'])) <= set(allowed) or guard['modes'] != modes):
+                raise ValueError('real-export-refused')
+            if (any(marker in exported for marker in forbidden)
                     or scan_archive(exported, scanner, scanner_sha)['status'] != 'PASS'):
                 raise ValueError('real-export-refused')
             path = journal.root / 'candidate.tar'

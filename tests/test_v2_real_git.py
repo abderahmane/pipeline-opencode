@@ -129,3 +129,31 @@ def test_real_git_checkout_under_actions_private_umask(tmp_path, monkeypatch):
         assert key.stat().st_mode & 0o777 == 0o600
     finally:
         os.umask(previous)
+
+
+def test_native_dynamic_additions_and_existing_scope(tmp_path, monkeypatch):
+    _, oid, out = setup(tmp_path, monkeypatch)
+    archive = candidate(tmp_path, out, 'other.py', 'value = 3\n')
+    (tmp_path/'export/tests/test_extra.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_extra(self): self.assertTrue(True)\n')
+    archive.write_bytes(pack_tree(tmp_path/'export', exclude_generated=True)[0])
+    monkeypatch.setattr(real, 'load_runtime_manifest', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
+    calls = []
+    def run(*a, **kw):
+        calls.append(kw)
+        return SimpleNamespace(exit_code=0)
+    monkeypatch.setattr(real, 'run_tests_v2', run)
+    result = real.qualify(out, archive, ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
+                          runtime_unqualified=True, native_dynamic=True)
+    assert result['status'] == 'PASS' and result['commit_before'] == oid
+    assert result['new_files'] == ['other.py', 'tests/test_extra.py']
+    assert calls[0]['omit_new_tests'] == calls[1]['required_new_tests'] == ('tests/test_extra.py',)
+    assert real.git(out/'candidate', 'show', 'HEAD:other.py') == b'value = 3\n'
+
+
+def test_native_dynamic_preserves_existing_tests(tmp_path, monkeypatch):
+    _, _, out = setup(tmp_path, monkeypatch)
+    archive = candidate(tmp_path, out, 'tests/test_app.py', 'pass\n')
+    with pytest.raises(ValueError, match='native-candidate-scope'):
+        real.qualify(out, archive, ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
+                     runtime_unqualified=True, native_dynamic=True)

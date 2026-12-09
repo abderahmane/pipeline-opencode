@@ -135,13 +135,15 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             fix: Callable[[Path, str], Path] | None = None,
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-            max_corrections: int = 1, runtime_unqualified: bool = False) -> dict[str, Any]:
+            max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
     failure. It receives a private snapshot path and scanned test diagnostics,
     not the mutable Git checkout. Infrastructure errors never invoke it.
     """
+    if native_dynamic and not runtime_unqualified:
+        raise ValueError('native-dynamic-runtime-only')
     if (out.resolve() != out or type(timeout) is not int or timeout <= 0 or not allowed
             or len(set(allowed)) != len(allowed) or type(max_corrections) is not int or max_corrections < 0):
         raise ValueError('real-git-qualification-parameters')
@@ -160,14 +162,14 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
     validate_new_paths(new_files, existing)
     validate_profile_scope(test_profile, allowed)
     new = set(new_files)
-    if test_profile != 'python-unittest' or new:
+    if not native_dynamic and (test_profile != 'python-unittest' or new):
         plan(test_profile, existing | new)
     if not new <= set(allowed) or not set(allowed) <= existing | new or any(protected_edit(p) for p in allowed if p not in new):
         raise ValueError('real-git-change-scope')
     expected_modes = base['modes'] | {p: 0o644 for p in new}
     # Test additions cannot suppress the original tests: run the original
     # inventory independently, if one existed, then the combined suite.
-    new_tests = tuple(p for p in new_files if is_test_addition(p))
+    new_tests = tuple(p for p in new_files if is_test_addition(p)) if not native_dynamic else ()
     prior_suite = False
     if new_tests:
         try:
@@ -190,13 +192,27 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             guard = inspect_export(raw, base['manifest'], baseline_modes=base['modes'])
             changed = cast(list[str], guard.get('changed', []))
             manifest = cast(dict[str, str], guard.get('manifest', {}))
-            if (guard.get('ok') is not True or guard.get('removed') or not guard.get('changed')
-                    or not set(changed) <= set(allowed) or guard.get('modes') != expected_modes
-                    or any(manifest.get(p) in (None, PLACEHOLDER_SHA, EMPTY_SHA) for p in new)):
-                raise ValueError('real-git-change-scope')
-            if new and any(e.name in new and (e.data is None or not e.data.strip() or PLACEHOLDER.strip() in e.data)
-                           for e in validate_archive(raw)):
-                raise ValueError('real-git-unfilled-new-file')
+            if native_dynamic:
+                from .v2_new_files import native_candidate_changes
+                actual_new = native_candidate_changes(guard, base['manifest'], base['modes'], profile=test_profile)
+                plan(test_profile, set(manifest))
+                new_tests = tuple(p for p in actual_new if is_test_addition(p))
+                prior_suite = False
+                if new_tests:
+                    try:
+                        plan(test_profile, existing)
+                        prior_suite = True
+                    except ValueError:
+                        pass
+                report.update(new_files=list(actual_new), prior_suite_required=prior_suite)
+            else:
+                if (guard.get('ok') is not True or guard.get('removed') or not guard.get('changed')
+                        or not set(changed) <= set(allowed) or guard.get('modes') != expected_modes
+                        or any(manifest.get(p) in (None, PLACEHOLDER_SHA, EMPTY_SHA) for p in new)):
+                    raise ValueError('real-git-change-scope')
+                if new and any(e.name in new and (e.data is None or not e.data.strip() or PLACEHOLDER.strip() in e.data)
+                               for e in validate_archive(raw)):
+                    raise ValueError('real-git-unfilled-new-file')
             if attempt and guard['manifest'] == previous['manifest']:
                 raise ValueError('real-git-unchanged-correction')
             if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':

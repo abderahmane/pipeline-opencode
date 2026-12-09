@@ -35,9 +35,9 @@ def identity() -> str:
     return hashlib.sha256(json.dumps(sources(), sort_keys=True).encode()).hexdigest()
 
 
-def configure(cfg: str) -> str:
+def configure(cfg: str, *, native: bool = False) -> str:
     row = json.loads(cfg)
-    if (row.get('plugins') != list(EDIT_ONLY_PLUGIN_REMOVALS)
+    if (row.get('plugins') != (['-opencode.tool.patch'] if native else list(EDIT_ONLY_PLUGIN_REMOVALS))
             or row.get('default_agent') != 'pipeline-edit'
             or {'action': 'plugin.use', 'resource': '*', 'effect': 'deny'} not in row.get('policies', [])):
         raise ValueError('ecc-hook-profile')
@@ -85,6 +85,33 @@ def observe(raw: bytes) -> dict[str, Any]:
         raise ValueError('ecc-hook-incomplete')
     return {'status': 'OBSERVED', 'source_sha256': identity(), 'calls': dict(calls),
             'memory_records': calls['edit'], 'events_sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def observe_native(raw: bytes) -> dict[str, Any]:
+    rows = [json.loads(line) for line in raw.splitlines()]
+    if not rows or rows[0] != {'event': 'setup'}:
+        raise ValueError('ecc-hook-setup')
+    calls: Counter[str] = Counter()
+    pending: dict[str, tuple[str, str]] = {}
+    incomplete = False
+    for row in rows[1:]:
+        if set(row) != {'event', 'tool', 'id'} or row['tool'] not in ('edit', 'write') or not re.fullmatch('[a-f0-9]{64}', row['id']):
+            raise ValueError('ecc-hook-event')
+        event, tool, key = row['event'], row['tool'], row['id']
+        if event == 'before' and key not in pending:
+            pending[key] = (tool, 'before')
+        elif event == 'memory' and pending.get(key) == (tool, 'before'):
+            pending[key] = (tool, 'memory')
+        elif event == 'after' and pending.get(key) == (tool, 'memory'):
+            pending.pop(key)
+            calls[tool] += 1
+        elif event == 'failed' and pending.get(key) == (tool, 'before'):
+            pending.pop(key)
+        else:
+            incomplete = True
+    return {'status': 'OBSERVED' if calls and not pending and not incomplete else 'OBSERVED_INCOMPLETE',
+            'calls': dict(calls), 'memory_records': sum(calls.values()),
+            'events_sha256': hashlib.sha256(raw).hexdigest(), 'source_sha256': identity()}
 
 
 def reconcile(observed: dict[str, Any], ledger: dict[str, Any]) -> dict[str, Any]:

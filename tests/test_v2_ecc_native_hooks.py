@@ -132,3 +132,14 @@ def test_real_pipeline_requires_probe_before_docker_or_key(tmp_path, monkeypatch
         flow.run(tmp_path, 'a'*40, tmp_path/'out', 'task', ('app.py',), tmp_path/'lock', tmp_path/'seccomp',
                  tmp_path/'scanner', 'a'*64, key_file=tmp_path/'key', model='chosen', egress='external',
                  authorized=True, ecc_native_proof=tmp_path/'missing')
+
+
+def test_native_hook_config_and_observation():
+    from opencode_pipeline.v2_native_provider import config
+    cfg = json.loads(hooks.configure(config('opencode/big-pickle', ('app.py',), 10, 120), native=True))
+    assert cfg['plugins'] == ['-opencode.tool.patch', hooks.PLUGIN]
+    rows = [{'event': 'setup'}, *[{'event': e, 'tool': 'write', 'id': 'a'*64} for e in ('before','memory','after')],
+            *[{'event': e, 'tool': 'edit', 'id': 'b'*64} for e in ('before','failed')]]
+    result = hooks.observe_native(encoded(rows))
+    assert result['status'] == 'OBSERVED' and result['calls'] == {'write': 1}
+    assert hooks.observe_native(encoded(rows[:-1]))['status'] == 'OBSERVED_INCOMPLETE'

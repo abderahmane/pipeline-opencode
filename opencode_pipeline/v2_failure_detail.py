@@ -13,7 +13,7 @@ reader-session-id reader-detail reader-output-limit-or-token reader-not-ready re
 native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
 unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response
 page-shape cursor-cycle cursor-invalid cursor-missing empty-page-with-cursor page-limit row-id-invalid-or-duplicate row-limit
-native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
+native-candidate-scope native-candidate-mode native-dynamic-runtime-only native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
 forbidden-output-content output-limit output-secret-scan fixture-not-observed ledger-order ledger-count ledger-incomplete ledger-tool-witness
 export-refused fixture-effect-missing synthetic-fixture-only input-secret-scan
 capture-limit command-limits gateway-network gateway-attestation gateway-not-ready gateway-evidence
@@ -54,6 +54,8 @@ _AGENT_MARKERS = {
     'native-budget-exhausted': ('native-budget-exhausted',),
     'native-request-refused': ('native-request-refused',),
     'native-read-outside-work': ('native-read-outside-work',),
+    'native-protected-path': ('native-protected-path',),
+    'native-tool-protected': ('native-tool-protected',),
     'native-unsupported-transport': ('native-unsupported-transport',),
     'gateway-request-rejected': ('requête ou modèle interdit',),
     'gateway-unauthorized': ('unauthorized',),
@@ -70,7 +72,7 @@ _AGENT_MARKERS = {
     'read-only-filesystem': ('read-only file system', 'erofs'),
 }
 _TRANSPORT_REASONS = frozenset("""
-    native-price-unverified native-model-mismatch native-budget-exhausted native-request-refused native-guard-setup native-read-outside-work native-unsupported-transport
+    native-price-unverified native-model-mismatch native-budget-exhausted native-request-refused native-guard-setup native-read-outside-work native-unsupported-transport native-protected-path native-tool-protected
     direct-provider-request direct-provider-catalog-unavailable direct-provider-catalog-deadline
     direct-provider-catalog-size direct-provider-catalog-duplicate-key direct-provider-catalog-nonfinite
     direct-provider-price-unverified direct-provider-deadline

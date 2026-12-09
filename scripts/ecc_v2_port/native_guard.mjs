@@ -58,14 +58,40 @@ export async function install(ctx, report, options) {
   // is counted by the hook; no unsupported alternative streaming transport.
   await ctx.session.hook('retry', event => { event.decision = {retry:false}; });
   await ctx.session.hook('experimental.ws.handshake', () => deny('native-unsupported-transport'));
+  // Repository navigation and creation are ordinary tools. Only the
+  // credential-bearing/runtime trees and escaping mutations are forbidden.
+  const within = (p, base) => p === base || p.startsWith(base + '/');
+  const readable = [root, '/usr/share/doc', '/opt/opencode-v2'];
+  const secret = /^(?:\.git|\.ssh|\.env(?:\..*)?|\.npmrc|\.netrc|\.aws|\.gnupg|\.kube|\.docker|\.git-credentials|\.pypirc|\.pgpass|\.vault-token|\.terraform|\.gcloud|id_rsa.*|id_ed25519.*|id_ecdsa.*|\.opencode|opencode\.jsonc?|\.mcp\.json|.*\.(?:pem|key|p12|pfx)|credentials.*\.json|secrets\.json)$/i;
   await ctx.tool.hook('execute.before', event => {
-    if (!['read','edit'].includes(event.tool)) deny('native-read-outside-work');
-    const p = event.input?.path ?? event.input?.filePath ?? event.input?.file_path;
-    if (typeof p !== 'string' || !p) deny('native-read-outside-work');
+    const tool = event.tool;
+    if (!['read','edit','write','glob','grep'].includes(tool)) deny('native-tool-protected');
+    const mutate = ['edit','write'].includes(tool);
+    const input = event.input ?? {};
+    // Glob patterns are not a second path escape. Relative patterns and
+    // nested wildcards are unrestricted inside the chosen directory.
+    if (tool === 'glob' && typeof input.pattern === 'string' &&
+        (path.isAbsolute(input.pattern) || input.pattern.split(/[\\/]/).includes('..'))) deny('native-protected-path');
+    const p = input.path ?? input.filePath ?? input.file_path ?? input.directory ??
+      (['glob','grep'].includes(tool) ? root : undefined);
+    if (typeof p !== 'string' || !p) deny('native-protected-path');
     const absolute = path.resolve(root,p);
-    let real;
-    try { real = fs.realpathSync(absolute); } catch { deny('native-read-outside-work'); }
-    if (real !== absolute || !(real === root || real.startsWith(root+'/'))) deny('native-read-outside-work');
+    const bases = mutate ? [root] : readable;
+    if (!bases.some(base=>within(absolute,base))) deny('native-protected-path');
+    if (absolute.split('/').some(part=>secret.test(part))) deny('native-protected-path');
+    // Resolve the nearest existing parent: write may create a new file or
+    // directory, and read of an absent file should return a normal tool error.
+    let parent = absolute;
+    while (true) {
+      try {
+        const real = fs.realpathSync(parent);
+        if (real !== parent || !bases.some(base=>within(real,base))) deny('native-protected-path');
+        break;
+      } catch (err) {
+        if (err.code !== 'ENOENT' || parent === path.dirname(parent)) deny('native-protected-path');
+        parent = path.dirname(parent);
+      }
+    }
   });
   report({event:'setup'});
 }

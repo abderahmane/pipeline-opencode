@@ -103,3 +103,32 @@ def without_new_tests(raw: bytes, paths: tuple[str, ...]) -> bytes:
     if not remove:
         return raw
     return archive_entries(tuple(e for e in validate_archive(raw) if e.name not in remove))
+
+
+def native_candidate_changes(guard: dict, original: dict[str, str], modes: dict[str, int], *, profile: str | None = None) -> tuple[str, ...]:
+    """Validate an operational native export without a guessed path allowlist.
+
+    The existing test/build entrypoints stay protected. New ordinary files and
+    standalone tests are discovered from the verified archive, not placeholders.
+    """
+    if guard.get('ok') is not True or guard.get('removed') or not guard.get('changed'):
+        raise ValueError('native-candidate-scope')
+    current = guard['manifest']
+    current_modes = guard['modes']
+    added = tuple(sorted(set(current) - set(original)))
+    for name in guard['changed']:
+        parts = tuple(canonical_component(p) for p in name.split('/'))
+        if (classify_name(name) != 'keep'
+                or any(p in {'.opencode', 'opencode.json', 'opencode.jsonc', '.mcp.json',
+                             'node_modules', 'vendor', 'dist', 'build', 'target', 'coverage'} for p in parts)
+                or (protected_edit(name) and (name in original or not is_test_addition(name)))
+                or (name not in original and parts[-1] in {'conftest.py', 'sitecustomize.py', 'usercustomize.py', 'pytest.py', 'unittest.py'})):
+            raise ValueError('native-candidate-scope')
+    if any(current_modes.get(name) != mode for name, mode in modes.items()):
+        raise ValueError('native-candidate-mode')
+    if any(current_modes[name] not in (0o644, 0o755) for name in added):
+        raise ValueError('native-candidate-mode')
+    if profile is not None:
+        from .v2_test_profiles import validate_profile_scope
+        validate_profile_scope(profile, tuple(guard['changed']))
+    return added

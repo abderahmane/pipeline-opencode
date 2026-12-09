@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {install} from './index.js';
+import {install, installOperational} from './index.js';
 function fixture(){
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ecc-native-hook-')));
   const file=path.join(root,'app.py');fs.writeFileSync(file,'x=1\n');
@@ -35,5 +35,23 @@ test('rejects tools outside the boundary, duplicate, failed and unmatched calls'
     await assert.rejects(f.hooks['execute.after']({...valid,callID:'other',status:'completed'}));
     await f.hooks['execute.after']({...valid,status:'error'});
     assert.equal(f.events.at(-1).event,'failed');assert.equal(f.map.size,0);
+  }finally{f.cleanup();}
+});
+
+test('operational hooks allow navigation and record new files without blocking recoverable errors',async()=>{
+  const f=fixture();try{
+    await installOperational(f.ctx,e=>f.events.push(e),f.root);
+    for(const tool of ['read','glob','grep']) {
+      const e={tool,input:{pattern:'**/*'}};
+      assert.doesNotThrow(()=>f.hooks['execute.before'](e));
+      await f.hooks['execute.after']({...e,status:'completed'});
+    }
+    const e={tool:'write',sessionID:'session',callID:'new',input:{filePath:'new.js'}};
+    f.hooks['execute.before'](e);fs.writeFileSync(path.join(f.root,'new.js'),'x=2\n');
+    await f.hooks['execute.after']({...e,status:'completed'});
+    assert.deepEqual([...f.map.values()][0].files,[['new.js','added']]);
+    const fail={...e,callID:'failed',input:{filePath:'not-created.js'}};
+    f.hooks['execute.before'](fail);await f.hooks['execute.after']({...fail,status:'error'});
+    assert.equal(f.events.at(-1).event,'failed');
   }finally{f.cleanup();}
 });

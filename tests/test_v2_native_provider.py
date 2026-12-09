@@ -24,6 +24,11 @@ def test_native_config_preserves_model_and_scope():
     assert all(a['model'] == cfg['model'] for a in cfg['agents'].values())
     assert cfg['agents']['pipeline-edit']['steps'] == 6
     assert native.PLUGIN in cfg['plugins']
+    assert '-opencode.tool.write' not in cfg['plugins']
+    for tool in ('glob', 'grep', 'write', 'edit', 'read'):
+        assert {'action': tool, 'resource': '*', 'effect': 'allow'} in cfg['permissions']
+        assert {'action': 'tool.use', 'resource': tool + ':*', 'effect': 'deny'} not in cfg['policies']
+    assert {'action': 'tool.use', 'resource': 'shell:*', 'effect': 'deny'} in cfg['policies']
     assert {'action':'provider.use','resource':'opencode','effect':'allow'} in cfg['policies']
     assert 'IFS= read -r OPENCODE_API_KEY' in native.stage(cfg['model'], 6, 180)
     assert 'GET /api/model' in NATIVE_WAIT
@@ -38,6 +43,8 @@ def test_native_evidence():
         native.diagnostic(raw + b'{"event":"request"}\n', calls=1)
     with pytest.raises(ValueError):
         native.diagnostic(b'{"event":"setup"}\n', calls=1, require_success=True)
+    recovered = raw + b'{"event":"denied","reason":"native-protected-path"}\n'
+    assert native.diagnostic(recovered, calls=1, require_success=True)['successful'] == 1
     failed = raw.replace(b'200', b'429')
     assert native.diagnostic(failed, calls=1)['http_statuses'] == [429]
     with pytest.raises(ValueError):
@@ -74,7 +81,17 @@ const g=await fixture(false,[{...paid,id:'big-pickle'}]);
 await assert.rejects(g.hooks['http.request'](req()),/native-price-unverified/);
 const h=await fixture(true); await assert.rejects(h.hooks['http.request'](req()),/native-request-refused/);
 assert.equal(h.events.filter(x=>x.event==='request').length,0);
-assert.throws(()=>f.tools['execute.before']({tool:'read',input:{path:'/etc/passwd'}}),/native-read-outside-work/);
+const tool=(tool,input={})=>f.tools['execute.before']({tool,input});
+for(const name of ['glob','grep']) assert.doesNotThrow(()=>tool(name,{pattern:'**/*'}));
+assert.doesNotThrow(()=>tool('write',{filePath:'src/new.js'}));
+assert.doesNotThrow(()=>tool('read',{filePath:'absent.js'}));
+assert.doesNotThrow(()=>tool('read',{filePath:'/usr/share/doc'}));
+for (const name of ['/proc/self/environ','/home/agent/data/auth.json','/tmp/r1221-native-guard/index.js','../outside','/.env']) assert.throws(()=>tool('read',{path:name}),/native-protected-path/);
+assert.throws(()=>tool('write',{path:'/usr/share/doc/new.js'}),/native-protected-path/);
+assert.throws(()=>tool('write',{path:'.env'}),/native-protected-path/);
+assert.throws(()=>tool('shell',{command:'env'}),/native-tool-protected/);
+assert.throws(()=>tool('glob',{pattern:'../../proc/*/environ'}),/native-protected-path/);
+assert.throws(()=>tool('glob',{pattern:'/proc/*/environ'}),/native-protected-path/);
 '''.replace('SOURCE', json.dumps(native.SOURCE.as_uri())).replace('ROOT', json.dumps(str(tmp_path)))
     r = subprocess.run([node, '--input-type=module', '-e', script], capture_output=True, text=True, timeout=15)
     assert r.returncode == 0, r.stderr

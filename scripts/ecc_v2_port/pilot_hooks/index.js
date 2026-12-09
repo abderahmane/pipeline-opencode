@@ -50,7 +50,37 @@ export function install(ctx, report, root = PILOT_ROOT) {
     return ()=>pending.clear();
   })();
 }
+// Operational native mode: ECC change tracking is observational. The
+// isolated export and host tests are authoritative, not synthetic hook IDs.
+export async function installOperational(ctx, report, root=PILOT_ROOT) {
+  const memory = sessionMemory(ctx.storage, root);
+  const pending = new Map();
+  const key = e => digest(JSON.stringify([e.sessionID,e.id ?? e.callID]));
+  await ctx.tool.hook('execute.before', e => {
+    if (!['edit','write'].includes(e.tool)) return;
+    try {
+      const p = e.input?.path ?? e.input?.filePath ?? e.input?.file_path;
+      if (typeof p !== 'string' || !p) return;
+      const absolute = path.resolve(root,p), rel=path.relative(root,absolute);
+      if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) return;
+      pending.set(key(e), {rel,kind:fs.existsSync(absolute)?'modified':'added'});
+      report({event:'before',tool:e.tool,id:key(e)});
+    } catch { /* Observation must never deny a development tool. */ }
+  });
+  await ctx.tool.hook('execute.after', async e => {
+    if (!['edit','write'].includes(e.tool)) return;
+    const id=key(e), entry=pending.get(id); pending.delete(id);
+    if (!entry) return;
+    try {
+      if (e.status !== 'completed') { report({event:'failed',tool:e.tool,id}); return; }
+      await memory.record(e.sessionID,entry.rel,entry.kind);
+      report({event:'memory',tool:e.tool,id});
+      report({event:'after',tool:e.tool,id});
+    } catch { /* Incomplete observation is reported as such by the host. */ }
+  });
+  report({event:'setup'});
+}
 export default {id:'ecc.r107.pilot-hooks',async setup(ctx){
   const fd=fs.openSync(log,'wx',0o600); fs.closeSync(fd);
-  return install(ctx,row=>fs.appendFileSync(log,JSON.stringify(row)+'\n',{mode:0o600}));
+  return (process.env.PIPELINE_NATIVE_MODEL ? installOperational : install)(ctx,row=>fs.appendFileSync(log,JSON.stringify(row)+'\n',{mode:0o600}));
 }};

@@ -50,7 +50,7 @@ NATIVE_WAIT = WAIT.replace('/usr/local/bin/opencode run --standalone --agent "$3
 rc=$?
 if [ "$rc" = 0 ] && grep -qx '{"event":"setup"}' /tmp/r1221-native-http.jsonl; then
     rm -f /tmp/r1221-native-http.jsonl /tmp/r107-ecc-events.jsonl
-    /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"
+    (umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")
     rc=$?
 else
     printf '%s\n' native-guard-setup >&2
@@ -180,7 +180,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
         from .v2_ecc_hooks import configure, stage
         if agent != 'pipeline-edit' or role != 'developer' or ecc_observation:
             raise ValueError('ecc-hook-agent-profile')
-        cfg = configure(cfg)
+        cfg = configure(cfg, **({'native': True} if native else {}))
         launcher = 'set -eu\n' + stage() + launcher
     if native:
         from . import v2_native_provider as provider
@@ -256,18 +256,20 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     raise ValueError('snapshot-mutated')
             if ecc_observation is not None:
                 from .v2_ecc_hooks import EVENTS, observe
-                one = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
-                two = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
-                if one != two or any(v and v in one for v in forbidden):
-                    raise ValueError('ecc-hook-evidence-mutated')
                 if native:
-                    # Native tools can fail and recover without invalidating a
-                    # successful actual test run. Keep an honest hook status.
                     try:
-                        ecc_observation.update(observe(one))
-                    except ValueError:
-                        ecc_observation.update(status='OBSERVED_INCOMPLETE', events_sha256=hashlib.sha256(one).hexdigest())
+                        one = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
+                        if any(v and v in one for v in forbidden):
+                            raise ValueError('ecc-hook-secret-evidence')
+                        from .v2_ecc_hooks import observe_native
+                        ecc_observation.update(observe_native(one))
+                    except (ValueError, RuntimeError, subprocess.SubprocessError):
+                        ecc_observation.update(status='OBSERVED_INCOMPLETE')
                 else:
+                    one = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
+                    two = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
+                    if one != two or any(v and v in one for v in forbidden):
+                        raise ValueError('ecc-hook-evidence-mutated')
                     ecc_observation.update(observe(one))
             docker.command('exec', name, 'touch', '/tmp/r10-release')
             rc, raw = pending.result(timeout=max(1, deadline-time.monotonic()))
