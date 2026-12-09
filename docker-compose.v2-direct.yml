@@ -1,0 +1,27 @@
+# Optional, isolated egress for the real V2 HTTPS upstream. No OmniRoute.
+name: opencode-v2-direct
+services:
+  proxy:
+    container_name: v2-provider-proxy
+    image: opencode-egress-proxy
+    pull_policy: never
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks:
+      provider-internal:
+        ipv4_address: 10.214.0.10
+      provider-egress: {}
+    volumes:
+      - ./config/v2-direct/squid.conf:/etc/squid/squid.conf:ro
+      - ./config/v2-direct/allowlist.txt:/etc/squid/allowlist-v2-direct.txt:ro
+networks:
+  provider-internal:
+    name: opencode-v2-direct-internal
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.214.0.0/24
+  provider-egress:
+    name: opencode-v2-direct-egress
+    enable_ipv6: false
