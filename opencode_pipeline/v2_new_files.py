@@ -12,7 +12,7 @@ import tarfile
 from pathlib import PurePosixPath
 
 from .v2_confinement import classify_name, canonical_component
-from .v2_output_guard import MAX_ARCHIVE, Entry, validate_archive
+from .v2_output_guard import MAX_ARCHIVE, MAX_ENTRIES, Entry, validate_archive
 from .v2_test_profiles import protected_edit
 
 PLACEHOLDER = b'OPENCODE_V2_OPERATOR_PLACEHOLDER_REPLACE_ENTIRE_CONTENT\n'
@@ -35,8 +35,11 @@ def is_test_addition(path: str) -> bool:
 
 
 def validate_new_paths(paths: tuple[str, ...], original: set[str]) -> None:
-    if len(paths) > 16 or len(paths) != len(set(paths)):
-        raise ValueError('v2-new-file-limit')
+    if len(paths) != len(set(paths)):
+        raise ValueError('v2-new-file-duplicate')
+    # Use the archive's existing capacity instead of a second arbitrary cap.
+    if len(original) + len(paths) > MAX_ENTRIES:
+        raise ValueError('v2-new-file-archive-limit')
     # Detect case/Unicode aliases, including parent directories, against the
     # actual admitted tree. validate_archive repeats this on the final tar.
     def canonical(name: str) -> tuple[str, ...]:

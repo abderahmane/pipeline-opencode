@@ -24,7 +24,6 @@ def test_configured_issue_project(tasks):
 @pytest.mark.parametrize('patch,reason', [
     ({'state': 'closed'}, 'issue-not-open'),
     ({'author': {'username': 'other'}}, 'issue-author-not-allowed'),
-    ({'description': 'no prompt'}, 'issue-prompt-required'),
     ({'labels': ['repo::app']}, 'issue-status-todo-required'),
     ({'labels': ['status::todo', 'repo::unknown']}, 'issue-single-configured-repo-required'),
     ({'labels': ['status::todo', 'repo::app', 'repo::site']}, 'issue-single-configured-repo-required'),
@@ -39,9 +38,9 @@ def test_repo_selection():
     assert a.select_issue(ROW, a.settings(BASE), 10) == ('app', 'example/app', 'main')
 
 
-@pytest.mark.parametrize('allow', ['', 'tests/test_app.py', '../app.py', 'app.py,app.py', '.env'])
+@pytest.mark.parametrize('allow', ['tests/test_app.py', '../app.py', '.env'])
 def test_disallow_scope(allow):
-    with pytest.raises(ValueError, match='explicit-existing-edit-paths-required'):
+    with pytest.raises(ValueError, match='invalid-edit-paths'):
         a.allowed_paths(BASE | {'ALLOW_INPUT': allow}, 'app')
 
 
@@ -204,7 +203,7 @@ def test_batch_stops_before_retry_or_next_issue(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('updates,reason', [({'ISSUE_INPUT': '10'}, 'batch-incompatible-inputs'),
     ({'SONDE_INPUT': 'true'}, 'batch-incompatible-inputs'), ({'ALLOW_INPUT': 'x'}, 'batch-requires-per-project-allowlist'),
-    ({'BATCH_LIMIT_INPUT': '4'}, 'batch-limit-1-to-3-required')])
+    ({'BATCH_LIMIT_INPUT': '0'}, 'positive-batch-limit-required')])
 def test_batch_refuses_ambiguous_dispatch(tmp_path, updates, reason):
     with pytest.raises(ValueError, match=reason):
         a.dispatch(BASE | {'BATCH_INPUT': 'true', 'ISSUE_INPUT': '', 'ALLOW_INPUT': ''} | updates, tmp_path, {}, 'token', 'key')
@@ -309,3 +308,61 @@ def test_automatic_scope_refuses_empty():
     from opencode_pipeline.v2_auto_scope import derive
     with pytest.raises(ValueError, match='automatic-edit-scope-empty'):
         derive({'package.json': 0o644}, 'node', 10, 'Fix source')
+
+
+def test_issue_body_without_formal_prompt_heading():
+    assert a.select_issue(ROW | {'description': 'Fix app.py'}, a.settings(BASE), 10) == ('app', 'example/app', 'main')
+
+
+def test_optional_scope_and_duplicate_paths():
+    assert a.allowed_paths(BASE | {'ALLOW_INPUT': ''}, 'app') == ()
+    assert a.allowed_paths(BASE | {'ALLOW_INPUT': 'app.py,app.py'}, 'app') == ('app.py',)
+
+
+def test_pagination_admits_more_than_one_hundred_issues():
+    from urllib.parse import parse_qs, urlsplit
+    class API:
+        def request(self, path):
+            page = int(parse_qs(urlsplit(path).query)['page'][0])
+            return [ROW | {'iid': n} for n in (range(1,101) if page == 1 else (101,102))]
+    assert a.eligible_issues(API(), a.settings(BASE)) == list(range(1,103))
+
+
+def test_prior_publication_on_second_page():
+    class API:
+        def request(self, path):
+            if 'page=2' in path:
+                return [{'name': 'opencode-v2/issue-10-abcdef'}]
+            return [{'name': 'unrelated-' + str(i)} for i in range(100)]
+    assert a.prior_publication(API(), 'example/app', 10)
+
+
+def test_pagination_stops_if_server_repeats_page():
+    class API:
+        def request(self, path):
+            return [{'iid': n} for n in range(100)]
+    with pytest.raises(ValueError, match='gitlab-pagination-not-advancing'):
+        list(a.paged_rows(API(), 'projects/example/issues', {}))
+
+
+def test_operator_can_choose_batch_larger_than_three(monkeypatch, tmp_path):
+    monkeypatch.setattr(a, 'GitLab', FakeAPI)
+    monkeypatch.setattr(a, 'eligible_issues', lambda *_: [1,2,3,4,5,6])
+    monkeypatch.setattr(a, 'run', lambda env, temp, row, *_: row.update(status='PASS', published=False))
+    report = {}
+    a.dispatch(BASE | {'BATCH_INPUT':'true','BATCH_LIMIT_INPUT':'5','ISSUE_INPUT':'','ALLOW_INPUT':''},
+               tmp_path, report, 'token', 'key')
+    assert report['selected_issues'] == [1,2,3,4,5]
+    assert report['status'] == 'PASS' and len(report['results']) == 5
+
+
+def test_unstructured_issue_uses_body_for_automatic_new_path(monkeypatch, tmp_path):
+    row = ROW | {'description': 'Create `src/helper.py`'}
+    class API(FakeAPI):
+        def request(self, path, **kwargs):
+            return row if '/issues/' in path else super().request(path, **kwargs)
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'GitLab', API)
+    report = {}
+    a.run(BASE | {'ALLOW_INPUT': ''}, tmp_path, report, 'token', '')
+    assert report['new_files'] == ['src/helper.py'] and report['status'] == 'PASS'

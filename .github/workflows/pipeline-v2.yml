@@ -28,8 +28,7 @@ on:
         default: false
       batch_limit:
         description: 'Maximum d’issues dans le lot'
-        type: choice
-        options: ['1', '2', '3']
+        type: string
         default: '1'
       feedback:
         description: 'Après MR vérifiée : label status::to_test et commentaire'
@@ -53,7 +52,7 @@ concurrency:
 jobs:
   pipeline:
     # Les secrets ne doivent jamais être utilisés depuis une branche non revue.
-    if: github.ref == 'refs/heads/opecode-v2'
+    if: github.ref == format('refs/heads/{0}', vars.V2_RUN_BRANCH || 'opecode-v2')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

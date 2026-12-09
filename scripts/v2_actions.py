@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from opencode_pipeline.config import _parse_repos
-from opencode_pipeline.gitlab_client import _extract_section, issue_to_task
+from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
 from opencode_pipeline.v2_confinement import classify_name
 from opencode_pipeline.v2_test_profiles import select_profile, plan, protected_edit, validate_profile_scope
@@ -26,7 +26,6 @@ from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
 from opencode_pipeline.v2_real_git import git, inventory
 from opencode_pipeline.v2_real_publish import GitLab, branch_commit, branch_path, issue_snapshot, project_path
-from opencode_pipeline.v2_staging import scanner_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / 'docs/v2/actions-qualified'
@@ -70,7 +69,6 @@ def settings(env: dict[str, str]) -> dict:
 def select_issue(row: dict, cfg: dict, iid: int) -> tuple[str, str, str]:
     require(type(iid) is int and iid > 0 and row.get('iid') == iid and row.get('state') == 'opened', 'issue-not-open')
     require((row.get('author') or {}).get('username') in cfg['authors'], 'issue-author-not-allowed')
-    require(_extract_section(row.get('description') or '', 'Prompt') != '', 'issue-prompt-required')
     task = issue_to_task(row)
     require(task is not None, 'issue-status-todo-required')
     names = csv(task['Repo'])
@@ -85,7 +83,7 @@ def select_issue(row: dict, cfg: dict, iid: int) -> tuple[str, str, str]:
     return repo.name, project, branch
 
 
-def allowed_paths(env: dict[str, str], name: str, *, allow_empty: bool = False) -> tuple[str, ...]:
+def allowed_paths(env: dict[str, str], name: str) -> tuple[str, ...]:
     if env.get('ALLOW_INPUT', '').strip():
         paths = csv(env['ALLOW_INPUT'])
     else:
@@ -94,10 +92,10 @@ def allowed_paths(env: dict[str, str], name: str, *, allow_empty: bool = False) 
         row = data.get(name, [])
         require(isinstance(row, list) and all(isinstance(p, str) for p in row), 'invalid-v2-allowed-paths')
         paths = tuple(row)
-    require((allow_empty or bool(paths)) and len(set(paths)) == len(paths) and all(
+    require(all(
         p and classify_name(p) == 'keep' and not protected_edit(p) for p in paths),
-        'explicit-existing-edit-paths-required')
-    return paths
+        'invalid-edit-paths')
+    return tuple(dict.fromkeys(paths))
 
 
 def test_profile(env: dict[str, str], repo) -> str:
@@ -170,18 +168,34 @@ def clone_pinned(source: Path, temp: Path, cfg: dict, project: str, target: str,
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == commit, 'target-moved-during-clone')
 
 
+def paged_rows(api: GitLab, path: str, params: dict):
+    """Traverse GitLab pages instead of rejecting an ordinary full page."""
+    page = 1
+    previous = None
+    while True:
+        rows = api.request(path + '?' + urlencode(params | {'per_page': 100, 'page': page}))
+        require(isinstance(rows, list) and len(rows) <= 100 and all(isinstance(r, dict) for r in rows),
+                'gitlab-list-invalid')
+        if rows and rows == previous:
+            raise ValueError('gitlab-pagination-not-advancing')
+        yield from rows
+        if len(rows) < 100:
+            return
+        previous = rows
+        page += 1
+
+
 def prior_publication(api: GitLab, project: str, iid: int) -> bool:
-    # Refuse a previous branch even if MR creation was interrupted. Never replay
-    # an uncertain publication. A new human-approved issue is the retry unit.
+    # An uncertain push still requires operator review. Pagination avoids a
+    # rejection just because the project has many branches or merge requests.
     prefix = f'opencode-v2/issue-{iid}-'
     p = project_path(project)
-    rows = api.request(p + '/repository/branches?' + urlencode({'search': '^' + prefix, 'per_page': 100}))
-    require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), 'gitlab-branch-list-invalid')
-    if any(str(r.get('name', '')).startswith(prefix) for r in rows):
+    if any(str(r.get('name', '')).startswith(prefix) for r in
+           paged_rows(api, p + '/repository/branches', {'search': '^' + prefix})):
         return True
-    rows = api.request(p + '/merge_requests?' + urlencode({'scope': 'all', 'state': 'all', 'search': f'OpenCode V2 issue {iid}', 'per_page': 100}))
-    require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows) and len(rows) < 100, 'gitlab-mr-list-invalid-or-truncated')
-    return any(str(r.get('source_branch', '')).startswith(prefix) for r in rows)
+    return any(str(r.get('source_branch', '')).startswith(prefix) for r in
+               paged_rows(api, p + '/merge_requests', {'scope': 'all', 'state': 'all',
+                          'search': f'OpenCode V2 issue {iid}'}))
 
 
 def admitted_resources(root: Path) -> tuple[dict, Path, dict, dict]:
@@ -196,7 +210,7 @@ def admitted_resources(root: Path) -> tuple[dict, Path, dict, dict]:
     require(raw.get('policy_key') == policy_key(), 'qualified-lock-stale-rebuild-required')
     # Git retains executable mode for the verified scanner binary.
     scanner = root / 'gitleaks'
-    scanner_identity(scanner, SCANNER_SHA)
+    # load_lock also verifies the scanner identity; do not scan it twice here.
     lock = load_lock(lock_path, root / 'seccomp.json', scanner, SCANNER_SHA)
     refs = json.loads((root / 'registry.json').read_text())
     require(isinstance(refs, dict) and set(refs) == {'agent', 'helper', 'test', 'gateway', 'proxy'}
@@ -216,9 +230,8 @@ def restore_images(lock: dict, refs: dict, provider: dict) -> None:
 
 
 def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
-    rows = api.request(project_path(cfg['tasks']) + '/issues?' + urlencode(
-        {'state': 'opened', 'labels': 'status::todo', 'per_page': 100}))
-    require(isinstance(rows, list) and len(rows) < 100, 'sonde-list-invalid-or-truncated')
+    rows = paged_rows(api, project_path(cfg['tasks']) + '/issues',
+                      {'state': 'opened', 'labels': 'status::todo'})
     eligible = []
     for row in rows:
         try:
@@ -273,7 +286,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target,
                   repo_type=cfg['repos'][name].type, test_profile=profile)
     new = new_paths(env, name)
-    paths = allowed_paths(env, name, allow_empty=True)
+    paths = allowed_paths(env, name)
     commit = branch_commit(api, project, target)
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit, test_profile=profile, new_files=list(new))
     if prior_publication(api, project, iid):
@@ -285,7 +298,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # derive exact editable paths from the pinned tree, never from a glob or
     # an issue-controlled permission list.
     if not paths and not new:
-        paths, new = derive_scope(files, profile, iid, _extract_section(row.get('description') or '', 'Prompt'))
+        paths, new = derive_scope(files, profile, iid, issue_to_task(row)['Prompt'])
         report['scope_mode'] = 'automatic'
     else:
         report['scope_mode'] = 'explicit'
@@ -320,7 +333,6 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     private_write(gitkey, token)
     private_write(providerfile, json.dumps(provider))
     limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120')))
-    require(2 <= limits[0] <= 24 and 1 <= limits[1] <= 240 and 1 <= limits[2] <= 300, 'invalid-v2-limits')
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
@@ -412,7 +424,7 @@ def dispatch(env: dict[str, str], temp: Path, report: dict, token: str, key: str
     require(not flag(env['SONDE_INPUT']) and not env.get('ISSUE_INPUT', '').strip(), 'batch-incompatible-inputs')
     require(not env.get('ALLOW_INPUT', '').strip() and not env.get('NEW_INPUT', '').strip(), 'batch-requires-per-project-allowlist')
     limit = env.get('BATCH_LIMIT_INPUT', '1')
-    require(limit in ('1', '2', '3'), 'batch-limit-1-to-3-required')
+    require(bool(re.fullmatch(r'[1-9][0-9]*', limit)), 'positive-batch-limit-required')
     cfg = settings(env)
     candidates = eligible_issues(GitLab(cfg['base'], token), cfg)
     chosen = candidates[:int(limit)]

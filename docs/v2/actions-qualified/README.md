@@ -34,7 +34,7 @@ Réutiliser les Variables Actions de `pipeline.yml` : `GITLAB_URL` (HTTPS),
 `ALLOWED_AUTHORS`, `MODEL_DEV` (défaut du workflow `opencode/big-pickle`).
 Le modèle doit appartenir au fournisseur explicitement admis. V2 utilise
 un seul dépôt par issue, choisi exclusivement par `repo::<nom>`. Aucun dépôt
-par défaut implicite. Les valeurs héritées de V1 sont conservées, sans
+par défaut implicite. Comme en V1, le corps de l’issue sert de prompt si la section `## Prompt` est absente. Les valeurs héritées de V1 sont conservées, sans
 modifier `pipeline.yml`.
 
 Variables complémentaires :
@@ -42,7 +42,7 @@ Variables complémentaires :
 - `V2_ALLOWED_PATHS` (JSON, p.ex. `{"mon-projet":["src/calcul.py"]}`), ou `allow`
   au lancement : restriction facultative aux fichiers existants modifiables.
 - `V2_NEW_PATHS` (JSON, p.ex. `{"mon-projet":["tests/test_calcul.py"]}`), ou
-  `new_files` au lancement : ajouts facultatifs explicitement autorisés, maximum 16. Le
+  `new_files` au lancement : ajouts facultatifs explicitement autorisés, dans les limites natives de l’archive et du périmètre. Le
   contrôleur fournit des placeholders éditables dans le sandbox, **sans**
   activer `write`, `patch` ou shell pour l'agent. Les noms doivent être nouveaux,
   réguliers, sans alias, et respecter la liste d'extensions. Les placeholders
@@ -150,9 +150,9 @@ officiel fonctionne. Aucun contournement ni remplacement implicite du modèle.
 
 ## Lancement
 
-Le workflow est limité à `opecode-v2` et au déclenchement manuel/API.
+Le workflow est limité à la branche de confiance définie par la variable Actions `V2_RUN_BRANCH` (par défaut `opecode-v2`) et au déclenchement manuel/API. Ne choisir qu’une branche revue, contenant le moteur V2.
 L'enregistrement du YAML sur la branche par défaut permet le bouton Run workflow ;
-le job reste interdit sur `main`. Choisir `opecode-v2` pour exécuter le moteur.
+le job ne tourne que sur la branche de confiance configurée. Choisir `opecode-v2` si la variable n’est pas renseignée.
 Ne pas fusionner V2 dans `main`. Si l'interface manuelle expose encore les
 anciens champs, mettre à jour uniquement le fichier d'enregistrement du workflow
 sur la branche par défaut après revue, sans copier les sources V2.
@@ -165,7 +165,7 @@ sur la branche par défaut après revue, sans copier les sources V2.
 - Pour un LIVE : `dry_run=false`, `publish=true`, `sonde=false`, `batch=false`,
   issue précise ; périmètre automatique par défaut. `publish=false` fait un essai réel
   sans MR ; le candidat local est temporaire et n'est pas archivé.
-- Lot : numéro d'issue vide, `batch=true`, `batch_limit` de 1 à 3. Utiliser
+- Lot : numéro d'issue vide, `batch=true`, `batch_limit` entier positif choisi par l’opérateur (défaut 1). La durée maximale du job GitHub reste applicable. Utiliser
   `V2_ALLOWED_PATHS` et `V2_NEW_PATHS` par dépôt si une restriction explicite est souhaitée ; sinon périmètre automatique.
   Le lot s'arrête au premier échec, blocage ou état de publication incertain.
   Une sonde n'est pas un lot. Aucun traitement implicite de toutes les issues.

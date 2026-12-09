@@ -98,5 +98,12 @@ def test_first_test_admission_without_existing_edit_scope():
     actions.check_inventory(files, (), 'python-unittest', ('tests/test_app.py',))
     with pytest.raises(ValueError):
         actions.check_inventory(files, (), 'python-unittest', ('README.md',))
-    assert actions.allowed_paths({'ALLOW_INPUT':''}, 'app', allow_empty=True) == ()
+    assert actions.allowed_paths({'ALLOW_INPUT':''}, 'app') == ()
     assert actions.new_paths({'NEW_INPUT':'tests/test_app.py'}, 'app') == ('tests/test_app.py',)
+
+
+def test_more_than_sixteen_valid_additions():
+    paths = tuple(f'lib/new_{i}.py' for i in range(20))
+    new.validate_new_paths(paths, {'app.py'})
+    with pytest.raises(ValueError, match='v2-new-file-duplicate'):
+        new.validate_new_paths(paths + paths[:1], {'app.py'})
