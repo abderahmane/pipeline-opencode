@@ -110,3 +110,41 @@ def test_build_failure_logs_docker_output(tmp_path, capsys):
         'Docker build [gateway] | invalid byte: \ufffd',
         'Docker build [gateway] | ::error::example',
     ]
+
+
+
+def test_gateway_copied_package_imports_outside_checkout(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    context = tmp_path / 'gateway'
+    staged = context / 'gateway-src'
+    unrelated = tmp_path / 'unrelated'
+    unrelated.mkdir()
+
+    def inspect_build(docker, actual):
+        assert actual == context
+        recipe = (actual / 'Dockerfile').read_text().splitlines()
+        assert recipe[:4] == [
+            'FROM pinned:base',
+            'WORKDIR /opt/r10',
+            'ENV PYTHONPATH=/opt/r10 PYTHONDONTWRITEBYTECODE=1',
+            'COPY gateway-src/ /opt/r10/',
+        ]
+        assert (staged / 'scripts/__init__.py').is_file()
+        for folder, names in prep.GATEWAY_SOURCES:
+            for name in names:
+                assert (staged / folder / name).read_bytes() == (prep.ROOT / folder / name).read_bytes()
+        # Run the actual Dockerfile smoke expression against only the staged
+        # sources, with the container path mapped to the temporary directory.
+        prefix = 'RUN python3 -c "'
+        assert recipe[4].startswith(prefix) and recipe[4].endswith('"')
+        program = recipe[4][len(prefix):-1].replace('/opt/r10', str(staged))
+        env = dict(os.environ, PYTHONPATH=str(staged), PYTHONDONTWRITEBYTECODE='1')
+        subprocess.run([sys.executable, '-P', '-c', program], cwd=unrelated,
+                       env=env, check=True, capture_output=True)
+        return 'staged-image'
+
+    monkeypatch.setattr(prep, 'build', inspect_build)
+    assert prep.gateway(None, 'pinned:base', context) == 'staged-image'

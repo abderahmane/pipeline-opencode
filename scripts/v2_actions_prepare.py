@@ -141,8 +141,16 @@ def gateway(docker: Docker, base: str, context: Path) -> str:
             dest = context / 'gateway-src' / folder / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / folder / name, dest)
-    (context / 'Dockerfile').write_text('FROM ' + base + '\nCOPY gateway-src/ /opt/r10/\n'
-        'RUN python3 -c "from scripts.v2_r10_gateway import EditFixture; from scripts.v2_real_gateway import configure; assert EditFixture()"\n')
+    # Make scripts a regular package and do not depend on the base image's
+    # inherited working directory or Python search path.
+    shutil.copyfile(ROOT / 'scripts/__init__.py', context / 'gateway-src/scripts/__init__.py')
+    (context / 'Dockerfile').write_text('FROM ' + base + '\n'
+        'WORKDIR /opt/r10\nENV PYTHONPATH=/opt/r10 PYTHONDONTWRITEBYTECODE=1\n'
+        'COPY gateway-src/ /opt/r10/\n'
+        'RUN python3 -c "import scripts.v2_r10_gateway as fixture; import scripts.v2_real_gateway as real; '
+        'assert fixture.__file__ == \'/opt/r10/scripts/v2_r10_gateway.py\'; '
+        'assert real.__file__ == \'/opt/r10/scripts/v2_real_gateway.py\'; '
+        'assert fixture.EditFixture(); assert callable(real.configure)"\n')
     return build(docker, context)
 
 
