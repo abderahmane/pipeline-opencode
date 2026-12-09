@@ -18,7 +18,7 @@ from typing import Any, cast
 from .v2_apply import apply_verified
 from .v2_confinement import classify_name
 from .v2_docker import Docker, bounded
-from .v2_image_lock import load_lock
+from .v2_image_lock import load_lock, load_runtime_manifest
 from .v2_output_guard import MAX_ARCHIVE, inspect_export, validate_archive
 from .v2_progress import ProgressCallback, emit
 from .v2_recovery import durable
@@ -127,7 +127,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             fix: Callable[[Path, str], Path] | None = None,
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-            max_corrections: int = 1) -> dict[str, Any]:
+            max_corrections: int = 1, runtime_unqualified: bool = False) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -194,7 +194,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
                 raise ValueError('real-git-output-scan')
             if attempt == 0:
-                lock = load_lock(lock_path, seccomp, scanner, scanner_sha)
+                lock = (load_runtime_manifest if runtime_unqualified else load_lock)(lock_path, seccomp, scanner, scanner_sha)
                 docker = Docker()
                 for image in lock['images'].values():
                     docker.image(image['image_id'])

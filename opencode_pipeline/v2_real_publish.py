@@ -163,7 +163,7 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               progress: ProgressCallback | None = None,
               ecc_native_proof: Path | None = None, provider_config: Path | None = None,
               test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-              max_corrections: int = 1) -> dict[str, Any]:
+              max_corrections: int = 1, runtime_unqualified: bool = False) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -190,7 +190,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
-                 ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections)
+                 ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
+                 **({'runtime_unqualified': True} if runtime_unqualified else {}))
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')

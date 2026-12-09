@@ -123,21 +123,28 @@ def test_real_flow_requires_authorization_before_any_io(tmp_path, monkeypatch):
                  tmp_path/'scanner', 'a'*64, key_file=tmp_path/'key', model='chosen', egress='external', authorized=False)
 
 
-def test_real_flow_end_to_end_host_with_doubled_agent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("runtime_unqualified", [False, True])
+def test_real_flow_end_to_end_host_with_doubled_agent(tmp_path, monkeypatch, runtime_unqualified):
     source, oid, previous = setup(tmp_path, monkeypatch)
     key = tmp_path/'key'
     key.write_text('dummy-test-key')
     key.chmod(0o600)
     out = tmp_path/'actual'
-    monkeypatch.setattr(flow, 'load_lock', lambda *a: {'images': {}})
+    loader = 'load_runtime_manifest' if runtime_unqualified else 'load_lock'
+    other = 'load_lock' if runtime_unqualified else 'load_runtime_manifest'
+    monkeypatch.setattr(flow, loader, lambda *a: {'images': {}})
+    monkeypatch.setattr(flow, other, lambda *a: pytest.fail('wrong manifest loader'))
     monkeypatch.setattr(flow, 'Docker', lambda: SimpleNamespace())
-    monkeypatch.setattr(real, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(real, loader, lambda *a: {'images': {}})
+    monkeypatch.setattr(real, other, lambda *a: pytest.fail('wrong test manifest loader'))
     monkeypatch.setattr(real, 'Docker', lambda: SimpleNamespace())
     codes = iter([1, 0])
     monkeypatch.setattr(real, 'run_tests_v2', lambda *a, **k: SimpleNamespace(exit_code=next(codes), stdout='assertion failed', stderr=''))
     monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_output', lambda *a, **k: None)
     seen = []
     def producer(raw, prompt, dest, allowed, *a, **kw):
+        assert kw.get('runtime_unqualified', False) is runtime_unqualified
+        assert kw['native_ecc_hooks'] is runtime_unqualified
         seen.append((prompt, kw['calls']))
         if len(seen) == 2:
             assert hashlib.sha256(raw).hexdigest() == hashlib.sha256((dest/'produced-1.tar').read_bytes()).hexdigest()
@@ -151,10 +158,11 @@ def test_real_flow_end_to_end_host_with_doubled_agent(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, 'produce', producer)
     phases = []
     result = flow.run(source, oid, out, 'fix value', ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
-                      key_file=key, model='chosen', egress='external', authorized=True, max_calls=9, progress=phases.append)
+                      key_file=key, model='chosen', egress='external', authorized=True, max_calls=9, progress=phases.append, runtime_unqualified=runtime_unqualified)
     assert phases == ['ADMISSION', 'DEVELOPMENT', 'TESTS', 'CORRECTION', 'RETEST', 'COMMIT', 'BUNDLE']
     assert result['status'] == 'PASS' and result['autocorrection_attempts'] == 1
     assert result['review_bundle'] == 'review.bundle' and [x[1] for x in seen] == [5, 4]
+    assert result['image_qualification'] == ('NOT_PERFORMED' if runtime_unqualified else 'QUALIFIED')
     assert not result['published'] and not result['production_ready']
     assert json.loads((out/'real-flow.json').read_text()) == result
     assert (source/'app.py').read_text() == 'value = 1\n'

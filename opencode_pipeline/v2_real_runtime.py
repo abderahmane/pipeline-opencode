@@ -16,7 +16,7 @@ from .v2_direct_provider import GATEWAY_IP, PROXY_IP, PROXY_NAME, validate_confi
 from .v2_direct_sessions import agent_snapshot, independent_read
 from .v2_docker import Docker, DockerError, WorkVolume
 from .v2_gateway_run import TOKEN_LOAD
-from .v2_image_lock import load_lock
+from .v2_image_lock import load_lock, load_runtime_manifest
 from .v2_output_guard import inspect_export, validate_archive
 from .v2_pilot_profile import edit_config
 from .v2_recovery import durable
@@ -196,7 +196,7 @@ class RealGatewayRun:
 
 
 def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
-            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None) -> Path:
+            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None, runtime_unqualified: bool = False) -> Path:
     if not prompt or len(prompt.encode()) > 96000:
         raise ValueError('real-prompt-size')
     entries = validate_archive(raw)
@@ -214,7 +214,7 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
     if any(marker in raw for marker in forbidden):
         raise ValueError('real-secret-in-input')
     scan_output(prompt.encode(), scanner, scanner_sha, forbidden=forbidden)
-    lock = load_lock(lock_path, seccomp, scanner, scanner_sha)
+    lock = (load_runtime_manifest if runtime_unqualified else load_lock)(lock_path, seccomp, scanner, scanner_sha)
     images = lock['images']
     docker = Docker()
     for image in images.values():

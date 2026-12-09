@@ -468,3 +468,43 @@ def test_workflow_entrypoint_reads_existing_secret_without_inheriting_it(monkeyp
         a.os.umask(previous_umask)
     assert 'dummy-zen-secret-1234' not in capsys.readouterr().out
     assert 'dummy-gitlab-secret-1234' not in (tmp_path / 'pipeline-v2-summary.json').read_text()
+
+
+def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path):
+    from scripts import v2_actions_prepare, v2_ecc_evidence, v2_actions_cache
+    from scripts.ecc_v2_port import real_guidance
+    dry_setup(monkeypatch)
+    provider = {'provider': 'opencode', 'base_url': 'https://opencode.ai/inference/openai/v1', 'proxy_image': 'sha256:'+'a'*64}
+    def forbid(*args, **kwargs):
+        pytest.fail('qualification gate in automatic live run')
+    def prepare(resources, profile, provider_name, url, stage, **kw):
+        assert kw['qualification'] is False
+        resources.mkdir()
+        proxy = resources/'build-contexts/proxy'; proxy.mkdir(parents=True)
+        (proxy/'allowlist.txt').write_text('opencode.ai\n')
+        stage('runtime-resources-prepared')
+        return {'lock': 'a'*64, 'qualification': 'NOT_PERFORMED'}
+    monkeypatch.setattr(v2_actions_prepare, 'prepare', prepare)
+    monkeypatch.setattr(a, 'runtime_resources', lambda r: ({'content_key': 'a'*64}, r/'gitleaks', {}, provider))
+    monkeypatch.setattr(a, 'admitted_resources', forbid)
+    monkeypatch.setattr(v2_ecc_evidence, 'import_proof', forbid)
+    monkeypatch.setattr(v2_actions_cache, 'restore', forbid)
+    monkeypatch.setattr(real_guidance, 'guidance', lambda *args: {})
+    monkeypatch.setattr(a, 'restore_images', lambda *args, **kw: None)
+    monkeypatch.setattr(a, 'command', lambda *args, **kw: 'linux/x86_64/2' if kw.get('capture') else '')
+    called = []
+    def execute(args, **kwargs):
+        if args[0] == 'docker':
+            return subprocess.CompletedProcess(args, 0)
+        called.append(args)
+        assert args[1:4] == ['-m', 'scripts.v2_operator', 'issue-run']
+        assert '--runtime-unqualified' in args and '--ecc-source' in args
+        assert '--ecc-joint-evidence' not in args and '--ecc-evidence-sha256' not in args
+        assert '--authorize-real-provider' in args and '--authorize-draft-publication' not in args
+        return subprocess.CompletedProcess(args, 0, b'{"status":"PASS","published":false,"test_exit":0,"native_ecc_hooks_requested":true}')
+    monkeypatch.setattr(a.subprocess, 'run', execute)
+    result = {}
+    a.run(BASE | {'DRY_RUN_INPUT': 'false', 'V2_AUTO_PREPARE': 'true'}, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
+    assert len(called) == 1 and result['status'] == 'PASS'
+    assert result['qualification']['status'] == 'NOT_PERFORMED'
+    assert result['native_ecc_hooks_requested'] is True and result['published'] is False

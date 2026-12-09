@@ -12,7 +12,7 @@ from typing import Any
 from .v2_budget import Limits, valid_id
 from .v2_docker import Docker
 from .v2_direct_provider import load_config, upstream_model
-from .v2_image_lock import load_lock
+from .v2_image_lock import load_lock, load_runtime_manifest
 from .v2_progress import ProgressCallback, emit
 from .v2_real_git import git, prepare, qualify
 from .v2_run_state import RunJournal
@@ -68,7 +68,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         test_timeout: int = 120, progress: ProgressCallback | None = None,
         ecc_native_proof: Path | None = None, provider_config: Path | None = None,
         test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-        max_corrections: int = 1) -> dict[str, Any]:
+        max_corrections: int = 1, runtime_unqualified: bool = False) -> dict[str, Any]:
     if (authorized is not True or not valid_id(model) or type(max_calls) is not int
             or type(max_corrections) is not int or not 0 <= max_corrections < max_calls
             or type(test_timeout) is not int or test_timeout <= 0 or not allowed or len(set(allowed)) != len(allowed)
@@ -77,7 +77,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     Limits(max_calls, seconds, 1)
     emit(progress, 'ADMISSION')
     # Fail before any paid request when the image lock is stale or unavailable.
-    admission_lock = load_lock(lock, seccomp, scanner, scanner_sha)
+    admission_lock = (load_runtime_manifest if runtime_unqualified else load_lock)(lock, seccomp, scanner, scanner_sha)
     if ecc_native_proof is not None:
         from .v2_ecc_hooks import verify_probe
         verify_probe(ecc_native_proof, admission_lock)
@@ -116,7 +116,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     correction_calls = iter(allocation[1:])
     report: dict[str, Any] = dict(status='FAIL', scope='REAL_EDIT_ONLY_PILOT', production_ready=False,
                                    published=False, commit_before=commit, commit_after=None, max_calls=max_calls,
-                                   native_ecc_hooks_requested=ecc_native_proof is not None)
+                                   native_ecc_hooks_requested=ecc_native_proof is not None or runtime_unqualified,
+                                   image_qualification='NOT_PERFORMED' if runtime_unqualified else 'QUALIFIED')
     instruction = ('Apply the task using read and edit only on the admitted files. '
                    'Never create paths, run commands, alter existing tests, or claim tests were run. '
                    'If operator_new_files is nonempty, replace the entire placeholder in each named file '
@@ -125,7 +126,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     def generate(raw: bytes, data: dict, calls: int) -> Path:
         return produce(raw, instruction + json.dumps(data, ensure_ascii=False), out, allowed,
                        lock, seccomp, scanner, scanner_sha, key=key, model=model, egress=egress,
-                       calls=calls, seconds=seconds, native_ecc_hooks=ecc_native_proof is not None, direct=direct)
+                       calls=calls, seconds=seconds, native_ecc_hooks=ecc_native_proof is not None or runtime_unqualified, direct=direct,
+                       **({'runtime_unqualified': True} if runtime_unqualified else {}))
     try:
         emit(progress, 'DEVELOPMENT')
         first = generate(seeded_archive((out / 'baseline.tar').read_bytes(), new_files),
@@ -136,7 +138,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                             'failed_tests': diagnostics, 'operator_new_files': new_files}, next(correction_calls))
         report.update(qualify(out, first, allowed, lock, seccomp, scanner, scanner_sha,
                               timeout=test_timeout, fix=correction if max_corrections else None, progress=progress,
-                              test_profile=test_profile, new_files=new_files, max_corrections=max_corrections))
+                              test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
+                              **({'runtime_unqualified': True} if runtime_unqualified else {})))
         if report['status'] == 'PASS':
             emit(progress, 'BUNDLE')
             bundle = review_bundle(out, report)

@@ -277,15 +277,28 @@ def pack_joint(proof: Path, lockfile: Path, out: Path, summary: dict) -> str:
 
 
 def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stage: Callable[[str], None],
-            *, source: Path | None = None, commit: str = '', files: dict | None = None) -> dict:
-    """Return local admitted image references and a real same-lock proof, or fail."""
+            *, source: Path | None = None, commit: str = '', files: dict | None = None,
+            qualification: bool = True) -> dict:
+    """Build runtime resources; perform separate qualification only when requested."""
     from urllib.parse import urlsplit
     # No arbitrary environment proxy, URL or target-controlled credentials.
     config = validate_config({'provider': provider_name, 'base_url': provider_url, 'proxy_image': 'sha256:' + '0'*64})
     out.mkdir(mode=0o700, exist_ok=False)
     docker = Docker()
     host(docker)
-    old, reports, refs = historical()
+    if qualification:
+        old, reports, refs = historical()
+    else:
+        # The historical lock is only an immutable source of base image IDs.
+        # Do not require its old scans, reviews or smoke reports in operation.
+        lockfile = OLD / 'agent-image.lock.json'
+        if sha(lockfile) != LOCK_SHA:
+            raise ValueError('historical-lock-pin-mismatch')
+        old = json.loads(lockfile.read_text())
+        refs = json.loads((DIRECT / 'registry-r1221.json').read_text())
+        reports = {}
+        if old['seccomp_sha256'] != seccomp_digest(json.loads((OLD / 'seccomp.json').read_text())):
+            raise ValueError('historical-seccomp-mismatch')
     stage('restore-pinned-images')
     images = restore_pinned(docker, refs, old)
     stage('extract-pinned-scanner-and-ecc')
@@ -334,6 +347,14 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         'USER squid\nRUN squid -k parse\nENTRYPOINT ["squid"]\nCMD ["-N","-d","1"]\n')
     images['proxy'] = build(docker, proxy, network='default')
     config['proxy_image'] = images['proxy']
+    if not qualification:
+        from opencode_pipeline.v2_image_lock import runtime_manifest
+        lock = runtime_manifest(images, out / 'seccomp.json', old['scanner_sha256'])
+        write_json(out / 'agent-image.lock.json', lock)
+        write_json(out / 'provider.json', config)
+        write_json(out / 'registry.json', {r: images[r] for r in (*ROLES, 'proxy')})
+        stage('runtime-resources-prepared')
+        return {'lock': lock['content_key'], 'qualification': 'NOT_PERFORMED'}
     buildfile = out / 'build.json'
     write_json(buildfile, {'schema': 'v2-actions-derived-build/1', 'source_policy': policy_key(),
                            'historical_lock_sha256': LOCK_SHA, 'images': images,

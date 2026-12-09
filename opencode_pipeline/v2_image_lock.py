@@ -121,3 +121,27 @@ def load_lock(path: Path, seccomp: Path, scanner: Path, scanner_sha: str, *, roo
                 or proof.get('smoke', {}).get('status') != 'PASS'):
             raise ValueError('image-evidence-mismatch')
     return lock
+
+
+def runtime_manifest(images: dict, seccomp: Path, scanner_sha: str) -> dict[str, Any]:
+    """Runtime identities, not a qualification certificate."""
+    row = {'schema': 'v2-runtime-images/1', 'status': 'UNQUALIFIED',
+           'images': {r: {'image_id': images[r]} for r in ROLES},
+           'seccomp_sha256': seccomp_digest(parse_json(seccomp.read_bytes())),
+           'scanner_sha256': scanner_sha}
+    return row | {'content_key': digest(row)}
+
+
+def load_runtime_manifest(path: Path, seccomp: Path, scanner: Path, scanner_sha: str) -> dict[str, Any]:
+    """Only for explicitly unqualified execution. Never accepted by load_lock."""
+    scanner_identity(scanner, scanner_sha)
+    row = parse_json(path.read_bytes())
+    if (not isinstance(row, dict) or row.get('schema') != 'v2-runtime-images/1'
+            or row.get('status') != 'UNQUALIFIED' or set(row.get('images', {})) != set(ROLES)
+            or row.get('scanner_sha256') != scanner_sha
+            or row.get('seccomp_sha256') != seccomp_digest(parse_json(seccomp.read_bytes()))
+            or any(not isinstance(v, dict) or set(v) != {'image_id'} or not DIGEST.fullmatch(v.get('image_id', ''))
+                   for v in row['images'].values())
+            or row.get('content_key') != digest({k: v for k, v in row.items() if k != 'content_key'})):
+        raise ValueError('runtime-image-manifest-invalid')
+    return row

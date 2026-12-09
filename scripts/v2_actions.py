@@ -234,6 +234,17 @@ def admitted_resources(root: Path, *, local: bool = False) -> tuple[dict, Path, 
     return lock, scanner, refs, provider
 
 
+def runtime_resources(root: Path) -> tuple[dict, Path, dict, dict]:
+    from opencode_pipeline.v2_image_lock import load_runtime_manifest
+    scanner = root / 'gitleaks'
+    lock = load_runtime_manifest(root / 'agent-image.lock.json', root / 'seccomp.json', scanner, SCANNER_SHA)
+    provider = validate_config(json.loads((root / 'provider.json').read_text()))
+    refs = json.loads((root / 'registry.json').read_text())
+    require(refs == {r: v['image_id'] for r, v in lock['images'].items()} | {'proxy': provider['proxy_image']},
+            'runtime-image-identity-mismatch')
+    return lock, scanner, refs, provider
+
+
 def restore_images(lock: dict, refs: dict, provider: dict, *, local: bool = False) -> None:
     for role, ref in refs.items():
         if not local:
@@ -369,6 +380,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # requirement. No separate provider call before resource preparation.
     automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
     resources = RESOURCES
+    unqualified = automatic and not qualification_only
     evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
     compose_env = clean_env()
     if automatic:
@@ -388,29 +400,39 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         def stage(name: str) -> None:
             report['preparation_phase'] = name
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
-        from scripts import v2_actions_cache as cache
-        try:
-            cache_dir = cache.cache_root(env)
-            cache_id = cache.cache_key(profile, provider_name, url, source, commit, files) if cache_dir else None
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
-            # The cache is optional and cannot prevent a normal preparation.
-            cache_dir = cache_id = None
-            print(json.dumps({'v2_qualification_cache': 'unavailable-rebuild'}), flush=True)
-        prepared = cache.restore(cache_dir, cache_id, resources) if cache_dir else None
-        cache_hit = prepared is not None
-        if cache_hit:
-            stage('reuse-qualified-resources')
+        if unqualified:
+            prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit,
+                                         files=files, qualification=False)
+            lock, scanner, refs, provider = runtime_resources(resources)
+            require(prepared['lock'] == lock['content_key'], 'runtime-manifest-identity-mismatch')
+            report['qualification'] = {'status': 'NOT_PERFORMED', 'lock': lock['content_key']}
+            compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
+                            'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
+            allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
         else:
-            prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
-        report['qualification_cache'] = 'hit' if cache_hit else 'prepared'
-        evidence_sha = prepared['ecc_evidence_sha256']
-        lock, scanner, refs, provider = admitted_resources(resources, local=True)
-        require(prepared['lock'] == lock['content_key'], 'prepared-lock-identity-mismatch')
-        compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
-                        'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
-        report['qualification'] = {'scope': 'local-image-admission-and-synthetic-ecc',
-                                   'lock': lock['content_key'], 'ecc_evidence_sha256': evidence_sha}
-        allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
+            from scripts import v2_actions_cache as cache
+            try:
+                cache_dir = cache.cache_root(env)
+                cache_id = cache.cache_key(profile, provider_name, url, source, commit, files) if cache_dir else None
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+                # The cache is optional and cannot prevent a normal preparation.
+                cache_dir = cache_id = None
+                print(json.dumps({'v2_qualification_cache': 'unavailable-rebuild'}), flush=True)
+            prepared = cache.restore(cache_dir, cache_id, resources) if cache_dir else None
+            cache_hit = prepared is not None
+            if cache_hit:
+                stage('reuse-qualified-resources')
+            else:
+                prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
+            report['qualification_cache'] = 'hit' if cache_hit else 'prepared'
+            evidence_sha = prepared['ecc_evidence_sha256']
+            lock, scanner, refs, provider = admitted_resources(resources, local=True)
+            require(prepared['lock'] == lock['content_key'], 'prepared-lock-identity-mismatch')
+            compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
+                            'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
+            report['qualification'] = {'scope': 'local-image-admission-and-synthetic-ecc',
+                                       'lock': lock['content_key'], 'ecc_evidence_sha256': evidence_sha}
+            allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
     else:
         lock, scanner, refs, provider = admitted_resources(resources)
         allowlist_path = ROOT / 'config/v2-direct/allowlist.txt'
@@ -422,25 +444,28 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     from scripts.ecc_v2_port.real_guidance import guidance
     from scripts.v2_ecc_evidence import import_proof
     guidance(resources / 'ecc-source.zip', 'tdd')
-    evidence = resources / 'ecc-joint-evidence.zip'
-    proof_dir = temp / 'ecc-proof'
-    proof_dir.mkdir(mode=0o700)
-    require(bool(re.fullmatch(r'[a-f0-9]{64}', evidence_sha)) and sha(evidence) == evidence_sha, 'ecc-evidence-operator-pin-required')
-    import_proof(evidence, evidence_sha, lock, proof_dir)
-    if automatic:
+    if unqualified:
         restore_images(lock, refs, provider, local=True)
-        if cache_dir and not cache_hit:
-            # Only after the genuine lock, ECC evidence and image identities
-            # have all been rechecked. Saving is optional, never an IA gate.
-            try:
-                cache.save(cache_dir, cache_id, resources, refs)
-                if env.get('GITHUB_OUTPUT'):
-                    with Path(env['GITHUB_OUTPUT']).open('a') as f:
-                        f.write('qualified_cache_ready=true\n')
-            except Exception as exc:
-                print(json.dumps({'v2_qualification_cache': 'save-unavailable', 'error_type': type(exc).__name__}), flush=True)
     else:
-        restore_images(lock, refs, provider)
+        evidence = resources / 'ecc-joint-evidence.zip'
+        proof_dir = temp / 'ecc-proof'
+        proof_dir.mkdir(mode=0o700)
+        require(bool(re.fullmatch(r'[a-f0-9]{64}', evidence_sha)) and sha(evidence) == evidence_sha, 'ecc-evidence-operator-pin-required')
+        import_proof(evidence, evidence_sha, lock, proof_dir)
+        if automatic:
+            restore_images(lock, refs, provider, local=True)
+            if cache_dir and not cache_hit:
+                # Only after the genuine lock, ECC evidence and image identities
+                # have all been rechecked. Saving is optional, never an IA gate.
+                try:
+                    cache.save(cache_dir, cache_id, resources, refs)
+                    if env.get('GITHUB_OUTPUT'):
+                        with Path(env['GITHUB_OUTPUT']).open('a') as f:
+                            f.write('qualified_cache_ready=true\n')
+                except Exception as exc:
+                    print(json.dumps({'v2_qualification_cache': 'save-unavailable', 'error_type': type(exc).__name__}), flush=True)
+        else:
+            restore_images(lock, refs, provider)
     if qualification_only:
         report.update(status='PASS', mode='qualification_only', provider_called=False, published=False)
         return
@@ -460,7 +485,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         require(select_issue(fresh, cfg, iid) == (name, project, target) and fresh.get('updated_at') == snapshot['updated_at']
                 and fresh.get('description') == row.get('description') and fresh.get('title') == row.get('title'), 'issue-changed-before-run')
         require(not prior_publication(api, project, iid), 'prior-v2-publication-review-required')
-        args = [sys.executable, '-m', 'scripts.v2_operator', 'ecc-issue-run',
+        args = [sys.executable, '-m', 'scripts.v2_operator', 'issue-run' if unqualified else 'ecc-issue-run',
                 '--source', str(source), '--commit', commit, '--out', str(out),
                 '--scanner', str(scanner), '--scanner-sha256', SCANNER_SHA,
                 '--lock', str(resources / 'agent-image.lock.json'), '--seccomp', str(resources / 'seccomp.json'),
@@ -468,10 +493,13 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 '--provider-config', str(providerfile), '--egress-network', 'opencode-v2-direct-internal',
                 '--gitlab-url', cfg['base'], '--project', project, '--target', target,
                 '--issue-project', cfg['tasks'], '--issue', str(iid),
-                '--ecc-source', str(resources / 'ecc-source.zip'), '--ecc-joint-evidence', str(evidence),
-                '--ecc-evidence-sha256', evidence_sha, '--monitor-dir', str(temp / 'monitor'),
+                '--ecc-source', str(resources / 'ecc-source.zip'), '--monitor-dir', str(temp / 'monitor'),
                 '--test-profile', profile, '--max-calls', str(limits[0]), '--seconds', str(limits[1]), '--timeout', str(limits[2]),
                 '--max-corrections', str(limits[3]), '--authorize-real-provider']
+        if unqualified:
+            args += ['--runtime-unqualified']
+        else:
+            args += ['--ecc-joint-evidence', str(evidence), '--ecc-evidence-sha256', evidence_sha]
         for path in (*paths, *new):
             args += ['--allow', path]
         for path in new:

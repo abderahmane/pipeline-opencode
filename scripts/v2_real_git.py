@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--egress-network', required=True)
             s.add_argument('--provider-config', type=Path, help='Operator HTTPS provider configuration; omit for legacy OmniRoute mode')
             s.add_argument('--authorize-real-provider', action='store_true')
+            s.add_argument('--runtime-unqualified', action='store_true', help='Use runtime identities without image qualification or synthetic ECC proof; keep real hooks and tests')
             s.add_argument('--ecc-command', help='Optional verified ECC recipe; advisory only, not native plugin')
             s.add_argument('--ecc-native-proof', type=Path, help='Successful same-lock ECC native hook probe; no additional tools or delegation')
             s.add_argument('--ecc-joint-evidence', type=Path, help='Compact R10.8 joint evidence ZIP; exact same lock required')
@@ -62,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     ecc = None
     if a.action in ('run', 'issue-run'):
+        if a.runtime_unqualified and (a.ecc_native_proof or a.ecc_joint_evidence or not a.ecc_command or not a.authorize_real_provider):
+            p.error('unqualified runtime requires ECC guidance and provider authorization, without qualification proof')
         if bool(a.ecc_command) != bool(a.ecc_source):
             p.error('--ecc-command and --ecc-source must be supplied together')
         if bool(a.ecc_joint_evidence) != bool(a.ecc_evidence_sha256):
@@ -85,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
             protected.append(a.gitlab_key_file.resolve())
         if any(folder == path or folder in path.parents or path in folder.parents for path in protected):
             p.error('monitor must be a separate directory outside source, output and keys')
-        progress = Progress(folder, native_hooks_requested=a.ecc_native_proof is not None or a.ecc_joint_evidence is not None)
+        progress = Progress(folder, native_hooks_requested=a.ecc_native_proof is not None or a.ecc_joint_evidence is not None or a.runtime_unqualified)
     try:
         if getattr(a, 'ecc_joint_evidence', None) is not None:
             from opencode_pipeline.v2_image_lock import load_lock
@@ -119,7 +122,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, progress=progress,
-                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1))
+                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}))
     elif a.action == 'issue-run':
         from opencode_pipeline.v2_real_publish import issue_run
         result = issue_run(a.source.absolute(), a.commit, a.out.absolute(), tuple(a.allow),
@@ -129,7 +132,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1))
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}))
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,

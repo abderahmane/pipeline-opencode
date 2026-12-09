@@ -229,3 +229,41 @@ def test_opaque_key_store_remains_blocking_in_public_package_layer():
     row = {'kind': 'sensitive-name', 'layer': scan['layers'][0]['diff_id'], 'path': 'node_modules/example/fixture.p12', 'identity': 'a'*64}
     result = prep.package_name_advisories(scan, old, {'remaining': [row], 'unresolved': 1, 'status': 'FAIL'}, 'test')
     assert result['remaining'] == [row] and result['status'] == 'FAIL'
+
+
+def test_runtime_preparation_does_not_qualify_or_generate_proof(monkeypatch, tmp_path):
+    from opencode_pipeline.v2_image_lock import load_runtime_manifest, load_lock
+    scanner_sha = json.loads((prep.OLD / 'agent-image.lock.json').read_text())['scanner_sha256']
+    class FakeDocker:
+        def command(self, *args, **kwargs):
+            pytest.fail('unexpected docker command: ' + str(args))
+    def forbid(*args, **kwargs):
+        pytest.fail('qualification invoked during operation')
+    monkeypatch.setattr(prep, 'Docker', FakeDocker)
+    monkeypatch.setattr(prep, 'host', lambda *_: None)
+    monkeypatch.setattr(prep, 'historical', forbid)
+    monkeypatch.setattr(prep, 'qualify_image', forbid)
+    monkeypatch.setattr(prep, 'check_pipeline', forbid)
+    monkeypatch.setattr(prep, 'import_proof', forbid)
+    monkeypatch.setattr(prep, 'policy_key', forbid)
+    monkeypatch.setattr(prep, 'restore_pinned', lambda *_: {r: 'sha256:' + str(i)*64 for i, r in enumerate((*prep.ROLES, 'ecc'), 1)})
+    monkeypatch.setattr(prep, 'copy_scanner', lambda d, i, p, h: p.write_bytes(b'test scanner'))
+    monkeypatch.setattr(prep, 'ecc_source', lambda d, i, p: p.write_bytes(b'test ecc'))
+    monkeypatch.setattr(prep, 'gateway', lambda *args: 'sha256:'+'6'*64)
+    monkeypatch.setattr(prep, 'build', lambda d, ctx, **kw: 'sha256:' + ('7' if ctx.name == 'test' else '8')*64)
+    out = tmp_path / 'resources'
+    phases = []
+    result = prep.prepare(out, 'node', 'opencode', 'https://opencode.ai/inference/openai/v1', phases.append, qualification=False)
+    assert result['qualification'] == 'NOT_PERFORMED'
+    assert phases == ['restore-pinned-images', 'extract-pinned-scanner-and-ecc', 'build-gateway', 'build-node-test-toolchain', 'build-proxy', 'runtime-resources-prepared']
+    assert not (out/'ecc-joint-evidence.zip').exists()
+    assert not (out/'test-image.json').exists()
+    monkeypatch.setattr('opencode_pipeline.v2_image_lock.scanner_identity', lambda *_: None)
+    row = load_runtime_manifest(out/'agent-image.lock.json', out/'seccomp.json', out/'gitleaks', scanner_sha)
+    assert row['status'] == 'UNQUALIFIED' and row['content_key'] == result['lock']
+    with pytest.raises(ValueError, match='image-lock-invalid'):
+        load_lock(out/'agent-image.lock.json', out/'seccomp.json', out/'gitleaks', scanner_sha)
+    row['images']['test']['image_id'] = 'sha256:' + '9'*64
+    (out/'agent-image.lock.json').write_text(json.dumps(row))
+    with pytest.raises(ValueError, match='runtime-image-manifest-invalid'):
+        load_runtime_manifest(out/'agent-image.lock.json', out/'seccomp.json', out/'gitleaks', scanner_sha)
