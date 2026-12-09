@@ -135,7 +135,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             fix: Callable[[Path, str], Path] | None = None,
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
-            max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False) -> dict[str, Any]:
+            max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
+            after_tests: Callable | None = None, review_corrections: int = 0) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -182,8 +183,9 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
               'published': False, 'autocorrection_attempts': 0, 'attempts': [],
               'new_files': list(new_files), 'prior_suite_required': prior_suite}
     previous = base
+    test_fixes = review_fixes = 0
     try:
-        for attempt in range(1 + (max_corrections if fix is not None else 0)):
+        for attempt in range(1 + (max_corrections if fix is not None else 0) + review_corrections):
             if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > MAX_ARCHIVE:
                 raise ValueError('real-git-candidate')
             raw = candidate.read_bytes()
@@ -254,6 +256,16 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             report['attempts'].append({'phase': 'dev' if attempt == 0 else 'fix', 'exit': result.exit_code,
                 'export_sha256': hashlib.sha256(raw).hexdigest()})
             if result.exit_code == 0:
+                message = None
+                if after_tests is not None:
+                    decision = after_tests(repo,raw,report)
+                    report['review_reports'] = decision.get('reports',[])
+                    if decision.get('candidate') is not None and review_fixes < review_corrections:
+                        candidate = decision['candidate']
+                        review_fixes += 1
+                        report['review_corrections'] = review_fixes
+                        continue
+                    message = decision.get('commit_message')
                 emit(progress, 'COMMIT')
                 git(repo, 'add', '--', *changed)
                 staged = git(repo, 'diff', '--cached', '--name-only', '-z', limit=MAX_ARCHIVE)
@@ -263,18 +275,19 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                     blob = git(repo, 'show', ':' + path, limit=MAX_ARCHIVE)
                     if hashlib.sha256(blob).hexdigest() != manifest[path]:
                         raise ValueError('real-git-index-content-mismatch')
-                git(repo, 'commit', '-m', 'OpenCode V2: verified pilot candidate')
+                git(repo, 'commit', '-m', message or 'OpenCode V2: verified pilot candidate')
                 report.update(status='PASS', commit_after=git(repo, 'rev-parse', 'HEAD').decode().strip(),
                               final_tree_sha256=hashlib.sha256(pack_tree(repo, exclude_generated=True)[0]).hexdigest())
                 break
-            if result.exit_code != 1 or attempt >= max_corrections or fix is None:
+            if result.exit_code != 1 or test_fixes >= max_corrections or fix is None:
                 break
             from .v2_test_sandbox import scan_output
             diagnostics = (result.stdout + '\n' + result.stderr).encode('utf-8')
             scan_output(diagnostics, scanner, scanner_sha)
             snapshot = out / ('failed-candidate.tar' if attempt == 0 else f'failed-candidate-{attempt}.tar')
             durable(snapshot, raw)
-            report['autocorrection_attempts'] = attempt + 1
+            test_fixes += 1
+            report['autocorrection_attempts'] = test_fixes
             candidate = fix(snapshot, bounded_diagnostics(diagnostics.decode('utf-8')))
     finally:
         write_qualification(out / 'qualification.json', report)

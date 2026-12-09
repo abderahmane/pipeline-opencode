@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 PHASES = frozenset({'STARTING', 'ISSUE_ADMISSION', 'ADMISSION', 'DEVELOPMENT', 'TESTS',
-                    'CORRECTION', 'RETEST', 'COMMIT', 'ECC_REVIEW', 'ECC_SECURITY', 'AGENTSHIELD', 'BUNDLE', 'DRAFT_PUBLICATION',
+                    'CORRECTION', 'RETEST', 'DESIGN_PLAN','DESIGN_REVIEW','ACCEPTANCE','REVIEW_CORRECTION','ECC_COMMIT_MESSAGE','COMMIT', 'ECC_REVIEW', 'ECC_SECURITY', 'AGENTSHIELD', 'BUNDLE', 'DRAFT_PUBLICATION',
                     'LOCAL_PASS', 'DRAFT_PASS', 'FAIL', 'INTERRUPTED'})
 TERMINAL = frozenset({'LOCAL_PASS', 'DRAFT_PASS', 'FAIL', 'INTERRUPTED'})
 ProgressCallback = Callable[[str], None]
@@ -53,7 +53,7 @@ class Progress:
             raise ValueError('monitor-phase')
         private_directory(self.root)
         now = time.time()
-        history = [*self.history, {'phase': phase, 'at': now}]
+        history = [*self.history, {'phase': phase, 'at': now}][-128:]
         row = {'schema': 'v2-pilot-progress/1', 'phase': phase, 'started': self.started,
                'updated': now, 'history': history, 'scope': 'REAL_EDIT_ONLY_PILOT',
                'ecc_mode': self.ecc_mode, 'production_ready': False}
@@ -85,15 +85,15 @@ def snapshot(root: Path) -> dict[str, Any]:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError('monitor-file-private')
-        raw = stream.read(16385)
-    if len(raw) > 16384:
+        raw = stream.read(65537)
+    if len(raw) > 65536:
         raise ValueError('monitor-file-size')
     row = json.loads(raw)
     if (not isinstance(row, dict) or row.get('schema') != 'v2-pilot-progress/1'
             or not isinstance(row.get('phase'), str) or row['phase'] not in PHASES):
         raise ValueError('monitor-schema')
     history = row.get('history')
-    if not isinstance(history, list) or not 1 <= len(history) <= 32:
+    if not isinstance(history, list) or not 1 <= len(history) <= 128:
         raise ValueError('monitor-history')
     def timestamp(value: Any) -> float:
         if type(value) not in (float, int) or not 0 < value < 10**11:

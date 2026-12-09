@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: 'Numéro de l’issue GitLab (vide = plus ancienne status::todo admissible)'
+        description: 'Numéro GitLab (vide = plus ancienne TODO ; numéro = traiter/reprendre)'
         type: string
         required: false
         default: ''
@@ -101,7 +101,34 @@ jobs:
           REPOS: ${{ vars.REPOS }}
           GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
+          STATUS_LABEL_TODO: ${{ vars.STATUS_LABEL_TODO }}
+          STATUS_LABEL_IN_PROGRESS: ${{ vars.STATUS_LABEL_IN_PROGRESS }}
+          STATUS_LABEL_TO_TEST: ${{ vars.STATUS_LABEL_TO_TEST }}
+          STATUS_LABEL_ERROR: ${{ vars.STATUS_LABEL_ERROR }}
+          LOCK_STALE_MINUTES: ${{ vars.LOCK_STALE_MINUTES }}
+          ISSUE_PROVENANCE_CHECK: ${{ vars.ISSUE_PROVENANCE_CHECK || 'true' }}
+          TASK_RATE_LIMIT_BACKOFF_SEC: ${{ vars.TASK_RATE_LIMIT_BACKOFF_SEC }}
+          TASK_RATE_LIMIT_REQUEUE_MAX: ${{ vars.TASK_RATE_LIMIT_REQUEUE_MAX }}
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
+          MODEL_FIX: ${{ vars.MODEL_FIX }}
+          ECC_USE_PLAN_SKILL: ${{ vars.ECC_USE_PLAN_SKILL || 'true' }}
+          ECC_USE_TDD_WORKFLOW: ${{ vars.ECC_USE_TDD_WORKFLOW || 'true' }}
+          ECC_BUILD_FIX_ENABLED: ${{ vars.ECC_BUILD_FIX_ENABLED || 'false' }}
+          ECC_MODEL_BUILD_FIX: ${{ vars.ECC_MODEL_BUILD_FIX }}
+          ECC_COMMIT_MESSAGE_ENABLED: ${{ vars.ECC_COMMIT_MESSAGE_ENABLED || 'false' }}
+          ECC_MODEL_COMMIT_MESSAGE: ${{ vars.ECC_MODEL_COMMIT_MESSAGE }}
+          ECC_REVIEW_FIX_MAX_ATTEMPTS: ${{ vars.ECC_REVIEW_FIX_MAX_ATTEMPTS }}
+          ACCEPTANCE_ENABLED: ${{ vars.ACCEPTANCE_ENABLED || 'true' }}
+          ACCEPTANCE_MODEL: ${{ vars.ACCEPTANCE_MODEL }}
+          ACCEPTANCE_FIX_MAX_ATTEMPTS: ${{ vars.ACCEPTANCE_FIX_MAX_ATTEMPTS }}
+          DESIGN_REVIEW_ENABLED: ${{ vars.DESIGN_REVIEW_ENABLED || 'false' }}
+          DESIGN_REVIEW_REQUIRED: ${{ vars.DESIGN_REVIEW_REQUIRED || 'false' }}
+          DESIGN_REVIEW_LABEL: ${{ vars.DESIGN_REVIEW_LABEL }}
+          DESIGN_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
+          DESIGN_REVIEW_MODEL_DESIGN: ${{ vars.DESIGN_REVIEW_MODEL_DESIGN }}
+          DESIGN_REVIEW_MODEL_REQUIREMENTS: ${{ vars.DESIGN_REVIEW_MODEL_REQUIREMENTS }}
+          DESIGN_REVIEW_MODEL_SECURITY: ${{ vars.DESIGN_REVIEW_MODEL_SECURITY }}
+          DESIGN_REVIEW_MAX_CYCLES: ${{ vars.DESIGN_REVIEW_MAX_CYCLES }}
           ECC_ENABLED: ${{ vars.ECC_ENABLED || 'true' }}
           ECC_CODE_REVIEW_ENABLED: ${{ vars.ECC_CODE_REVIEW_ENABLED || 'true' }}
           ECC_SECURITY_REVIEW_ENABLED: ${{ vars.ECC_SECURITY_REVIEW_ENABLED || 'true' }}

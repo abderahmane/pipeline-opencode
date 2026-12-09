@@ -28,7 +28,9 @@ from .v2_progress import emit
 from .v2_failure_detail import failure_detail, safe_diagnostics
 
 TITLES = {'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
-          'shield': 'AgentShield', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression'}
+          'shield': 'AgentShield', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
+          'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
+          'acceptance':'Critères d’acceptation', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
@@ -92,8 +94,8 @@ def same_files(raw: bytes, other: bytes) -> bool:
 def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
                scanner: Path, scanner_sha: str, direct: dict, egress: str,
                *, kind: str, model: str, recipe: dict, key: str, calls: int, seconds: int,
-               forbidden: tuple[bytes, ...]) -> dict:
-    role = AGENTS[kind][1]
+               forbidden: tuple[bytes, ...], role_override: str | None = None) -> dict:
+    role = role_override or AGENTS[kind][1]
     if recipe['agent'] != role:
         raise ValueError('ecc-review-agent-mismatch')
     cfg = review_config(model, role, recipe['agent_guidance'], calls, seconds)

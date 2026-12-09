@@ -6,6 +6,7 @@ No qualification is manufactured here. No target code is executed on the host.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import subprocess
@@ -17,6 +18,8 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from opencode_pipeline.config import _parse_repos
+from opencode_pipeline import statuses
+from scripts.v2_issue_lifecycle import labels as status_labels, transition, recover, history, provenance, cooldown, recent_rate_limits, token_user, RATE_MARKER
 from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
@@ -66,13 +69,20 @@ def settings(env: dict[str, str]) -> dict:
     require(all(SEGMENT.fullmatch(r.name) for r in repos), 'invalid-configured-repo')
     return dict(base=normalize_gitlab_url(env.get('GITLAB_URL') or 'https://gitlab.com'), namespace=ns,
                 tasks=tasks, authors=authors, repos={r.name: r for r in repos},
-                branch=env.get('GIT_DEFAULT_BRANCH') or 'main')
+                branch=env.get('GIT_DEFAULT_BRANCH') or 'main', statuses=statuses.load(env),
+                provenance=env.get('ISSUE_PROVENANCE_CHECK','true')!='false',
+                backoff_seconds=max(0,int(env.get('TASK_RATE_LIMIT_BACKOFF_SEC') or '600')),
+                requeue_max=max(0,int(env.get('TASK_RATE_LIMIT_REQUEUE_MAX') or '3')))
 
 
-def select_issue(row: dict, cfg: dict, iid: int) -> tuple[str, str, str]:
+def select_issue(row: dict, cfg: dict, iid: int, *, resume: bool = False) -> tuple[str, str, str]:
     require(type(iid) is int and iid > 0 and row.get('iid') == iid and row.get('state') == 'opened', 'issue-not-open')
     require((row.get('author') or {}).get('username') in cfg['authors'], 'issue-author-not-allowed')
-    task = issue_to_task(row)
+    st = status_labels(cfg)
+    actual = [x for x in (row.get('labels') or []) if st.is_status(x)]
+    permitted = (st.todo, st.error, st.in_progress) if resume else (st.todo,)
+    require(len(actual) == 1 and actual[0] in permitted, 'issue-status-todo-required')
+    task = issue_to_task(row | {'labels': [x for x in row['labels'] if not st.is_status(x)] + [statuses.TODO]})
     require(task is not None, 'issue-status-todo-required')
     names = csv(task['Repo'])
     require(len(names) == 1 and names[0] in cfg['repos'], 'issue-single-configured-repo-required')
@@ -175,30 +185,61 @@ def paged_rows(api: GitLab, path: str, params: dict):
     """Traverse GitLab pages instead of rejecting an ordinary full page."""
     page = 1
     previous = None
+    size = params.get('per_page',100)
     while True:
-        rows = api.request(path + '?' + urlencode(params | {'per_page': 100, 'page': page}))
-        require(isinstance(rows, list) and len(rows) <= 100 and all(isinstance(r, dict) for r in rows),
+        rows = api.request(path + '?' + urlencode(params | {'per_page': size, 'page': page}))
+        require(isinstance(rows, list) and len(rows) <= size and all(isinstance(r, dict) for r in rows),
                 'gitlab-list-invalid')
         if rows and rows == previous:
             raise ValueError('gitlab-pagination-not-advancing')
         yield from rows
-        if len(rows) < 100:
+        if len(rows) < size:
             return
         previous = rows
         page += 1
 
 
-def prior_publication(api: GitLab, project: str, iid: int) -> bool:
-    # An uncertain push still requires operator review. Pagination avoids a
-    # rejection just because the project has many branches or merge requests.
+def previous_work(api: GitLab, project: str, iid: int, target: str) -> dict | None:
+    """Find resumable work, ignoring closed (unmerged) MRs and their branches.
+
+    Never overwrite a branch with an unrelated MR or choose arbitrarily between
+    multiple active branches. Exact source/target and SHA are checked again at push.
+    """
     prefix = f'opencode-v2/issue-{iid}-'
     p = project_path(project)
-    if any(str(r.get('name', '')).startswith(prefix) for r in
-           paged_rows(api, p + '/repository/branches', {'search': '^' + prefix})):
-        return True
-    return any(str(r.get('source_branch', '')).startswith(prefix) for r in
-               paged_rows(api, p + '/merge_requests', {'scope': 'all', 'state': 'all',
-                          'search': f'OpenCode V2 issue {iid}'}))
+    mrs = [r for r in paged_rows(api, p + '/merge_requests', {'scope':'all','state':'all','per_page':20}) if str(r.get('source_branch','')).startswith(prefix) and (r.get('source_project_id') is None or r.get('source_project_id') == r.get('target_project_id'))]
+    branches = [r for r in paged_rows(api, p + '/repository/branches', {'search':'^'+prefix})
+                if str(r.get('name','')).startswith(prefix)]
+    closed = {r['source_branch'] for r in mrs if r.get('state') == 'closed'}
+    active = [r for r in mrs if r.get('state') in ('opened','merged')]
+    if len(active) > 1:
+        raise ValueError('multiple-active-v2-publications')
+    if active:
+        mr = active[0]
+        if mr.get('target_branch') != target:
+            raise ValueError('prior-v2-target-changed')
+        if mr['state'] == 'merged':
+            return {'merged':True}
+        branch = mr['source_branch']
+        head = branch_commit(api, project, branch)
+        require(mr.get('sha') == head and type(mr.get('iid')) is int, 'prior-v2-mr-identity')
+        return {'branch':branch,'head':head,'mr_iid':mr['iid']}
+    candidates = [r['name'] for r in branches if r['name'] not in closed]
+    if len(candidates)>1:
+        raise ValueError('multiple-v2-resume-branches')
+    if candidates:
+        branch = candidates[0]
+        return {'branch':branch,'head':branch_commit(api, project, branch),'mr_iid':None}
+    return None
+
+
+def prior_publication(api: GitLab, project: str, iid: int) -> bool:
+    # Historical public helper, not a gate in the live runner.
+    prefix = f'opencode-v2/issue-{iid}-'
+    p = project_path(project)
+    return any(str(r.get('name','')).startswith(prefix) for r in paged_rows(api,p+'/repository/branches',{'search':'^'+prefix})) or any(
+        str(r.get('source_branch','')).startswith(prefix) and r.get('state') != 'closed' for r in
+        paged_rows(api,p+'/merge_requests',{'scope':'all','state':'all','search':f'OpenCode V2 issue {iid}'}))
 
 
 def admitted_resources(root: Path, *, local: bool = False) -> tuple[dict, Path, dict, dict]:
@@ -262,40 +303,32 @@ def restore_images(lock: dict, refs: dict, provider: dict, *, local: bool = Fals
 
 def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
     rows = paged_rows(api, project_path(cfg['tasks']) + '/issues',
-                      {'state': 'opened', 'labels': 'status::todo'})
+                      {'state': 'opened', 'labels': status_labels(cfg).todo})
     eligible = []
     for row in rows:
         try:
             select_issue(row, cfg, row['iid'])
-        except (ValueError, KeyError, TypeError, AttributeError):
+            notes=history(api,cfg,row['iid'],paged_rows)
+            provenance(api,cfg,row['iid'],paged_rows,notes)
+            if cooldown(api,cfg,notes): continue
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f'INFO V2 | Issue #{row["iid"] if type(row.get("iid")) is int else "?"} ignorée | {reason_code(exc)}',flush=True)
             continue
         eligible.append(row['iid'])
     return sorted(set(eligible))
 
 
-def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str) -> str:
-    # Only after a verified draft. No replay of a potentially successful write.
-    # Do not mutate an issue whose approved text/author/state changed.
+def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str, *, source=None) -> str:
     path = project_path(cfg['tasks']) + '/issues/' + str(iid)
+    st = status_labels(cfg)
     try:
+        require(valid_web_url(url, cfg['base']), 'feedback-mr-url-invalid')
         if issue_snapshot(api, cfg['tasks'], iid, cfg['authors']) != before:
             return 'ISSUE_CHANGED'
-        row = api.request(path)
-        labels = row.get('labels') or []
-        if (row.get('updated_at') != before['updated_at'] or row.get('state') != 'opened'
-                or [label for label in labels if label.startswith('status::')] != ['status::todo']):
-            return 'ISSUE_CHANGED'
-        require(valid_web_url(url, cfg['base']), 'feedback-mr-url-invalid')
-        api.request(path, {'add_labels': 'status::to_test', 'remove_labels': 'status::todo'}, method='PUT')
-        row = api.request(path)
-        if ([label for label in (row.get('labels') or []) if label.startswith('status::')] != ['status::to_test']
-                or row.get('state') != 'opened'):
-            return 'FAILED_OR_UNCERTAIN'
-        api.request(path + '/notes', {'body': 'OpenCode V2 : MR brouillon vérifiée, revue humaine requise. ' + url})
+        transition(api,cfg,iid,before,source or st.todo,st.to_test)
+        api.request(path + '/notes', {'body':'OpenCode V2 : MR brouillon vérifiée, revue humaine requise. '+url})
         return 'PASS'
     except Exception:
-        # A notification/status failure must not erase a confirmed MR or
-        # trigger another push. Operator can inspect GitLab manually.
         return 'FAILED_OR_UNCERTAIN'
 
 
@@ -327,7 +360,24 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
 def review_options(env: dict, model: str) -> dict:
     # Reuse V1 variable names and their precedence. Explicit disable remains valid.
     enabled = env.get('ECC_ENABLED', 'true') != 'false'
-    return {'review': enabled and env.get('ECC_CODE_REVIEW_ENABLED', 'true') != 'false',
+    return {'ecc_enabled':enabled, 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
+            'tdd':enabled and env.get('ECC_USE_TDD_WORKFLOW','true')!='false',
+            'fix_model':env.get('MODEL_FIX') or model,
+            'build_fix':enabled and env.get('ECC_BUILD_FIX_ENABLED','false')=='true',
+            'build_model':env.get('ECC_MODEL_BUILD_FIX') or env.get('ECC_MODEL') or env.get('MODEL_FIX') or model,
+            'commit_message':enabled and env.get('ECC_COMMIT_MESSAGE_ENABLED','false')=='true',
+            'commit_model':env.get('ECC_MODEL_COMMIT_MESSAGE') or env.get('ECC_MODEL') or model,
+            'acceptance':env.get('ACCEPTANCE_ENABLED','true')!='false',
+            'acceptance_model':env.get('ACCEPTANCE_MODEL') or model,
+            'acceptance_fixes':env.get('ACCEPTANCE_FIX_MAX_ATTEMPTS') or '1',
+            'review_fixes':env.get('ECC_REVIEW_FIX_MAX_ATTEMPTS') or '1',
+            'design':env.get('DESIGN_REVIEW_ENABLED','false')=='true',
+            'design_model':env.get('DESIGN_REVIEW_MODEL') or model,
+            'design_design_model':env.get('DESIGN_REVIEW_MODEL_DESIGN') or '',
+            'design_requirements_model':env.get('DESIGN_REVIEW_MODEL_REQUIREMENTS') or '',
+            'design_security_model':env.get('DESIGN_REVIEW_MODEL_SECURITY') or '',
+            'design_cycles':env.get('DESIGN_REVIEW_MAX_CYCLES') or '1',
+            'review': enabled and env.get('ECC_CODE_REVIEW_ENABLED', 'true') != 'false',
             'security': enabled and env.get('ECC_SECURITY_REVIEW_ENABLED', 'true') != 'false',
             'shield': enabled and env.get('ECC_AGENTSHIELD_ENABLED', 'true') != 'false',
             'review_model': env.get('ECC_MODEL_REVIEW') or env.get('ECC_MODEL') or model,
@@ -388,7 +438,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -422,6 +472,14 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         report.update(status='PASS', mode='sonde', candidate_issues=eligible_issues(api, cfg))
         return
     requested = env.get('ISSUE_INPUT', '').strip()
+    st = status_labels(cfg)
+    publishing = flag(env['PUBLISH_INPUT']) and not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT','false'))
+    if publishing and not requested:
+        try:
+            recovered = recover(api,cfg,paged_rows,select_issue,minutes=int(env.get('LOCK_STALE_MINUTES') or '120'))
+            if recovered: report['recovered_issues'] = recovered
+        except Exception as exc:
+            report['recovery_warning'] = type(exc).__name__
     if requested:
         require(bool(re.fullmatch(r'[1-9][0-9]{0,9}', requested)), 'invalid-issue-number')
         iid = int(requested)
@@ -433,8 +491,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         # Match V1: the lowest admissible issue number is processed first.
         iid = min(candidates)
     row = api.request(p + '/issues/' + str(iid))
-    name, project, target = select_issue(row, cfg, iid)
+    name, project, target = select_issue(row, cfg, iid, resume=bool(requested))
     snapshot = issue_snapshot(api, cfg['tasks'], iid, cfg['authors'])
+    initial_notes = history(api,cfg,iid,paged_rows)
+    provenance(api,cfg,iid,paged_rows,initial_notes)
     require(snapshot['title'] == row.get('title') and snapshot['description'] == (row.get('description') or '')
             and snapshot['updated_at'] == row.get('updated_at'), 'issue-changed-during-selection')
     profile = test_profile(env, cfg['repos'][name])
@@ -445,16 +505,27 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     paths = allowed_paths(env, name)
     commit = branch_commit(api, project, target)
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit, test_profile=profile, new_files=list(new))
-    if prior_publication(api, project, iid):
-        raise ValueError('prior-v2-publication-review-required')
+    work = previous_work(api,project,iid,target)
+    if work and work.get('merged'):
+        report.update(status='PASS',mode='already_merged',provider_called=False)
+        if publishing:
+            transition(api,cfg,iid,snapshot,next(x for x in row['labels'] if st.is_status(x)),st.to_test)
+        return
+    target_commit = commit
     source = temp / 'target.git'
-    clone_pinned(source, temp, cfg, project, target, token, commit)
+    if work:
+        commit = work['head']
+        clone_pinned(source,temp,cfg,project,work['branch'],token,commit)
+        require(git(source,'merge-base',target_commit,commit).decode().strip() == target_commit,'resume-target-diverged')
+        report.update(resume_branch=work['branch'],resume_mr=work['mr_iid'],resume_commit=commit)
+    else:
+        clone_pinned(source, temp, cfg, project, target, token, commit)
     files = inventory(source, commit)
     # Explicit operator restrictions remain authoritative. In their absence,
     # derive exact editable paths from the pinned tree, never from a glob or
     # an issue-controlled permission list.
     if not paths and not new:
-        paths, new = derive_scope(files, profile, iid, issue_to_task(row)['Prompt'])
+        paths, new = derive_scope(files, profile, iid, issue_to_task(row | {'labels':[statuses.TODO]+[x for x in row['labels'] if not st.is_status(x)]})['Prompt'])
         report['scope_mode'] = 'automatic'
     else:
         report['scope_mode'] = 'explicit'
@@ -572,14 +643,21 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
+    claimed = False
+    notes = []
     try:
         command(compose + ['up', '-d', '--no-build'], timeout=90, env=compose_env)
         # Recheck the selected issue (including labels), before the real adapter's
         # own snapshot and before any model call.
         fresh = api.request(p + '/issues/' + str(iid))
-        require(select_issue(fresh, cfg, iid) == (name, project, target) and fresh.get('updated_at') == snapshot['updated_at']
+        require(select_issue(fresh, cfg, iid, resume=bool(requested)) == (name, project, target) and fresh.get('updated_at') == snapshot['updated_at']
                 and fresh.get('description') == row.get('description') and fresh.get('title') == row.get('title'), 'issue-changed-before-run')
-        require(not prior_publication(api, project, iid), 'prior-v2-publication-review-required')
+        require(previous_work(api,project,iid,target) == work,'prior-v2-work-changed')
+        provenance(api,cfg,iid,paged_rows,history(api,cfg,iid,paged_rows))
+        if publishing:
+            snapshot = transition(api,cfg,iid,snapshot,next(x for x in fresh['labels'] if st.is_status(x)),st.in_progress)
+            claimed = True
+            report['issue_claimed'] = True
         args = [sys.executable, '-m', 'scripts.v2_operator', 'issue-run' if unqualified else 'ecc-issue-run',
                 '--source', str(source), '--commit', commit, '--out', str(out),
                 '--scanner', str(scanner), '--scanner-sha256', SCANNER_SHA,
@@ -601,14 +679,20 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             args += ['--new-file', path]
         for author in cfg['authors']:
             args += ['--allowed-author', author]
+        args += ['--expected-issue-sha256',hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()]
+        if work:
+            args += ['--resume-work',json.dumps(work | {'target_commit':target_commit})]
         if flag(env['PUBLISH_INPUT']):
             args.append('--authorize-draft-publication')
         review = review_options(env, model)
+        review['design'] = review['design'] and (env.get('DESIGN_REVIEW_REQUIRED')=='true' or (env.get('DESIGN_REVIEW_LABEL') or 'design::required') in fresh.get('labels',[]))
         if unqualified:
             args += ['--review-options', json.dumps(review)]
             print('INFO V2 | Revues consultatives : ' + json.dumps({k:review[k] for k in ('review','security','shield')}), flush=True)
         try:
-            review_time = max(0, int(review['seconds'])) * 3 if unqualified else 0
+            review_rounds = 1+max(0,int(review['review_fixes']))+max(0,int(review['acceptance_fixes']))
+            design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
+            review_time = max(0,int(review['seconds']))*(6*review_rounds+design_rounds) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
@@ -665,22 +749,39 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 report['operation_reports'] = rows
         except Exception as exc:
             report['operation_reports_error'] = type(exc).__name__
-        if (proc.returncode != 0 or result.get('status') != 'PASS') and notes and flag(env['PUBLISH_INPUT']) and not report['published']:
-            try:
-                if issue_snapshot(api, cfg['tasks'], iid, cfg['authors']) == snapshot:
-                    report['reports_feedback'] = send_report_notes(api, p + '/issues/' + str(iid), notes)
-            except Exception:
-                report['reports_feedback'] = {'posted':0,'expected':len(notes)}
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
         report['status'] = 'PASS'
         # Publication always advances the issue, regardless of the legacy feedback input.
         if report['published']:
-            report['issue_feedback'] = (published_feedback(api, cfg, iid, snapshot, report['mr_url'])
+            report['issue_feedback'] = (published_feedback(api, cfg, iid, snapshot, report['mr_url'], source=st.in_progress if claimed else st.todo)
                                         if 'mr_url' in report else 'FAILED_OR_UNCERTAIN')
             if report['issue_feedback'] == 'PASS' and notes:
                 report['reports_feedback'] = send_report_notes(api, p + '/issues/' + str(iid), notes)
     finally:
+        if claimed and not report.get('published'):
+            try:
+                # If publication may have succeeded remotely, do not label an
+                # uncertain result as failed; next resume rechecks GitLab.
+                current = previous_work(api,project,iid,target)
+                if current != work:
+                    report['issue_failure_feedback'] = 'PUBLICATION_UNCERTAIN'
+                else:
+                    detail = report.get('pipeline_failure_detail', {})
+                    statuses_http = (detail.get('gateway') or {}).get('http_statuses',[])
+                    limited = 429 in statuses_http
+                    retry = limited and bool(token_user(api,cfg)) and len(recent_rate_limits(api,cfg,initial_notes)) < cfg['requeue_max']
+                    destination = st.todo if retry else st.error
+                    transition(api,cfg,iid,snapshot,st.in_progress,destination)
+                    report['issue_failure_feedback'] = destination
+                    if notes:
+                        report['reports_feedback'] = send_report_notes(api,p+'/issues/'+str(iid),notes)
+                    note = 'OpenCode V2 : exécution non publiée ; consulter le journal GitHub Actions. Statut : '+destination
+                    if retry: note = RATE_MARKER+'\nLimite de débit HTTP 429. Nouvelle tentative automatique après '+str(cfg['backoff_seconds'])+' secondes.'
+                    try: api.request(p+'/issues/'+str(iid)+'/notes',{'body':note})
+                    except Exception: report['issue_failure_note'] = 'FAILED_OR_UNCERTAIN'
+            except Exception as exc:
+                report['issue_failure_feedback'] = 'FAILED_OR_UNCERTAIN'
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)

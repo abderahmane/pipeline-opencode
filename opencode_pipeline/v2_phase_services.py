@@ -1,0 +1,127 @@
+"""Optional P1 services on the same isolated native runtime as the developer.
+
+Reuse the V1 parsers and prompts. An unavailable secondary agent is not a
+qualification gate. Only real reports are emitted; every correction is retested.
+"""
+from __future__ import annotations
+
+from . import acceptance, design_review, ecc, review_fix
+from .v2_progress import emit
+from .v2_real_git import git
+from .v2_worktree_guard import pack_tree
+from .v2_review_reports import review_one, shield_one, same_files
+from .v2_test_sandbox import scan_output
+
+
+class Services:
+    def __init__(self, out, images, seccomp, scanner, scanner_sha, direct, egress,
+                 key, ecc_source, options, progress, issue, model):
+        self.out, self.images, self.seccomp = out, images, seccomp
+        self.scanner, self.scanner_sha, self.direct, self.egress = scanner, scanner_sha, direct, egress
+        self.key, self.source, self.options, self.progress, self.issue, self.model = key, ecc_source, options, progress, issue, model
+        self.rows = []
+        self.criteria = [acceptance.Criterion(issue['iid'], i, text) for i, text in enumerate(issue.get('criteria', []), 1)]
+        self.remaining_review = max(0, int(options.get('review_fixes',0)))
+        self.remaining_acceptance = max(0,int(options.get('acceptance_fixes',0)))
+
+    def call(self, raw, kind, prompt, *, command='code-review', model=None):
+        from scripts.ecc_v2_port.real_guidance import guidance
+        chosen = model or self.model
+        try:
+            if not chosen.startswith('opencode/'):
+                raise ValueError('secondary-provider-not-supported')
+            recipe = guidance(self.source, command)
+            row = review_one(raw,prompt,self.out,self.images,self.seccomp,self.scanner,self.scanner_sha,
+                self.direct,self.egress,kind=kind,model=chosen,recipe=recipe,key=self.key,
+                calls=int(self.options['calls']),seconds=int(self.options['seconds']),forbidden=(self.key.encode(),),
+                role_override=recipe['agent'])
+        except Exception as exc:
+            row = {'kind':kind,'status':'UNAVAILABLE','reason':type(exc).__name__}
+        self.rows.append(row)
+        return row.get('text','') if row.get('status')=='COMPLETED' else ''
+
+    def preplan(self, raw, task):
+        if not self.options.get('design'):
+            return ''
+        emit(self.progress,'DESIGN_PLAN')
+        name = self.issue['project']
+        chosen = self.options.get('design_model') or self.model
+        plan = design_review.parse_plan(self.call(raw,'design_plan',design_review.build_design_prompt(name,task),command='plan',model=chosen))
+        if not plan:
+            return ''
+        for cycle in range(1+max(0,int(self.options.get('design_cycles',1)))):
+            findings = []
+            emit(self.progress,'DESIGN_REVIEW')
+            for reviewer in ('design','requirements','security'):
+                command = 'security' if reviewer=='security' else 'code-review'
+                text = self.call(raw,'design_review',design_review.build_review_prompt(reviewer,name,task,plan),command=command,
+                    model=self.options.get('design_'+reviewer+'_model') or chosen)
+                result = design_review.parse_review(text,reviewer,cycle)
+                if result:
+                    findings.extend((reviewer,f) for f in result.blocking)
+            if not findings or cycle>=int(self.options.get('design_cycles',1)):
+                break
+            revised = design_review.parse_plan(self.call(raw,'design_plan',design_review.build_revise_prompt(name,task,plan,findings),command='plan',model=chosen))
+            if not revised:
+                break
+            plan = revised
+        return design_review.plan_block(plan)
+
+    def after_tests(self, repo, raw, report, generate):
+        """Called only after actual successful tests, before committing any tree."""
+        opt = self.options
+        diff = git(repo,'diff','--no-ext-diff','HEAD',limit=8*1024**2)[:24000].decode('utf-8','ignore')
+        changed = ', '.join(report.get('changed',[]))[:6000]
+        context = '\nFichiers modifiés (incluant les nouveaux) : '+changed+'\nDiff partiel :\n'+diff
+        # All findings are advisory in the current operational profile. Only
+        # explicit negative verdicts may trigger bounded remediation.
+        prompts=[]
+        if opt.get('acceptance') and self.criteria:
+            emit(self.progress,'ACCEPTANCE')
+            text=self.call(raw,'acceptance',acceptance.build_verify_prompt(self.criteria,self.issue['project'],'Tests exécutés : code de sortie 0.',context),model=opt.get('acceptance_model'))
+            verdict=acceptance.parse_verdict(text,self.criteria)
+            unmet=acceptance.blocking(verdict,False) if verdict else []
+            if unmet and self.remaining_acceptance:
+                self.remaining_acceptance-=1
+                prompts.append(acceptance.build_fix_prompt(unmet))
+        outcome=ecc.EccOutcome()
+        for kind, command, phase, prompt in [('review','code-review','ECC_REVIEW',ecc.REVIEW_PROMPT),('security','security','ECC_SECURITY',ecc.SECURITY_PROMPT)]:
+            if not opt.get(kind):
+                self.rows.append({'kind':kind,'status':'DISABLED'});continue
+            emit(self.progress,phase)
+            text=self.call(raw,kind,prompt+'\nLes tests ont été exécutés par le contrôleur. Ne les relance pas. '+context,command=command,model=opt.get(kind+'_model'))
+            verdict=ecc._parse_verdict(text)
+            if verdict: self.rows[-1]['verdict']=verdict
+            if verdict=='FAIL':
+                if kind=='review': outcome.review_fail_text=text
+                else: outcome.security_fail_text=text
+        if (outcome.review_fail_text or outcome.security_fail_text) and self.remaining_review:
+            self.remaining_review-=1
+            prompts.append(review_fix.build_fix_prompt(outcome))
+        if prompts:
+            emit(self.progress,'REVIEW_CORRECTION')
+            try:
+                candidate=generate(raw,'\n\n'.join(prompts))
+                if same_files(raw,candidate.read_bytes()):
+                    raise ValueError('review-correction-unchanged')
+                self.rows.append({'kind':'review_fix','status':'COMPLETED','text':'Correction produite ; nouveaux tests requis.'})
+                return {'candidate':candidate,'reports':list(self.rows)}
+            except Exception as exc:
+                self.rows.append({'kind':'review_fix','status':'UNAVAILABLE','reason':type(exc).__name__})
+        message=None
+        if opt.get('commit_message'):
+            emit(self.progress,'ECC_COMMIT_MESSAGE')
+            text=self.call(raw,'commit_message',ecc.COMMIT_PROMPT+'\nLe diff réel et les chemins sont fournis ci-dessous. Ne lance pas Git. '+context,model=opt.get('commit_model'))
+            message=ecc.parse_commit_message(text)
+            if message:
+                try: scan_output(message.encode(),self.scanner,self.scanner_sha,forbidden=(self.key.encode(),))
+                except Exception: message=None
+        if opt.get('shield'):
+            emit(self.progress,'AGENTSHIELD')
+            try:
+                self.rows.append(shield_one(raw,repo,self.out,self.images,self.seccomp,self.scanner,self.scanner_sha,(self.key.encode(),),int(opt['seconds'])))
+            except Exception as exc:
+                self.rows.append({'kind':'shield','status':'UNAVAILABLE','reason':type(exc).__name__})
+        else:
+            self.rows.append({'kind':'shield','status':'DISABLED'})
+        return {'commit_message':message,'reports':list(self.rows)}

@@ -168,7 +168,7 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
                    timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
-    if native and ((agent, role) not in (('pipeline-edit', 'developer'), ('code-reviewer', 'auditor'), ('security-reviewer', 'auditor')) or not model.startswith('opencode/') or native_evidence is None):
+    if native and ((agent, role) not in (('pipeline-edit', 'developer'), ('code-reviewer', 'auditor'), ('security-reviewer', 'auditor'), ('planner', 'auditor')) or not model.startswith('opencode/') or native_evidence is None):
         raise ValueError('agent-profile-not-allowed')
     if not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')

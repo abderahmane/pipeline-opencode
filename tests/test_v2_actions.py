@@ -72,6 +72,8 @@ class FakeAPI:
     def __init__(self, *_):
         pass
     def request(self, path, **kwargs):
+        if path=='user': return {'username':'operator'}
+        if '/notes?' in path or '/resource_label_events?' in path: return []
         if '/issues?' in path:
             return [ROW]
         if '/issues/' in path:
@@ -138,6 +140,12 @@ def test_live_invokes_real_ecc_cli_with_private_keys(monkeypatch, tmp_path):
     res.mkdir()
     (res / 'ecc-joint-evidence.zip').write_bytes(b'evidence')
     monkeypatch.setattr(a, 'RESOURCES', res)
+    issue_api = FeedbackAPI()
+    class API(FakeAPI):
+        def request(self,path,body=None,**kwargs):
+            if '/issues/' in path: return issue_api.request(path,body,**kwargs)
+            return super().request(path,**kwargs)
+    monkeypatch.setattr(a,'GitLab',API)
     provider = {'provider': 'opencode', 'base_url': 'https://opencode.ai/inference/openai/v1', 'proxy_image': 'sha256:' + 'a' * 64}
     monkeypatch.setattr(a, 'admitted_resources', lambda _: ({}, res / 'gitleaks', {}, provider))
     monkeypatch.setattr(a, 'restore_images', lambda *args: None)
@@ -175,7 +183,7 @@ def test_selected_repo_uses_its_own_test_profile(monkeypatch, tmp_path):
     class API(FakeAPI):
         def request(self, path, **kwargs):
             result = super().request(path, **kwargs)
-            if '/issues/' in path:
+            if '/issues/' in path and isinstance(result,dict):
                 return result | {'labels': ['status::todo', 'repo::site']}
             return result
     monkeypatch.setattr(a, 'GitLab', API)
@@ -221,12 +229,14 @@ class FeedbackAPI(FakeAPI):
             self.row['description'] = 'changed'
     def request(self, path, body=None, **kwargs):
         if body is None:
+            if '/notes?' in path or '/resource_label_events?' in path: return []
             return self.row.copy()
         self.calls.append((path, body, kwargs))
         if self.fail:
             raise ValueError('uncertain')
         if kwargs.get('method') == 'PUT':
-            self.row['labels'] = ['status::to_test', 'repo::app']
+            self.row['labels'] = [body['add_labels']] + [x for x in self.row['labels'] if x != body['remove_labels']]
+            self.row['updated_at'] += '-updated'
         return self.row.copy()
 
 
@@ -257,6 +267,7 @@ def test_issue_10_node_test_creation_no_manual_scope(monkeypatch, tmp_path):
                  'description': '## Prompt\nAjouter un test unitaire à une fonction pure existante.'}
     class API(FakeAPI):
         def request(self, path, **kwargs):
+            if '/notes?' in path or '/resource_label_events?' in path: return []
             return row if '/issues/' in path else super().request(path, **kwargs)
     monkeypatch.setattr(a, 'GitLab', API)
     monkeypatch.setattr(a, 'clone_pinned', lambda *_: None)
@@ -326,6 +337,8 @@ def test_pagination_admits_more_than_one_hundred_issues():
     from urllib.parse import parse_qs, urlsplit
     class API:
         def request(self, path):
+            if path=='user': return {'username':'operator'}
+            if '/notes?' in path or '/resource_label_events?' in path: return []
             page = int(parse_qs(urlsplit(path).query)['page'][0])
             return [ROW | {'iid': n} for n in (range(1,101) if page == 1 else (101,102))]
     assert a.eligible_issues(API(), a.settings(BASE)) == list(range(1,103))
@@ -363,6 +376,7 @@ def test_unstructured_issue_uses_body_for_automatic_new_path(monkeypatch, tmp_pa
     row = ROW | {'description': 'Create `src/helper.py`'}
     class API(FakeAPI):
         def request(self, path, **kwargs):
+            if '/notes?' in path or '/resource_label_events?' in path: return []
             return row if '/issues/' in path else super().request(path, **kwargs)
     dry_setup(monkeypatch)
     monkeypatch.setattr(a, 'GitLab', API)
@@ -378,6 +392,7 @@ def test_automatic_issue_selects_oldest_admissible(monkeypatch, tmp_path, issue_
             if '/issues?' in path:
                 return [ROW | {'iid': 15}, ROW | {'iid': 7}, ROW | {'iid': 1, 'author': {'username': 'other'}},
                         ROW | {'iid': 2, 'labels': ['status::done', 'repo::app']}]
+            if '/notes?' in path or '/resource_label_events?' in path: return []
             if '/issues/' in path:
                 assert path.endswith('/7')
                 return ROW | {'iid': 7}
@@ -540,13 +555,19 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
         assert result['issue_feedback'] == 'PASS'
         assert issue_api.row['labels'] == ['status::to_test', 'repo::app']
         assert issue_api.row['state'] == 'opened'
-        assert len(issue_api.calls) == 2
-        assert issue_api.calls[0][2]['method'] == 'PUT'
-        assert issue_api.calls[1][0].endswith('/notes')
+        assert len(issue_api.calls) == 3
+        assert issue_api.calls[0][1]['add_labels'] == 'status::in_progress'
+        assert issue_api.calls[1][1]['add_labels'] == 'status::to_test'
+        assert issue_api.calls[2][0].endswith('/notes')
     else:
         assert 'issue_feedback' not in result
-        assert issue_api.row['labels'] == ROW['labels']
-        assert issue_api.calls == []
+        if publish:
+            assert issue_api.row['labels'] == ['status::error','repo::app']
+            assert issue_api.calls[0][1]['add_labels'] == 'status::in_progress'
+            assert issue_api.calls[1][1]['add_labels'] == 'status::error'
+        else:
+            assert issue_api.row['labels'] == ROW['labels']
+            assert issue_api.calls == []
 
 
 def test_reports_after_status_transition(monkeypatch, tmp_path):
@@ -588,6 +609,6 @@ def test_reports_after_status_transition(monkeypatch, tmp_path):
     assert result['status']=='PASS' and result['issue_feedback']=='PASS'
     assert result['reports_feedback']=={'posted':3,'expected':3}
     assert issue_api.calls[0][2]['method']=='PUT'
-    assert 'actual tests' in issue_api.calls[2][1]['body']
-    assert 'actual review' in issue_api.calls[3][1]['body']
-    assert 'UNAVAILABLE' in issue_api.calls[4][1]['body']
+    assert 'actual tests' in issue_api.calls[3][1]['body']
+    assert 'actual review' in issue_api.calls[4][1]['body']
+    assert 'UNAVAILABLE' in issue_api.calls[5][1]['body']

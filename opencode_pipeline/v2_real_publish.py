@@ -101,7 +101,7 @@ def issue_snapshot(api: GitLab, project: str, iid: int, authors: tuple[str, ...]
     return dict(project=project, iid=iid, author=author, title=title, description=description, updated_at=updated)
 
 
-def push_new(repo: Path, base: str, project: str, branch: str, commit: str, token: str) -> None:
+def push_new(repo: Path, base: str, project: str, branch: str, commit: str, token: str, *, expected: str | None = None) -> None:
     """Only create the nominated branch, with an empty expected remote ref.
 
     Token is passed to a private askpass subprocess, never URL or arguments.
@@ -109,7 +109,7 @@ def push_new(repo: Path, base: str, project: str, branch: str, commit: str, toke
     """
     project_path(project)
     branch_path(project, branch)
-    if not OID.fullmatch(commit):
+    if not OID.fullmatch(commit) or (expected is not None and not OID.fullmatch(expected)):
         raise ValueError('real-publish-commit')
     url = normalize_gitlab_url(base) + '/' + project + '.git'
     with tempfile.TemporaryDirectory(prefix='pl2-push-') as tmp:
@@ -124,7 +124,7 @@ def push_new(repo: Path, base: str, project: str, branch: str, commit: str, toke
         args = ['git', '-C', str(repo), '-c', 'credential.helper=', '-c', 'credential.username=oauth2',
                 '-c', 'core.hooksPath=/dev/null', '-c', 'http.followRedirects=false', '-c', 'http.sslVerify=true',
                 '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'push.gpgSign=false',
-                'push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--force-with-lease=' + ref + ':', url, commit + ':' + ref]
+                'push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--force-with-lease=' + ref + ':' + (expected or ''), url, commit + ':' + ref]
         try:
             result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, timeout=90, check=False)
@@ -164,7 +164,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               ecc_native_proof: Path | None = None, provider_config: Path | None = None,
               test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
               max_corrections: int = 1, runtime_unqualified: bool = False,
-              review_options: dict | None = None, ecc_source: Path | None = None) -> dict[str, Any]:
+              review_options: dict | None = None, ecc_source: Path | None = None,
+              resume_work: dict | None = None, expected_issue_sha256: str | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -180,10 +181,24 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     token = private_key(gitlab_key)
     api = GitLab(base, token)
     issue = issue_snapshot(api, issue_project, iid, authors)
-    if branch_commit(api, project, target) != commit:
+    if expected_issue_sha256 is not None and hashlib.sha256(json.dumps(issue,sort_keys=True).encode()).hexdigest()!=expected_issue_sha256:
+        raise ValueError('issue-changed-before-agent')
+    target_base = resume_work['target_commit'] if resume_work else commit
+    if branch_commit(api, project, target) != target_base:
         raise ValueError('real-publish-target-moved')
+    if resume_work:
+        verify_resume(api, project, target, iid, resume_work, commit)
+        if git(source,'merge-base',target_base,commit).decode().strip()!=target_base:
+            raise ValueError('resume-target-diverged')
     task_data: dict[str, Any] = {'issue': issue, 'instruction': 'Implement the requested change within the explicitly admitted files.'}
-    if ecc_guidance is not None:
+    phase_options = dict(review_options) if review_options is not None else None
+    phase_issue = dict(issue) | {'project':project}
+    if phase_options is not None:
+        from .gitlab_client import extract_acceptance_criteria
+        phase_issue['criteria'] = extract_acceptance_criteria(issue['description'])
+        if phase_issue['criteria']:
+            task_data['acceptance_criteria'] = phase_issue['criteria']
+    if ecc_guidance is not None and (phase_options is None or (phase_options.get('ecc_enabled',True) and phase_options.get('tdd',True))):
         task_data['ecc_guidance'] = ecc_guidance
     task = json.dumps(task_data, ensure_ascii=False)
     if token in task:
@@ -192,8 +207,9 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
                  ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
-                 **({'runtime_unqualified': True} if runtime_unqualified else {}))
-    if result.get('status') == 'PASS' and runtime_unqualified and review_options is not None and ecc_source is not None:
+                 **({'runtime_unqualified': True} if runtime_unqualified else {}),
+                 **({'phase_options':phase_options,'ecc_source':ecc_source,'issue':phase_issue} if phase_options is not None else {}))
+    if result.get('status') == 'PASS' and runtime_unqualified and review_options is not None and ecc_source is not None and 'review_reports' not in result:
         from .v2_review_reports import reviews
         try:
             result['review_reports'] = reviews(source, out, result, lock, seccomp, scanner, scanner_sha,
@@ -204,19 +220,40 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')
-    return publish_draft(api, token, out, result, project, target, issue, authors)
+    return publish_draft(api, token, out, result, project, target, issue, authors,
+                         **({'resume_work':resume_work} if resume_work else {}))
+
+
+def verify_resume(api, project, target, iid, work, commit):
+    branch = work['branch']
+    branch_path(project,branch)
+    if not branch.startswith(f'opencode-v2/issue-{iid}-') or branch == target or work['head'] != commit or branch_commit(api,project,branch) != commit:
+        raise ValueError('resume-branch-changed')
+    mr_iid = work.get('mr_iid')
+    if mr_iid is not None:
+        if type(mr_iid) is not int or mr_iid <= 0:
+            raise ValueError('resume-mr-identity')
+        mr = api.request(project_path(project)+'/merge_requests/'+str(mr_iid))
+        if (mr.get('iid')!=mr_iid or mr.get('source_branch')!=branch or mr.get('target_branch')!=target
+                or mr.get('state')!='opened' or mr.get('sha')!=commit):
+            raise ValueError('resume-mr-changed')
 
 
 def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], project: str,
-                  target: str, issue: dict[str, Any], authors: tuple[str, ...]) -> dict[str, Any]:
+                  target: str, issue: dict[str, Any], authors: tuple[str, ...], *, resume_work: dict | None = None) -> dict[str, Any]:
     before, after = verified_candidate(out, result)
     if issue_snapshot(api, issue['project'], issue['iid'], authors) != issue:
         raise ValueError('real-publish-issue-changed')
-    if branch_commit(api, project, target) != before:
+    target_base = resume_work['target_commit'] if resume_work else before
+    if branch_commit(api, project, target) != target_base:
         raise ValueError('real-publish-target-moved')
-    branch = f'opencode-v2/issue-{issue["iid"]}-{after[:16]}'
-    if branch == target or branch_commit(api, project, branch, missing=True) is not None:
-        raise ValueError('real-publish-branch-exists')
+    if resume_work:
+        verify_resume(api,project,target,issue['iid'],resume_work,before)
+        branch = resume_work['branch']
+    else:
+        branch = f'opencode-v2/issue-{issue["iid"]}-{after[:16]}'
+        if branch == target or branch_commit(api, project, branch, missing=True) is not None:
+            raise ValueError('real-publish-branch-exists')
     intent = dict(project=project, target=target, branch=branch, before=before, after=after,
                   issue_project=issue['project'], iid=issue['iid'])
     # Durable intent forbids replay after a timeout/crash. Operator must inspect
@@ -224,9 +261,9 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
     durable(out / 'publication-intent.json', json.dumps(intent, sort_keys=True).encode())
     receipt: dict[str, Any] = dict(intent, status='FAIL', published=False, production_ready=False, stage='push')
     try:
-        push_new(out / 'candidate', api.base, project, branch, after, token)
+        push_new(out / 'candidate', api.base, project, branch, after, token, **({'expected':before} if resume_work else {}))
         receipt['stage'] = 'verify-branch'
-        if branch_commit(api, project, branch) != after or branch_commit(api, project, target) != before:
+        if branch_commit(api, project, branch) != after or branch_commit(api, project, target) != target_base:
             raise ValueError('real-publish-branch-mismatch')
         if issue_snapshot(api, issue['project'], issue['iid'], authors) != issue:
             raise ValueError('real-publish-issue-changed')
@@ -235,17 +272,20 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
                     description=(f'Pilot candidate. Tested commit: `{after}`. Human review required.\n\n'
                                  f'Closes {issue["project"]}#{issue["iid"]}'),
                     remove_source_branch=False, squash=False)
-        mr = api.request(project_path(project) + '/merge_requests', body)
-        iid = mr.get('iid') if isinstance(mr, dict) else None
+        if resume_work and resume_work.get('mr_iid') is not None:
+            iid = resume_work['mr_iid']
+        else:
+            mr = api.request(project_path(project) + '/merge_requests', body)
+            iid = mr.get('iid') if isinstance(mr, dict) else None
         if type(iid) is not int or iid <= 0:
             raise ValueError('real-publish-mr-identity')
         receipt.update(stage='verify-draft', mr_iid=iid)
         readback = api.request(project_path(project) + '/merge_requests/' + str(iid))
         if (not isinstance(readback, dict) or readback.get('iid') != iid or readback.get('source_branch') != branch
                 or readback.get('target_branch') != target or readback.get('sha') != after
-                or readback.get('state') != 'opened' or readback.get('draft') is not True
+                or readback.get('state') != 'opened' or (not (resume_work and resume_work.get('mr_iid')) and readback.get('draft') is not True)
                 or not valid_web_url(readback.get('web_url'), api.base)
-                or branch_commit(api, project, branch) != after or branch_commit(api, project, target) != before):
+                or branch_commit(api, project, branch) != after or branch_commit(api, project, target) != target_base):
             raise ValueError('real-publish-mr-mismatch')
         receipt.update(status='PASS', published=True, stage='verified', mr_url=readback['web_url'])
     except Exception as exc:
