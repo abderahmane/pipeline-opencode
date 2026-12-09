@@ -91,3 +91,22 @@ def test_all_13_model_defaults():
           'ECC_MODEL_COMMIT_MESSAGE','ECC_MODEL_BUILD_FIX','ACCEPTANCE_MODEL','DESIGN_REVIEW_MODEL',
           'DESIGN_REVIEW_MODEL_DESIGN','DESIGN_REVIEW_MODEL_REQUIREMENTS','DESIGN_REVIEW_MODEL_SECURITY')
     assert all(rows[k]=='opencode/big-pickle' for k in keys)
+
+
+def test_build_failure_logs_docker_output(tmp_path, capsys):
+    class FailedDocker:
+        def result(self, *args, **kwargs):
+            assert args[0] == 'build'
+            assert kwargs['merge_stderr'] is True
+            return 17, b'build step failed\nModuleNotFoundError: example\ninvalid byte: \xff\n::error::example'
+
+    with pytest.raises(ValueError, match='^derived-image-build-failed-gateway$'):
+        prep.build(FailedDocker(), tmp_path / 'gateway')
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        'Docker build [gateway] exit code: 17',
+        'Docker build [gateway] | build step failed',
+        'Docker build [gateway] | ModuleNotFoundError: example',
+        'Docker build [gateway] | invalid byte: \ufffd',
+        'Docker build [gateway] | ::error::example',
+    ]

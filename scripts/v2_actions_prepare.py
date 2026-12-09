@@ -120,10 +120,13 @@ def ecc_source(docker: Docker, image: str, out: Path) -> None:
 
 def build(docker: Docker, context: Path, *, network: str = 'none') -> str:
     iid = context.parent / (context.name + '.iid')
-    code, _ = docker.result('build', '--pull=false', '--platform=linux/amd64', '--network=' + network,
-                            '--iidfile', str(iid), str(context), timeout=1800, limit=4*1024**2,
-                            merge_stderr=True, truncate=True)
+    code, output = docker.result('build', '--pull=false', '--platform=linux/amd64', '--network=' + network,
+                                 '--iidfile', str(iid), str(context), timeout=1800, limit=4*1024**2,
+                                 merge_stderr=True, truncate=True)
     if code:
+        print(f'Docker build [{context.name}] exit code: {code}', flush=True)
+        for line in output.decode('utf-8', errors='replace').splitlines():
+            print(f'Docker build [{context.name}] | {line}', flush=True)
         raise ValueError('derived-image-build-failed-' + context.name)
     image = iid.read_text().strip()
     if not DIGEST.fullmatch(image) or image_id(docker, image) != image:
