@@ -85,3 +85,77 @@ def test_changed_source_invalidates_cell_cache(tmp_path, monkeypatch):
     assert not calls
     behavior.behavior_gate(tmp_path/'changed', *args, previous=initial, source_sha256='b'*64)
     assert len(calls) == len(behavior.MATRIX)
+
+
+def test_failed_agent_stream_captured_before_removal():
+    from threading import Event
+    from opencode_pipeline.v2_direct_sessions import agent_snapshot
+
+    release = Event()
+    calls = []
+    class Docker:
+        def result(self, *args, **kwargs):
+            if args[0] == 'start':
+                assert release.wait(5)
+                return 1, b'{"type":"error","error":{"name":"ProviderModelNotFoundError","message":"private-api-secret"}}'
+            assert args[-1] == '/tmp/r10-cli-exit'
+            return 0, b'1'
+        def command(self, *args, **kwargs):
+            assert args[-1] == '/tmp/r10-release'
+            calls.append('release')
+            release.set()
+            return b''
+        def remove(self, name):
+            assert release.is_set()
+            calls.append('remove')
+    volume = SimpleNamespace(name='test', docker=Docker(), create=lambda *a, **kw: None)
+    with pytest.raises(AgentExit) as raised:
+        agent_snapshot(volume, 'image', 'network', '{}', 'prompt', 'token', 10, ())
+    detail = failure_detail(raised.value)
+    assert calls == ['release', 'remove']
+    assert detail['exit_code'] == 1
+    assert detail['agent'] == {'output_received': True, 'categories': ['model-not-found']}
+    assert 'private-api-secret' not in json.dumps(detail)
+
+
+def test_catalog_and_inference_http_diagnostics_are_distinct(tmp_path):
+    from opencode_pipeline.v2_failure_detail import CatalogHTTPError, gateway_rows_diagnostic, safe_diagnostics
+    from opencode_pipeline.v2_budget import Budget, Limits, Routes
+    from opencode_pipeline.v2_gateway import Gateway
+    from opencode_pipeline.v2_ledger import Ledger
+    from tests.test_v2_gateway import request, Response, TOKEN
+    for n, refusal in enumerate((CatalogHTTPError(403), Response(429), ValueError('untrusted private-api-secret'))):
+        run = f'case{n}'
+        ledger = Ledger(tmp_path/f'{run}-ledger', run, 'tdd')
+        budget = Budget(tmp_path/f'{run}-budget', run, Limits(2, 60, 1))
+        def post(*args):
+            if isinstance(refusal, Exception):
+                raise refusal
+            return refusal, lambda: None
+        gateway = Gateway(budget, Routes(('main',), ('dev',), ('audit',)), token=TOKEN,
+                          upstream_key='private-api-secret', child_role='developer', post=post, ledger=ledger)
+        _, body = request(gateway)
+        b''.join(body)
+        detail = safe_diagnostics({'gateway': gateway_rows_diagnostic(ledger.rows())})['gateway']
+        assert detail['requests'] == detail['results'] == 1 and detail['successful'] == 0
+        if n == 0:
+            assert detail['http_statuses'] == []
+            assert detail['transport_errors'] == [{'reason':'direct-provider-catalog-unavailable','catalog_http_status':403}]
+        elif n == 1:
+            assert detail['http_statuses'] == [429] and detail['transport_errors'] == []
+        else:
+            assert detail['transport_errors'] == [{'reason':'transport-unclassified'}]
+        assert 'private-api-secret' not in json.dumps(detail)
+
+
+def test_actions_diagnostic_filter_removes_untrusted_fields():
+    from opencode_pipeline.v2_failure_detail import safe_diagnostics
+    value = {'reason':'agent-cli-exit','exit_code':1,'raw':'secret',
+             'agent':{'output_received':True,'categories':['model-not-found','secret',{}]},
+             'gateway':{'available':True,'requests':1,'http_statuses':[429, 'secret',True],
+                        'transport_errors':[{'reason':'direct-provider-price-unverified','raw':'secret'},
+                                            {'reason':'secret'}]}}
+    assert safe_diagnostics(value) == {'reason':'agent-cli-exit','exit_code':1,
+        'agent':{'output_received':True,'categories':['model-not-found']},
+        'gateway':{'available':True,'requests':1,'http_statuses':[429],
+                   'transport_errors':[{'reason':'direct-provider-price-unverified'}]}}

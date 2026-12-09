@@ -16,6 +16,7 @@ from .v2_direct_provider import GATEWAY_IP, PROXY_IP, PROXY_NAME, validate_confi
 from .v2_direct_sessions import agent_snapshot, independent_read
 from .v2_docker import Docker, DockerError, WorkVolume
 from .v2_gateway_run import TOKEN_LOAD
+from .v2_failure_detail import AgentExit, gateway_rows_diagnostic
 from .v2_image_lock import load_lock, load_runtime_manifest
 from .v2_output_guard import inspect_export, validate_archive
 from .v2_pilot_profile import edit_config
@@ -189,6 +190,12 @@ class RealGatewayRun:
         rows = json.loads(self.docker.command('exec', self.name, 'python3', '-c', READ, self.run, limit=2*1024**2))
         return ledger_proof(rows, self.model, self.calls)
 
+    def diagnostic(self) -> dict[str, Any]:
+        # Unlike evidence(), this also accepts failed/incomplete attempts.
+        rows = json.loads(self.docker.command('exec', self.name, 'python3', '-c', READ, self.run,
+                                             limit=2*1024**2, timeout=10))
+        return gateway_rows_diagnostic(rows)
+
     def close(self) -> None:
         if self.docker.result('inspect', self.name, timeout=10)[0] == 0:
             self.docker.remove(self.name)
@@ -259,7 +266,12 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
             journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())
             volume.remove_verified()
             return path
-        except BaseException:
+        except BaseException as exc:
+            if isinstance(exc, AgentExit) and gateway is not None:
+                try:
+                    exc.gateway_diagnostic = gateway.diagnostic()
+                except Exception:
+                    exc.gateway_diagnostic = {'available': False}
             failed(journal)
             raise
         finally:

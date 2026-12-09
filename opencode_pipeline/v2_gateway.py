@@ -19,6 +19,7 @@ import requests
 
 from .v2_budget import Budget, BudgetDenied, Routes, authorize
 from .v2_contract import parse_json
+from .v2_failure_detail import transport_diagnostic
 from .v2_ledger import Ledger, OutputWitness, digest, title_prompt_digest
 
 UPSTREAM = "http://omniroute:20128/v1/chat/completions"
@@ -202,10 +203,11 @@ class Gateway:
             try:
                 response, close_session = self.post({**body, "model": admission.model}, self.key,
                                                     admission.timeout_seconds)
-            except Exception:
+            except Exception as exc:
                 self.budget.finish(rid, "uncertain")
                 if self.ledger is not None:
-                    self.ledger.append(rid, "result", {"status": "uncertain"})
+                    self.ledger.append(rid, "result", {"status": "uncertain",
+                        "transport_diagnostic": transport_diagnostic(exc)})
                 yield from self._error(start, "502 Bad Gateway", "transport incertain; aucun replay")
                 return
             completed = False

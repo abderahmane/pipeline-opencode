@@ -26,7 +26,7 @@ INSTALL = '/opt/opencode-v2'
 BINARY = 'node_modules/@opencode/cli-linux-x64-musl/bin/opencode'
 LOCK = ROOT / 'docker/npm-tools-v2/package-lock.json'
 GATEWAY_SOURCES = (
-    ('opencode_pipeline', ('__init__.py', 'v2_budget.py', 'v2_contract.py', 'v2_gateway.py', 'v2_ledger.py', 'v2_confinement.py', 'v2_real_provider.py', 'v2_direct_provider.py', 'native_v2.py', 'ecc_v2.py', 'agent_permissions.py', 'env_flags.py', 'prompt_rules.py')),
+    ('opencode_pipeline', ('__init__.py', 'v2_budget.py', 'v2_contract.py', 'v2_gateway.py', 'v2_failure_detail.py', 'v2_ledger.py', 'v2_confinement.py', 'v2_real_provider.py', 'v2_direct_provider.py', 'native_v2.py', 'ecc_v2.py', 'agent_permissions.py', 'env_flags.py', 'prompt_rules.py')),
     ('scripts', ('v2_r10_gateway.py', 'v2_real_gateway.py', 'v2_r10_native_fixture.py', 'v2_wire_probe.py', 'v2_permission_probe.py')),
 )
 

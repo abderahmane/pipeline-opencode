@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from opencode_pipeline.config import _parse_repos
+from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
 from opencode_pipeline.v2_confinement import DIGEST, classify_name
@@ -541,6 +542,9 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['mr_url'] = publication['mr_url']
         if isinstance(result.get('error_type'), str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', result['error_type']):
             report['pipeline_error_type'] = result['error_type']
+        detail = safe_diagnostics(result.get('failure_detail'))
+        if detail:
+            report['pipeline_failure_detail'] = detail
         location = result.get('error_location')
         if isinstance(location, str) and re.fullmatch(r'(?:scripts|opencode_pipeline)/[A-Za-z0-9_/]+\.py:[1-9][0-9]{0,6}', location):
             report['pipeline_error_location'] = location

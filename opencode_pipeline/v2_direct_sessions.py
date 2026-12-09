@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .v2_docker import DockerError, WorkVolume
-from .v2_failure_detail import AgentExit, SessionIdentityError
+from .v2_failure_detail import AgentExit, SessionIdentityError, agent_output_diagnostic
 from .v2_ledger import digest
 from .v2_output_guard import (
     MAX_ARCHIVE,
@@ -184,13 +184,25 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     if not re.fullmatch(rb'(?:0|[1-9][0-9]{0,2})', result) or int(result) > 255:
                         raise ValueError('agent-exit-marker-invalid')
                     if result != b'0':
-                        raise AgentExit('agent-cli-exit', int(result))
+                        # The attached stream is still open until the launcher
+                        # receives release. Capture its bounded output before rm.
+                        exc = AgentExit('agent-cli-exit', int(result))
+                        try:
+                            docker.command('exec', name, 'touch', '/tmp/r10-release', timeout=5)
+                            _, raw = pending.result(timeout=max(1, min(10, deadline-time.monotonic())))
+                            exc.agent_diagnostic = agent_output_diagnostic(raw)
+                        except Exception:
+                            # Diagnostic collection must not replace the original failure.
+                            exc.agent_diagnostic = {'output_received': False}
+                        raise exc
                     break
                 time.sleep(.25)
             else:
                 if pending.done():
-                    early_code, _ = pending.result()
-                    raise AgentExit('agent-process-exit' if early_code else 'agent-release-missing', early_code)
+                    early_code, raw = pending.result()
+                    exc = AgentExit('agent-process-exit' if early_code else 'agent-release-missing', early_code)
+                    exc.agent_diagnostic = agent_output_diagnostic(raw)
+                    raise exc
                 raise subprocess.TimeoutExpired('agent-snapshot', timeout)
             # Copy twice after CLI exit; no state files are read from the live host.
             first = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)

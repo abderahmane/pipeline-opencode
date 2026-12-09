@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from .v2_failure_detail import CatalogHTTPError
+
 from .v2_budget import valid_id
 from .v2_contract import parse_json
 from .v2_confinement import DIGEST
@@ -99,7 +101,7 @@ def transport(config: dict[str, str], model: str):
             with session.get(base + '/models', headers=headers, stream=True,
                              allow_redirects=False, timeout=bounds) as r:
                 if r.status_code != 200:
-                    raise ValueError('direct-provider-catalog-unavailable')
+                    raise CatalogHTTPError(r.status_code)
                 raw = bytearray()
                 for chunk in r.iter_content(8192):
                     raw.extend(chunk)

@@ -243,3 +243,23 @@ def test_two_corrections_share_the_explicit_total_budget(tmp_path, monkeypatch):
     assert result['status'] == 'PASS' and result['autocorrection_attempts'] == 2
     assert seen == [(11,600), (10,600), (10,600)] and timeouts == [480]*3
     assert (out/'failed-candidate.tar').is_file() and (out/'failed-candidate-1.tar').is_file()
+
+
+def test_agent_failure_detail_reaches_real_flow(tmp_path, monkeypatch):
+    from opencode_pipeline.v2_failure_detail import AgentExit
+    source, oid, _ = setup(tmp_path, monkeypatch)
+    key = tmp_path/'key'; key.write_text('private-api-secret'); key.chmod(0o600)
+    out = tmp_path/'failure'
+    monkeypatch.setattr(flow, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(flow, 'Docker', lambda: SimpleNamespace())
+    def refuse(*args, **kwargs):
+        exc = AgentExit('agent-cli-exit', 1)
+        exc.gateway_diagnostic = {'available':True,'requests':1,'results':1,'successful':0,'http_statuses':[429]}
+        raise exc
+    monkeypatch.setattr(flow, 'produce', refuse)
+    result = flow.run(source, oid, out, 'modify app.py', ('app.py',), tmp_path/'lock', tmp_path/'seccomp',
+                      tmp_path/'scanner', 'a'*64, key_file=key, model='test', egress='net', authorized=True)
+    assert result['status'] == 'FAIL' and result['error_type'] == 'AgentExit'
+    assert result['failure_detail']['gateway']['http_statuses'] == [429]
+    assert result['failure_detail']['exit_code'] == 1
+    assert 'private-api-secret' not in (out/'real-flow.json').read_text()

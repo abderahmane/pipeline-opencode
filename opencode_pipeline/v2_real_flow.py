@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .v2_budget import Limits, valid_id
+from .v2_failure_detail import failure_detail, safe_diagnostics
 from .v2_docker import Docker
 from .v2_direct_provider import load_config, upstream_model
 from .v2_image_lock import load_lock, load_runtime_manifest
@@ -146,7 +147,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
             report['review_bundle'] = bundle.name
     except Exception as exc:
         # Never return provider errors, prompts or credential text in CLI logs.
-        report.update(status='FAIL', error_type=type(exc).__name__)
+        report.update(status='FAIL', error_type=type(exc).__name__,
+                      failure_detail=safe_diagnostics(failure_detail(exc)))
     finally:
         durable(out / 'real-flow.json', json.dumps(report, sort_keys=True).encode())
     return report
