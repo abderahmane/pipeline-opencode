@@ -231,20 +231,39 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
         gateway = None
         try:
             volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
-            gateway = RealGatewayRun(docker, images['gateway']['image_id'], rid, token, key, model, egress, seccomp,
-                                     tuple(sorted(baseline)), allowed, calls, seconds, direct=direct)
-            cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}, editable=allowed), sort_keys=True)
-            journal.transition('RUNNING')
+            from . import v2_native_provider as native_provider
+            native = native_provider.selected(direct, runtime_unqualified=runtime_unqualified)
             observed: dict[str, Any] | None = {} if native_ecc_hooks else None
-            code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], gateway.network,
-                                                    cfg, prompt, token, seconds, forbidden, ecc_observation=observed)
+            native_http: dict[str, Any] = {}
+            if native:
+                # Same internal bridge and allowlisted HTTPS proxy, no custom
+                # inference gateway. GitLab credentials never enter the agent.
+                direct_proxy(docker, egress, direct['proxy_image'])
+                full_model = direct['provider'] + '/' + model
+                cfg = native_provider.config(full_model, allowed, calls, seconds)
+                journal.transition('RUNNING')
+                code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], egress,
+                        cfg, prompt, key, seconds, forbidden, model=full_model, ecc_observation=observed,
+                        native_calls=calls, native_evidence=native_http)
+                direct_proxy(docker, egress, direct['proxy_image'])
+            else:
+                gateway = RealGatewayRun(docker, images['gateway']['image_id'], rid, token, key, model, egress, seccomp,
+                                         tuple(sorted(baseline)), allowed, calls, seconds, direct=direct)
+                cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}, editable=allowed), sort_keys=True)
+                journal.transition('RUNNING')
+                code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], gateway.network,
+                                                        cfg, prompt, token, seconds, forbidden, ecc_observation=observed)
             journal.transition('EXITED')
             if code:
                 raise ValueError('real-agent-exit')
             scan_output(output, scanner, scanner_sha, forbidden=forbidden)
-            ledger = gateway.evidence()
-            session = independent_read(volume, images['agent']['image_id'], cfg, snapshot, ledger,
-                                       scanner, scanner_sha, forbidden, real_prompt=prompt)
+            if native:
+                ledger = None
+                session = {'status': 'NATIVE_OBSERVED', 'independent_reader': False, 'http': native_http}
+            else:
+                ledger = gateway.evidence()
+                session = independent_read(volume, images['agent']['image_id'], cfg, snapshot, ledger,
+                                           scanner, scanner_sha, forbidden, real_prompt=prompt)
             journal.transition('EXPORTING')
             exported = volume.export()
             guard = inspect_export(exported, baseline, baseline_modes=modes)
@@ -256,10 +275,11 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
             path = journal.root / 'candidate.tar'
             evidence = dict(scope='REAL_EDIT_ONLY_PILOT', production_ready=False, image=images['agent']['image_id'],
                             lock=lock['content_key'], ledger=ledger, session=session, guard=guard,
+                            provider_transport='native-opencode' if native else 'gateway',
                             export_sha256=hashlib.sha256(exported).hexdigest())
             if observed is not None:
                 from .v2_ecc_hooks import reconcile
-                evidence['ecc_native_hooks'] = reconcile(observed, ledger)
+                evidence['ecc_native_hooks'] = observed if native else reconcile(observed, ledger)
             durable(path, exported)
             proof = json.dumps(evidence, sort_keys=True).encode()
             durable(journal.root / 'evidence.json', proof)

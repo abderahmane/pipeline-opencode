@@ -528,6 +528,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         require(isinstance(result, dict), 'real-v2-invalid-result')
         report['published'] = result.get('published') is True
         report['native_ecc_hooks_requested'] = result.get('native_ecc_hooks_requested') is True
+        if result.get('provider_transport') in ('native-opencode', 'gateway'):
+            report['provider_transport'] = result['provider_transport']
         if type(result.get('test_exit')) is int:
             report['test_exit'] = result['test_exit']
         if type(result.get('prior_suite_required')) is bool:

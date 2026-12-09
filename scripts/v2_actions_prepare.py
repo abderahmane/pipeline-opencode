@@ -308,8 +308,13 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     shutil.copyfile(OLD / 'seccomp.json', out / 'seccomp.json')
     work = out / 'build-contexts'
     work.mkdir()
-    stage('build-gateway')
-    images['gateway'] = gateway(docker, refs['gateway'], work / 'gateway')
+    from opencode_pipeline.v2_native_provider import selected as native_selected
+    native = native_selected(config, runtime_unqualified=not qualification)
+    if native:
+        stage('native-opencode-client')
+    else:
+        stage('build-gateway')
+        images['gateway'] = gateway(docker, refs['gateway'], work / 'gateway')
     # The historical test image is only Python. Install a Node toolchain in a
     # separate derived role, never in the agent or a target repository.
     if profile in ('node', 'node-native', 'angular'):
@@ -335,7 +340,12 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     proxy = work / 'proxy'
     proxy.mkdir()
     shutil.copyfile(DIRECT / 'squid.conf', proxy / 'squid.conf')
-    (proxy / 'allowlist.txt').write_text(urlsplit(config['base_url']).hostname + '\n')
+    hosts = [urlsplit(config['base_url']).hostname]
+    # The native client obtains its public model definitions from models.dev.
+    # Only its official catalogue is added; the proxy still denies all other hosts.
+    if native:
+        hosts.append('models.dev')
+    (proxy / 'allowlist.txt').write_text('\n'.join(hosts) + '\n')
     for p in (proxy / 'squid.conf', proxy / 'allowlist.txt'):
         p.chmod(0o644)
     # Reuse exact reviewed helper layers; signed Alpine packages are installed

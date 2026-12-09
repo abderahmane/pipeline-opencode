@@ -44,6 +44,18 @@ printf '%s' "$rc" > /tmp/r10-cli-exit
 while [ ! -f /tmp/r10-release ]; do sleep 1; done
 exit "$rc"
 '''
+# A metadata-only native invocation verifies that the trusted plugin is loaded
+# before starting any task. Its request hook refuses inference in preflight.
+NATIVE_WAIT = WAIT.replace('/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"\nrc=$?', r'''PIPELINE_NATIVE_PREFLIGHT=1 /usr/local/bin/opencode api --standalone GET /api/model >/dev/null 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qx '{"event":"setup"}' /tmp/r1221-native-http.jsonl; then
+    rm -f /tmp/r1221-native-http.jsonl /tmp/r107-ecc-events.jsonl
+    /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"
+    rc=$?
+else
+    printf '%s\n' native-guard-setup >&2
+    rc=70
+fi''')
 READ_STORE = r'''set -eu
 mkdir -p /home/agent/data /home/agent/state
 [ ! -d /work/data ] || cp -R /work/data/. /home/agent/data/
@@ -154,8 +166,11 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None) -> tuple[int, bytes, bytes]:
-    if (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None) -> tuple[int, bytes, bytes]:
+    native = native_calls is not None
+    if native and (agent != 'pipeline-edit' or not model.startswith('opencode/') or native_evidence is None):
+        raise ValueError('agent-profile-not-allowed')
+    if not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
     if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
         raise ValueError('agent-container-role')
@@ -167,9 +182,26 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             raise ValueError('ecc-hook-agent-profile')
         cfg = configure(cfg)
         launcher = 'set -eu\n' + stage() + launcher
-    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model], stdin=True)
+    if native:
+        from . import v2_native_provider as provider
+        # Register ECC first, then the native guard; keep both trusted packages.
+        cfg = provider.configure(cfg)
+        launcher = 'set -eu\n' + (stage() if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + NATIVE_WAIT
+    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model], stdin=True, **({'native_ip': True} if native else {}))
     docker = volume.docker
     deadline = time.monotonic() + timeout
+    def collect_native(require_success: bool = False):
+        if not native:
+            return {}
+        try:
+            raw = docker.command('exec', name, 'cat', provider.EVENTS, limit=2*1024**2, timeout=10)
+            if any(v and v in raw for v in forbidden):
+                raise ValueError('native-guard-evidence')
+            return provider.diagnostic(raw, calls=native_calls, require_success=require_success)
+        except Exception:
+            if require_success:
+                raise
+            return {'available': False}
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(docker.result, 'start', '-ai', name, data=token.encode()+b'\n', timeout=timeout, limit=8*1024**2, merge_stderr=True)
         try:
@@ -187,6 +219,8 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                         # The attached stream is still open until the launcher
                         # receives release. Capture its bounded output before rm.
                         exc = AgentExit('agent-cli-exit', int(result))
+                        if native:
+                            exc.gateway_diagnostic = collect_native()
                         try:
                             docker.command('exec', name, 'touch', '/tmp/r10-release', timeout=5)
                             _, raw = pending.result(timeout=max(1, min(10, deadline-time.monotonic())))
@@ -204,19 +238,37 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     exc.agent_diagnostic = agent_output_diagnostic(raw)
                     raise exc
                 raise subprocess.TimeoutExpired('agent-snapshot', timeout)
-            # Copy twice after CLI exit; no state files are read from the live host.
-            first = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)
-            second = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)
-            first, second = normalize_snapshot(first, forbidden), normalize_snapshot(second, forbidden)
-            if first != second:
-                raise ValueError('snapshot-mutated')
+            # Native operation uses real HTTP observations, ECC hooks and the
+            # export/test guard, not the synthetic gateway/session reconciliation.
+            if native:
+                try:
+                    native_evidence.update(collect_native(require_success=True))
+                except Exception:
+                    exc = AgentExit('native-guard-evidence', 0)
+                    exc.gateway_diagnostic = collect_native()
+                    raise exc
+                first = b''
+            else:
+                first = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)
+                second = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)
+                first, second = normalize_snapshot(first, forbidden), normalize_snapshot(second, forbidden)
+                if first != second:
+                    raise ValueError('snapshot-mutated')
             if ecc_observation is not None:
                 from .v2_ecc_hooks import EVENTS, observe
                 one = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
                 two = docker.command('exec', name, 'cat', EVENTS, limit=65536, timeout=10)
                 if one != two or any(v and v in one for v in forbidden):
                     raise ValueError('ecc-hook-evidence-mutated')
-                ecc_observation.update(observe(one))
+                if native:
+                    # Native tools can fail and recover without invalidating a
+                    # successful actual test run. Keep an honest hook status.
+                    try:
+                        ecc_observation.update(observe(one))
+                    except ValueError:
+                        ecc_observation.update(status='OBSERVED_INCOMPLETE', events_sha256=hashlib.sha256(one).hexdigest())
+                else:
+                    ecc_observation.update(observe(one))
             docker.command('exec', name, 'touch', '/tmp/r10-release')
             rc, raw = pending.result(timeout=max(1, deadline-time.monotonic()))
             if docker.stopped(name) != rc or rc:

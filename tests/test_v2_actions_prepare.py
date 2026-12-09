@@ -249,13 +249,14 @@ def test_runtime_preparation_does_not_qualify_or_generate_proof(monkeypatch, tmp
     monkeypatch.setattr(prep, 'restore_pinned', lambda *_: {r: 'sha256:' + str(i)*64 for i, r in enumerate((*prep.ROLES, 'ecc'), 1)})
     monkeypatch.setattr(prep, 'copy_scanner', lambda d, i, p, h: p.write_bytes(b'test scanner'))
     monkeypatch.setattr(prep, 'ecc_source', lambda d, i, p: p.write_bytes(b'test ecc'))
-    monkeypatch.setattr(prep, 'gateway', lambda *args: 'sha256:'+'6'*64)
+    monkeypatch.setattr(prep, 'gateway', forbid)
     monkeypatch.setattr(prep, 'build', lambda d, ctx, **kw: 'sha256:' + ('7' if ctx.name == 'test' else '8')*64)
     out = tmp_path / 'resources'
     phases = []
     result = prep.prepare(out, 'node', 'opencode', 'https://opencode.ai/inference/openai/v1', phases.append, qualification=False)
     assert result['qualification'] == 'NOT_PERFORMED'
-    assert phases == ['restore-pinned-images', 'extract-pinned-scanner-and-ecc', 'build-gateway', 'build-node-test-toolchain', 'build-proxy', 'runtime-resources-prepared']
+    assert phases == ['restore-pinned-images', 'extract-pinned-scanner-and-ecc', 'native-opencode-client', 'build-node-test-toolchain', 'build-proxy', 'runtime-resources-prepared']
+    assert (out/'build-contexts/proxy/allowlist.txt').read_text() == 'opencode.ai\nmodels.dev\n'
     assert not (out/'ecc-joint-evidence.zip').exists()
     assert not (out/'test-image.json').exists()
     monkeypatch.setattr('opencode_pipeline.v2_image_lock.scanner_identity', lambda *_: None)
