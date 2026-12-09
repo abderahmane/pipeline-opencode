@@ -167,3 +167,24 @@ def test_real_runtime_refuses_repo_opencode_config(tmp_path):
     with pytest.raises(ValueError, match='runtime-config'):
         produce(raw, 'task', tmp_path, ('app.py',), tmp_path/'lock', tmp_path/'seccomp', tmp_path/'scanner', 'a'*64,
                 key='dummy-key', model='chosen', egress='network', calls=2, seconds=60)
+
+
+def test_nonlegacy_toolchain_probe_blocks_before_provider(tmp_path, monkeypatch):
+    from opencode_pipeline import v2_real_flow as flow
+    source, oid, _ = setup(tmp_path, monkeypatch)
+    key = tmp_path / 'keyfile'
+    key.write_text('private-key-test')
+    key.chmod(0o600)
+    out = tmp_path / 'probe-run'
+    monkeypatch.setattr(flow, 'load_lock', lambda *a: {'images': {}})
+    monkeypatch.setattr(flow, 'Docker', lambda: object())
+    monkeypatch.setattr(flow, 'produce', lambda *a, **k: pytest.fail('provider called before toolchain admission'))
+    def probe(repo, profile, timeout, **kwargs):
+        assert repo == out / 'candidate' and profile == 'python-pytest' and kwargs['probe_only'] is True
+        return SimpleNamespace(exit_code=125)
+    monkeypatch.setattr(flow, 'run_tests_v2', probe)
+    result = flow.run(source, oid, out, 'modify app.py', ('app.py',), tmp_path/'lock', tmp_path/'seccomp',
+                      tmp_path/'scanner', 'a'*64, key_file=key, model='test', egress='net', authorized=True,
+                      test_profile='python-pytest')
+    assert result['status'] == 'BLOCKED' and result['provider_called'] is False
+    assert result['reason'] == 'v2-test-toolchain-unavailable-or-unqualified'

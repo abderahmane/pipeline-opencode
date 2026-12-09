@@ -1,8 +1,9 @@
-"""Isolated test execution; offline pre-approved Python bundles only."""
+"""Isolated test execution; offline pre-approved test profiles only."""
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import subprocess
 import tarfile
 from pathlib import Path
@@ -13,8 +14,29 @@ from .v2_docker import Docker, WorkVolume
 from .v2_run_state import STATES, RunJournal
 from .v2_staging import scan_archive
 from .v2_worktree_guard import pack_tree
+from .v2_test_profiles import PROFILES, LAUNCHER, plan
+from .v2_new_files import without_new_tests
+from .v2_output_guard import validate_archive, manifest
 
 PYTHON_TEST = "import sys,unittest; sys.path[:0]=['/work','/deps']; suite=unittest.defaultTestLoader.discover('/work/tests'); sys.exit(125 if not suite.countTestCases() else int(not unittest.TextTestRunner().run(suite).wasSuccessful()))"
+# Verify discovery of at least one test case in each newly admitted unittest file.
+# Test implementations remain untrusted; this is discovery evidence, not a review.
+PYTHON_TEST_NEW = r"""import json,sys,unittest
+from pathlib import Path
+sys.path[:0]=['/work','/deps']
+suite=unittest.defaultTestLoader.discover('/work/tests')
+def cases(node):
+ if isinstance(node,unittest.TestSuite):
+  for child in node: yield from cases(child)
+ else: yield node
+found=set()
+for case in cases(suite):
+ module=sys.modules.get(case.__class__.__module__)
+ name=getattr(module,'__file__',None)
+ if name: found.add(str(Path(name).resolve()))
+if not set(json.loads(sys.argv[1])) <= found or not suite.countTestCases(): sys.exit(125)
+sys.exit(int(not unittest.TextTestRunner().run(suite).wasSuccessful()))
+"""
 MAX_LOG = 256 * 1024
 TEST_CODE = "from pathlib import Path; import sys; sys.exit(0 if Path('/work/canary.txt').read_text() == 'green' else 1)"
 
@@ -43,17 +65,31 @@ def failed(journal: RunJournal) -> None:
 
 def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker: Docker,
                  images: dict[str, Any], seccomp: Path, scanner: Path, scanner_sha: str,
-                 journal: RunJournal, dependencies: WorkVolume | None = None) -> CmdResult:
-    if repo_type not in ('r10-synthetic', 'python-unittest') or not 0 < timeout <= 300 or (repo_type == 'r10-synthetic' and dependencies is not None):
+                 journal: RunJournal, dependencies: WorkVolume | None = None,
+                 probe_only: bool = False, planned_new: tuple[str, ...] = (),
+                 omit_new_tests: tuple[str, ...] = (), required_new_tests: tuple[str, ...] = ()) -> CmdResult:
+    if repo_type not in PROFILES | {'r10-synthetic'} or not 0 < timeout <= 300 or (repo_type == 'r10-synthetic' and dependencies is not None):
         return CmdResult(125, '', 'unsupported-test-profile')
     try:
         raw, before = pack_tree(repo_dir, exclude_generated=True)
+        if planned_new and not probe_only:
+            raise ValueError('planned-files-probe-only')
+        if omit_new_tests:
+            raw = without_new_tests(raw, omit_new_tests)
         if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
             raise ValueError('test-staging-scan')
+        commands = () if repo_type in ('r10-synthetic', 'python-unittest') else plan(repo_type, set(manifest(validate_archive(raw))) | set(planned_new))
+        if probe_only and not commands:
+            raise ValueError('unsupported-test-probe')
+        argv = (['-I', '-c', TEST_CODE if repo_type == 'r10-synthetic' else PYTHON_TEST]
+                if not commands else ['-I', '-c', LAUNCHER, json.dumps(commands),
+                                      'probe' if probe_only else 'test', repo_type])
+        if required_new_tests and repo_type == 'python-unittest':
+            argv = ['-I', '-c', PYTHON_TEST_NEW, json.dumps(['/work/' + p for p in required_new_tests])]
         volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
         journal.transition('RUNNING')
         code, output = volume.run('test', images['test']['image_id'], 'test', 'none', 'python3',
-                                  ['-I', '-c', TEST_CODE if repo_type == 'r10-synthetic' else PYTHON_TEST],
+                                  argv,
                                   timeout=timeout, limit=MAX_LOG, merge_stderr=True,
                                   dependencies=dependencies, truncate=True)
         journal.transition('EXITED')

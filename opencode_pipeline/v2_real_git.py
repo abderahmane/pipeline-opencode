@@ -19,12 +19,14 @@ from .v2_apply import apply_verified
 from .v2_confinement import classify_name
 from .v2_docker import Docker, bounded
 from .v2_image_lock import load_lock
-from .v2_output_guard import MAX_ARCHIVE, inspect_export
+from .v2_output_guard import MAX_ARCHIVE, inspect_export, validate_archive
 from .v2_progress import ProgressCallback, emit
 from .v2_recovery import durable
 from .v2_run_state import RunJournal
 from .v2_staging import scan_archive
 from .v2_test_sandbox import run_tests_v2
+from .v2_test_profiles import PROFILES, plan, protected_edit, validate_profile_scope
+from .v2_new_files import validate_new_paths, is_test_addition, PLACEHOLDER, PLACEHOLDER_SHA, EMPTY_SHA
 from .v2_worktree_guard import pack_tree
 
 MAX_DIAGNOSTICS_BYTES = 6 * 1024
@@ -123,7 +125,8 @@ def prepare(source: Path, commit: str, out: Path, scanner: Path, scanner_sha: st
 def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
             scanner: Path, scanner_sha: str, *, timeout: int = 120,
             fix: Callable[[Path, str], Path] | None = None,
-            progress: ProgressCallback | None = None) -> dict[str, Any]:
+            progress: ProgressCallback | None = None,
+            test_profile: str = 'python-unittest', new_files: tuple[str, ...] = ()) -> dict[str, Any]:
     """One initial export and at most one correction, no commit on failed tests.
 
     A trusted host producer may supply a second full archive on a genuine test
@@ -141,11 +144,31 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             git(repo, 'rev-parse', 'HEAD').decode().strip() != row['commit'] or
             git(repo, 'status', '--porcelain', '-z') or git(repo, 'remote')):
         raise ValueError('real-git-baseline-changed')
-    if not set(allowed) <= set(base['manifest']):
+    if test_profile not in PROFILES:
+        raise ValueError('unsupported-test-profile')
+    existing = set(base['manifest'])
+    validate_new_paths(new_files, existing)
+    validate_profile_scope(test_profile, allowed)
+    new = set(new_files)
+    if test_profile != 'python-unittest' or new:
+        plan(test_profile, existing | new)
+    if not new <= set(allowed) or not set(allowed) <= existing | new or any(protected_edit(p) for p in allowed if p not in new):
         raise ValueError('real-git-change-scope')
+    expected_modes = base['modes'] | {p: 0o644 for p in new}
+    # Test additions cannot suppress the original tests: run the original
+    # inventory independently, if one existed, then the combined suite.
+    new_tests = tuple(p for p in new_files if is_test_addition(p))
+    prior_suite = False
+    if new_tests:
+        try:
+            plan(test_profile, existing)
+            prior_suite = True
+        except ValueError:
+            pass  # first test addition; report the missing prior suite explicitly
     report: dict[str, Any] = {'status': 'FAIL', 'test_exit': None, 'changed': [],
               'commit_before': row['commit'], 'commit_after': None, 'production_ready': False,
-              'published': False, 'autocorrection_attempts': 0, 'attempts': []}
+              'published': False, 'autocorrection_attempts': 0, 'attempts': [],
+              'new_files': list(new_files), 'prior_suite_required': prior_suite}
     previous = base
     try:
         for attempt in range(2 if fix is not None else 1):
@@ -158,8 +181,12 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             changed = cast(list[str], guard.get('changed', []))
             manifest = cast(dict[str, str], guard.get('manifest', {}))
             if (guard.get('ok') is not True or guard.get('removed') or not guard.get('changed')
-                    or not set(changed) <= set(allowed) or guard.get('modes') != base['modes']):
+                    or not set(changed) <= set(allowed) or guard.get('modes') != expected_modes
+                    or any(manifest.get(p) in (None, PLACEHOLDER_SHA, EMPTY_SHA) for p in new)):
                 raise ValueError('real-git-change-scope')
+            if new and any(e.name in new and (e.data is None or not e.data.strip() or PLACEHOLDER.strip() in e.data)
+                           for e in validate_archive(raw)):
+                raise ValueError('real-git-unfilled-new-file')
             if attempt and guard['manifest'] == previous['manifest']:
                 raise ValueError('real-git-unchanged-correction')
             if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
@@ -176,10 +203,20 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             apply_verified(repo, raw, previous)
             _, previous = pack_tree(repo, exclude_generated=True)
             emit(progress, 'TESTS' if attempt == 0 else 'RETEST')
-            rid = secrets.token_hex(12)
-            with RunJournal(out / rid, rid) as journal:
-                result = run_tests_v2(repo, 'python-unittest', timeout, docker=docker, images=lock['images'],
-                                      seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal)
+            def test_attempt(*, original_only: bool = False):
+                rid = secrets.token_hex(12)
+                with RunJournal(out / rid, rid) as journal:
+                    return run_tests_v2(repo, test_profile, timeout, docker=docker, images=lock['images'],
+                                        seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal,
+                                        **({'omit_new_tests': new_tests} if original_only else
+                                           {'required_new_tests': new_tests} if new_tests else {}))
+            if prior_suite:
+                result = test_attempt(original_only=True)
+                report.setdefault('prior_suite_exits', []).append(result.exit_code)
+                if result.exit_code == 0:
+                    result = test_attempt()
+            else:
+                result = test_attempt()
             _, final = pack_tree(repo, exclude_generated=True)
             if final != previous or final['manifest'] != guard['manifest'] or final['modes'] != guard['modes']:
                 raise ValueError('real-git-candidate-changed')

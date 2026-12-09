@@ -35,4 +35,7 @@ jobs:
             tests/test_v2_real_flow.py \
             tests/test_v2_real_git.py \
             tests/test_v2_real_provider.py \
-            tests/test_v2_real_publish.py
+            tests/test_v2_real_publish.py \
+            tests/test_v2_actions.py \
+            tests/test_v2_test_profiles.py \
+            tests/test_v2_new_files.py

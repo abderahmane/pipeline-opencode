@@ -66,6 +66,7 @@ def test_publishes_only_exact_verified_commit(qualified):
     assert forge.refs['main'] == result['commit_before']
     assert forge.refs[forge.branch] == result['commit_after']
     assert forge.posts[0]['title'].startswith('Draft: ')
+    assert 'Closes team/tasks#7' in forge.posts[0]['description']
     assert real.git(source, 'rev-parse', 'HEAD').decode().strip() == result['commit_before']
     assert json.loads((out/'publication.json').read_text()) == row['publication']
     assert 'dummy-secret' not in (out/'publication.json').read_text()

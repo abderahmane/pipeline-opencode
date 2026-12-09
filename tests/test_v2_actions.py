@@ -28,7 +28,6 @@ def test_configured_issue_project(tasks):
     ({'labels': ['repo::app']}, 'issue-status-todo-required'),
     ({'labels': ['status::todo', 'repo::unknown']}, 'issue-single-configured-repo-required'),
     ({'labels': ['status::todo', 'repo::app', 'repo::site']}, 'issue-single-configured-repo-required'),
-    ({'labels': ['status::todo', 'repo::site']}, 'v2-only-python-unittest-supported'),
 ])
 def test_issue_refusals(patch, reason):
     with pytest.raises(ValueError, match=reason):
@@ -36,6 +35,7 @@ def test_issue_refusals(patch, reason):
 
 
 def test_repo_selection():
+    assert a.select_issue(ROW | {'labels': ['status::todo', 'repo::site']}, a.settings(BASE), 10) == ('site', 'example/site', 'main')
     assert a.select_issue(ROW, a.settings(BASE), 10) == ('app', 'example/app', 'main')
 
 
@@ -150,6 +150,9 @@ def test_live_invokes_real_ecc_cli_with_private_keys(monkeypatch, tmp_path):
         assert args[1:4] == ['-m', 'scripts.v2_operator', 'ecc-issue-run']
         assert '--authorize-real-provider' in args and '--authorize-draft-publication' in args
         assert args[args.index('--model') + 1] == 'opencode/big-pickle'
+        assert args[args.index('--test-profile') + 1] == 'python-unittest'
+        assert args[args.index('--new-file') + 1] == 'tests/test_added.py'
+        assert args.count('--allow') == 2
         assert args[args.index('--project') + 1] == 'example/app'
         for flag, secret in (('--key-file', 'oc-key-secret'), ('--gitlab-key-file', 'gl-key-secret')):
             p = Path(args[args.index(flag) + 1])
@@ -160,6 +163,79 @@ def test_live_invokes_real_ecc_cli_with_private_keys(monkeypatch, tmp_path):
     monkeypatch.setattr(a.subprocess, 'run', execute)
     result = {}
     a.run(BASE | {'DRY_RUN_INPUT': 'false', 'PUBLISH_INPUT': 'true',
-                  'V2_ECC_EVIDENCE_SHA256': a.sha(res / 'ecc-joint-evidence.zip')}, tmp_path, result,
+                  'V2_ECC_EVIDENCE_SHA256': a.sha(res / 'ecc-joint-evidence.zip'),
+                  'NEW_INPUT': 'tests/test_added.py'}, tmp_path, result,
           'gl-key-secret', 'oc-key-secret')
     assert len(called) == 1 and result['status'] == 'PASS' and result['published'] is True
+
+
+def test_selected_repo_uses_its_own_test_profile(monkeypatch, tmp_path):
+    class API(FakeAPI):
+        def request(self, path, **kwargs):
+            result = super().request(path, **kwargs)
+            if '/issues/' in path:
+                return result | {'labels': ['status::todo', 'repo::site']}
+            return result
+    monkeypatch.setattr(a, 'GitLab', API)
+    monkeypatch.setattr(a, 'clone_pinned', lambda *args: None)
+    monkeypatch.setattr(a, 'inventory', lambda *args: {'app.js': 0o644, 'app.test.js': 0o644})
+    report = {}
+    a.run(BASE | {'ALLOW_INPUT': 'app.js', 'V2_TEST_PROFILES': '{"site":"node-native"}'}, tmp_path, report, 'token', '')
+    assert report['project'] == 'example/site' and report['test_profile'] == 'node-native'
+    assert report['status'] == 'PASS' and report['provider_called'] is False
+
+
+def test_batch_stops_before_retry_or_next_issue(monkeypatch, tmp_path):
+    monkeypatch.setattr(a, 'GitLab', FakeAPI)
+    monkeypatch.setattr(a, 'eligible_issues', lambda *args: [10, 11, 12])
+    calls = []
+    def run(env, temp, row, *_):
+        calls.append((env['ISSUE_INPUT'], temp.name))
+        if env['ISSUE_INPUT'] == '11':
+            raise ValueError('qualified-v2-resources-missing')
+        row.update(status='PASS', published=True)
+    monkeypatch.setattr(a, 'run', run)
+    report = {}
+    a.dispatch(BASE | {'BATCH_INPUT': 'true', 'BATCH_LIMIT_INPUT': '3', 'ISSUE_INPUT': '', 'ALLOW_INPUT': ''},
+               tmp_path, report, 'token', 'key')
+    assert calls == [('10', 'issue-10'), ('11', 'issue-11')]
+    assert report['status'] == 'BLOCKED' and report['published'] and report['remaining_issues'] == [12]
+
+
+@pytest.mark.parametrize('updates,reason', [({'ISSUE_INPUT': '10'}, 'batch-incompatible-inputs'),
+    ({'SONDE_INPUT': 'true'}, 'batch-incompatible-inputs'), ({'ALLOW_INPUT': 'x'}, 'batch-requires-per-project-allowlist'),
+    ({'BATCH_LIMIT_INPUT': '4'}, 'batch-limit-1-to-3-required')])
+def test_batch_refuses_ambiguous_dispatch(tmp_path, updates, reason):
+    with pytest.raises(ValueError, match=reason):
+        a.dispatch(BASE | {'BATCH_INPUT': 'true', 'ISSUE_INPUT': '', 'ALLOW_INPUT': ''} | updates, tmp_path, {}, 'token', 'key')
+
+
+class FeedbackAPI(FakeAPI):
+    def __init__(self, fail=False, changed=False):
+        self.row = ROW.copy()
+        self.calls = []
+        self.fail, self.changed = fail, changed
+        if changed:
+            self.row['description'] = 'changed'
+    def request(self, path, body=None, **kwargs):
+        if body is None:
+            return self.row.copy()
+        self.calls.append((path, body, kwargs))
+        if self.fail:
+            raise ValueError('uncertain')
+        if kwargs.get('method') == 'PUT':
+            self.row['labels'] = ['status::to_test', 'repo::app']
+        return self.row.copy()
+
+
+@pytest.mark.parametrize('fail,changed,expected,count', [(False,False,'PASS',2), (True,False,'FAILED_OR_UNCERTAIN',1),
+                                                            (False,True,'ISSUE_CHANGED',0)])
+def test_feedback_only_for_unchanged_issue_no_replay(fail, changed, expected, count):
+    cfg = a.settings(BASE)
+    before = a.issue_snapshot(FeedbackAPI(), cfg['tasks'], 10, cfg['authors'])
+    api = FeedbackAPI(fail, changed)
+    status = a.published_feedback(api, cfg, 10, before, 'https://gitlab.com/example/app/-/merge_requests/1')
+    assert status == expected and len(api.calls) == count
+    if count:
+        assert api.calls[0][1] == {'add_labels': 'status::to_test', 'remove_labels': 'status::todo'}
+        assert api.calls[0][2]['method'] == 'PUT'

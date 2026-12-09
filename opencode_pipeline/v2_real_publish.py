@@ -36,11 +36,15 @@ class GitLab:
         self._token = token
         self._opener = build_opener(ProxyHandler({}), NoRedirect())
 
-    def request(self, path: str, body: dict | None = None, *, missing: bool = False) -> Any:
+    def request(self, path: str, body: dict | None = None, *, missing: bool = False,
+                method: str | None = None) -> Any:
+        method = method or ('GET' if body is None else 'POST')
+        if method not in ('GET', 'POST', 'PUT') or (method == 'GET') != (body is None):
+            raise ValueError('real-gitlab-method')
         req = Request(self.base + '/api/v4/' + path,
                       data=None if body is None else json.dumps(body).encode(),
                       headers={'PRIVATE-TOKEN': self._token, 'Content-Type': 'application/json'},
-                      method='GET' if body is None else 'POST')
+                      method=method)
         try:
             with self._opener.open(req, timeout=25) as response:
                 raw = response.read(1024 * 1024 + 1)
@@ -157,7 +161,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               max_calls: int = 12, seconds: int = 180, test_timeout: int = 120,
               ecc_guidance: dict[str, str] | None = None,
               progress: ProgressCallback | None = None,
-              ecc_native_proof: Path | None = None, provider_config: Path | None = None) -> dict[str, Any]:
+              ecc_native_proof: Path | None = None, provider_config: Path | None = None,
+              test_profile: str = 'python-unittest', new_files: tuple[str, ...] = ()) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -184,7 +189,7 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
-                 ecc_native_proof=ecc_native_proof, provider_config=provider_config)
+                 ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files)
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')
@@ -216,7 +221,8 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
             raise ValueError('real-publish-issue-changed')
         receipt['stage'] = 'create-draft'
         body = dict(source_branch=branch, target_branch=target, title=f'Draft: OpenCode V2 issue {issue["iid"]}',
-                    description=f'Pilot candidate for {issue["project"]}#{issue["iid"]}. Tested commit: `{after}`. Human review required.',
+                    description=(f'Pilot candidate. Tested commit: `{after}`. Human review required.\n\n'
+                                 f'Closes {issue["project"]}#{issue["iid"]}'),
                     remove_source_branch=False, squash=False)
         mr = api.request(project_path(project) + '/merge_requests', body)
         iid = mr.get('iid') if isinstance(mr, dict) else None

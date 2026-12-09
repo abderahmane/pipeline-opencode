@@ -18,6 +18,9 @@ from opencode_pipeline.config import _parse_repos
 from opencode_pipeline.gitlab_client import _extract_section, issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
 from opencode_pipeline.v2_confinement import classify_name
+from opencode_pipeline.v2_test_profiles import select_profile, plan, protected_edit, validate_profile_scope
+from opencode_pipeline.v2_progress import snapshot as progress_snapshot
+from opencode_pipeline.v2_new_files import validate_new_paths
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
 from opencode_pipeline.v2_real_git import git, inventory
@@ -72,7 +75,7 @@ def select_issue(row: dict, cfg: dict, iid: int) -> tuple[str, str, str]:
     names = csv(task['Repo'])
     require(len(names) == 1 and names[0] in cfg['repos'], 'issue-single-configured-repo-required')
     repo = cfg['repos'][names[0]]
-    require(repo.type == 'python', 'v2-only-python-unittest-supported')
+    select_profile(repo.type)
     branch = repo.branch or cfg['branch']
     # This pilot admits one explicitly configured target; never a branch from an issue.
     require(not task.get('StartBranch') or task['StartBranch'] == branch, 'issue-start-branch-not-authorized')
@@ -81,7 +84,7 @@ def select_issue(row: dict, cfg: dict, iid: int) -> tuple[str, str, str]:
     return repo.name, project, branch
 
 
-def allowed_paths(env: dict[str, str], name: str) -> tuple[str, ...]:
+def allowed_paths(env: dict[str, str], name: str, *, allow_empty: bool = False) -> tuple[str, ...]:
     if env.get('ALLOW_INPUT', '').strip():
         paths = csv(env['ALLOW_INPUT'])
     else:
@@ -90,16 +93,41 @@ def allowed_paths(env: dict[str, str], name: str) -> tuple[str, ...]:
         row = data.get(name, [])
         require(isinstance(row, list) and all(isinstance(p, str) for p in row), 'invalid-v2-allowed-paths')
         paths = tuple(row)
-    require(bool(paths) and len(set(paths)) == len(paths) and all(
-        p and classify_name(p) == 'keep' and p.split('/')[0].casefold() != 'tests' for p in paths),
+    require((allow_empty or bool(paths)) and len(set(paths)) == len(paths) and all(
+        p and classify_name(p) == 'keep' and not protected_edit(p) for p in paths),
         'explicit-existing-edit-paths-required')
     return paths
 
 
-def check_inventory(files: dict, paths: tuple[str, ...]) -> None:
+def test_profile(env: dict[str, str], repo) -> str:
+    overrides = json.loads(env.get('V2_TEST_PROFILES') or '{}')
+    require(isinstance(overrides, dict) and all(isinstance(k, str) and isinstance(v, str)
+                                                for k, v in overrides.items()), 'invalid-v2-test-profiles')
+    return select_profile(repo.type, overrides.get(repo.name))
+
+
+def new_paths(env: dict[str, str], name: str) -> tuple[str, ...]:
+    if env.get('NEW_INPUT', '').strip():
+        return csv(env['NEW_INPUT'])
+    data = json.loads(env.get('V2_NEW_PATHS') or '{}')
+    require(isinstance(data, dict), 'invalid-v2-new-paths')
+    row = data.get(name, [])
+    require(isinstance(row, list) and all(isinstance(p, str) for p in row), 'invalid-v2-new-paths')
+    return tuple(row)
+
+
+def check_inventory(files: dict, paths: tuple[str, ...], profile: str = 'python-unittest',
+                    new: tuple[str, ...] = ()) -> None:
     require(set(paths) <= set(files), 'allowed-file-not-in-target-commit')
-    require(any(p.startswith('tests/') and p.rsplit('/', 1)[-1].startswith('test') and p.endswith('.py')
-                for p in files), 'target-has-no-python-unittest-files')
+    validate_new_paths(new, set(files))
+    validate_profile_scope(profile, (*paths, *new))
+    require(bool(paths or new), 'explicit-edit-or-addition-scope-required')
+    try:
+        plan(profile, set(files) | set(new))
+    except ValueError as exc:
+        if profile == 'python-unittest':
+            raise ValueError('target-has-no-python-unittest-files') from exc
+        raise
 
 
 def private_write(path: Path, text: str) -> None:
@@ -186,21 +214,52 @@ def restore_images(lock: dict, refs: dict, provider: dict) -> None:
             command(['docker', 'tag', ref, 'opencode-egress-proxy'], timeout=30)
 
 
+def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
+    rows = api.request(project_path(cfg['tasks']) + '/issues?' + urlencode(
+        {'state': 'opened', 'labels': 'status::todo', 'per_page': 100}))
+    require(isinstance(rows, list) and len(rows) < 100, 'sonde-list-invalid-or-truncated')
+    eligible = []
+    for row in rows:
+        try:
+            select_issue(row, cfg, row['iid'])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        eligible.append(row['iid'])
+    return sorted(set(eligible))
+
+
+def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str) -> str:
+    # Only after a verified draft. No replay of a potentially successful write.
+    # Do not mutate an issue whose approved text/author/state changed.
+    path = project_path(cfg['tasks']) + '/issues/' + str(iid)
+    try:
+        if issue_snapshot(api, cfg['tasks'], iid, cfg['authors']) != before:
+            return 'ISSUE_CHANGED'
+        row = api.request(path)
+        labels = row.get('labels') or []
+        if (row.get('updated_at') != before['updated_at'] or row.get('state') != 'opened'
+                or [label for label in labels if label.startswith('status::')] != ['status::todo']):
+            return 'ISSUE_CHANGED'
+        require(valid_web_url(url, cfg['base']), 'feedback-mr-url-invalid')
+        api.request(path, {'add_labels': 'status::to_test', 'remove_labels': 'status::todo'}, method='PUT')
+        row = api.request(path)
+        if ([label for label in (row.get('labels') or []) if label.startswith('status::')] != ['status::to_test']
+                or row.get('state') != 'opened'):
+            return 'FAILED_OR_UNCERTAIN'
+        api.request(path + '/notes', {'body': 'OpenCode V2 : MR brouillon vérifiée, revue humaine requise. ' + url})
+        return 'PASS'
+    except Exception:
+        # A notification/status failure must not erase a confirmed MR or
+        # trigger another push. Operator can inspect GitLab manually.
+        return 'FAILED_OR_UNCERTAIN'
+
+
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
     api = GitLab(cfg['base'], token)
     p = project_path(cfg['tasks'])
     if flag(env['SONDE_INPUT']):
-        rows = api.request(p + '/issues?' + urlencode({'state': 'opened', 'labels': 'status::todo', 'per_page': 100}))
-        require(isinstance(rows, list) and len(rows) < 100, 'sonde-list-invalid-or-truncated')
-        eligible = []
-        for row in rows:
-            try:
-                select_issue(row, cfg, row['iid'])
-            except (ValueError, KeyError, TypeError):
-                continue
-            eligible.append(row['iid'])
-        report.update(status='PASS', mode='sonde', candidate_issues=eligible)
+        report.update(status='PASS', mode='sonde', candidate_issues=eligible_issues(api, cfg))
         return
     require(bool(re.fullmatch(r'[1-9][0-9]{0,9}', env.get('ISSUE_INPUT', ''))), 'explicit-issue-number-required')
     iid = int(env['ISSUE_INPUT'])
@@ -209,14 +268,18 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     snapshot = issue_snapshot(api, cfg['tasks'], iid, cfg['authors'])
     require(snapshot['title'] == row.get('title') and snapshot['description'] == (row.get('description') or '')
             and snapshot['updated_at'] == row.get('updated_at'), 'issue-changed-during-selection')
-    paths = allowed_paths(env, name)
+    profile = test_profile(env, cfg['repos'][name])
+    report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target,
+                  repo_type=cfg['repos'][name].type, test_profile=profile)
+    new = new_paths(env, name)
+    paths = allowed_paths(env, name, allow_empty=bool(new))
     commit = branch_commit(api, project, target)
-    report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit)
+    report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit, test_profile=profile, new_files=list(new))
     if prior_publication(api, project, iid):
         raise ValueError('prior-v2-publication-review-required')
     source = temp / 'target.git'
     clone_pinned(source, temp, cfg, project, target, token, commit)
-    check_inventory(inventory(source, commit), paths)
+    check_inventory(inventory(source, commit), paths, profile, new)
     if flag(env['DRY_RUN_INPUT']):
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
@@ -268,10 +331,12 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 '--issue-project', cfg['tasks'], '--issue', str(iid),
                 '--ecc-source', str(RESOURCES / 'ecc-source.zip'), '--ecc-joint-evidence', str(evidence),
                 '--ecc-evidence-sha256', evidence_sha, '--monitor-dir', str(temp / 'monitor'),
-                '--max-calls', str(limits[0]), '--seconds', str(limits[1]), '--timeout', str(limits[2]),
+                '--test-profile', profile, '--max-calls', str(limits[0]), '--seconds', str(limits[1]), '--timeout', str(limits[2]),
                 '--authorize-real-provider']
-        for path in paths:
+        for path in (*paths, *new):
             args += ['--allow', path]
+        for path in new:
+            args += ['--new-file', path]
         for author in cfg['authors']:
             args += ['--allowed-author', author]
         if flag(env['PUBLISH_INPUT']):
@@ -289,6 +354,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         report['native_ecc_hooks_requested'] = result.get('native_ecc_hooks_requested') is True
         if type(result.get('test_exit')) is int:
             report['test_exit'] = result['test_exit']
+        if type(result.get('prior_suite_required')) is bool:
+            report['prior_suite_required'] = result['prior_suite_required']
+        if isinstance(result.get('prior_suite_exits'), list) and all(type(x) is int for x in result['prior_suite_exits']):
+            report['prior_suite_exits'] = result['prior_suite_exits']
         for field in ('commit_before', 'commit_after'):
             if re.fullmatch(r'[a-f0-9]{40}', str(result.get(field, ''))):
                 report[field] = result[field]
@@ -297,13 +366,60 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['mr_url'] = publication['mr_url']
         if isinstance(result.get('error_type'), str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', result['error_type']):
             report['pipeline_error_type'] = result['error_type']
+        try:
+            progress = progress_snapshot(temp / 'monitor')
+            report['last_phase'] = progress['phase']
+            report['phases'] = [r['phase'] for r in progress['history']]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if result.get('status') == 'BLOCKED' and result.get('reason') == 'v2-test-toolchain-unavailable-or-unqualified':
+            report.update(status='BLOCKED', reason=result['reason'], provider_called=False)
+            return
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
         report['status'] = 'PASS'
+        if report['published'] and flag(env.get('FEEDBACK_INPUT', 'false')):
+            report['issue_feedback'] = (published_feedback(api, cfg, iid, snapshot, report['mr_url'])
+                                        if 'mr_url' in report else 'FAILED_OR_UNCERTAIN')
     finally:
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=clean_env(), stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
+
+
+def reason_code(exc: Exception) -> str:
+    reason = str(exc)
+    return reason if isinstance(exc, ValueError) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', reason) else type(exc).__name__
+
+
+def dispatch(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
+    # Explicit, bounded batch: no implicit processing of all issues, no
+    # reuse of an uncertain branch, no repeated task on failure.
+    if not flag(env.get('BATCH_INPUT', 'false')):
+        run(env, temp, report, token, key)
+        return
+    require(not flag(env['SONDE_INPUT']) and not env.get('ISSUE_INPUT', '').strip(), 'batch-incompatible-inputs')
+    require(not env.get('ALLOW_INPUT', '').strip() and not env.get('NEW_INPUT', '').strip(), 'batch-requires-per-project-allowlist')
+    limit = env.get('BATCH_LIMIT_INPUT', '1')
+    require(limit in ('1', '2', '3'), 'batch-limit-1-to-3-required')
+    cfg = settings(env)
+    candidates = eligible_issues(GitLab(cfg['base'], token), cfg)
+    chosen = candidates[:int(limit)]
+    report.update(status='PASS', mode='batch', published=False, candidate_issues=candidates, selected_issues=chosen, results=[])
+    for iid in chosen:
+        child = temp / ('issue-' + str(iid))
+        child.mkdir(mode=0o700)
+        row = {'issue': iid, 'status': 'FAIL', 'published': False}
+        try:
+            run(env | {'ISSUE_INPUT': str(iid), 'BATCH_INPUT': 'false'}, child, row, token, key)
+        except Exception as exc:
+            row.update(status='FAIL' if row.get('mode') == 'live' else 'BLOCKED', reason=reason_code(exc))
+        report['results'].append(row)
+        report['published'] = report['published'] or row['published']
+        if row['status'] != 'PASS' or row.get('issue_feedback') in ('FAILED_OR_UNCERTAIN', 'ISSUE_CHANGED'):
+            report['status'] = row['status'] if row['status'] != 'PASS' else 'BLOCKED'
+            report['remaining_issues'] = chosen[len(report['results']):]
+            return
 
 
 def main() -> int:
@@ -317,12 +433,10 @@ def main() -> int:
         require(bool(token), 'gitlab-token-required')
         require(env.get('OPENCODE_RUNTIME') == 'v2', 'v2-runtime-required')
         with tempfile.TemporaryDirectory(prefix='pipeline-v2-', dir=destination.parent) as folder:
-            run(env, Path(folder).resolve(), report, token, key)
+            dispatch(env, Path(folder).resolve(), report, token, key)
     except Exception as exc:
         report['status'] = 'BLOCKED' if report.get('mode') != 'live' else 'FAIL'
-        reason = str(exc)
-        # Only our bounded reason identifiers; no raw errors, URLs or values.
-        report['reason'] = reason if isinstance(exc, ValueError) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', reason) else type(exc).__name__
+        report['reason'] = reason_code(exc)
     if any(s and s in str(report) for s in (token, key)):
         report = {'status': 'FAIL', 'reason': 'redacted', 'production_ready': False}
     text = json.dumps(report, sort_keys=True, ensure_ascii=True)

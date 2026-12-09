@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: 'Numéro de l’issue GitLab (obligatoire hors sonde)'
+        description: 'Numéro de l’issue GitLab (ou lot explicite)'
         type: string
         required: false
         default: ''
@@ -22,8 +22,26 @@ on:
         description: 'Autoriser la création de la MR brouillon après tests'
         type: boolean
         default: false
+      batch:
+        description: 'Traiter un lot borné d’issues status::todo (sans numéro)'
+        type: boolean
+        default: false
+      batch_limit:
+        description: 'Maximum d’issues dans le lot'
+        type: choice
+        options: ['1', '2', '3']
+        default: '1'
+      feedback:
+        description: 'Après MR vérifiée : label status::to_test et commentaire'
+        type: boolean
+        default: true
       allow:
         description: 'Fichiers existants modifiables (virgules), sinon V2_ALLOWED_PATHS'
+        type: string
+        required: false
+        default: ''
+      new_files:
+        description: 'Nouveaux fichiers explicitement admis (virgules), sinon V2_NEW_PATHS'
         type: string
         required: false
         default: ''
@@ -37,7 +55,7 @@ jobs:
     # Les secrets ne doivent jamais être utilisés depuis une branche non revue.
     if: github.ref == 'refs/heads/opecode-v2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +73,10 @@ jobs:
           DRY_RUN_INPUT: ${{ inputs.dry_run }}
           PUBLISH_INPUT: ${{ inputs.publish }}
           ALLOW_INPUT: ${{ inputs.allow }}
+          NEW_INPUT: ${{ inputs.new_files }}
+          BATCH_INPUT: ${{ inputs.batch }}
+          BATCH_LIMIT_INPUT: ${{ inputs.batch_limit }}
+          FEEDBACK_INPUT: ${{ inputs.feedback }}
           GITLAB_URL: ${{ vars.GITLAB_URL || 'https://gitlab.com' }}
           GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE }}
           GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT }}
@@ -64,6 +86,8 @@ jobs:
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
           V2_ALLOWED_PATHS: ${{ vars.V2_ALLOWED_PATHS }}
+          V2_TEST_PROFILES: ${{ vars.V2_TEST_PROFILES }}
+          V2_NEW_PATHS: ${{ vars.V2_NEW_PATHS }}
           V2_ECC_EVIDENCE_SHA256: ${{ vars.V2_ECC_EVIDENCE_SHA256 }}
           V2_MAX_CALLS: ${{ vars.V2_MAX_CALLS || '12' }}
           V2_SECONDS: ${{ vars.V2_SECONDS || '180' }}
@@ -79,3 +103,15 @@ jobs:
           path: ${{ runner.temp }}/pipeline-v2-summary.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Notification opérateur (canaux existants, sans contenu de tâche)
+        if: ${{ always() && !inputs.sonde }}
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          EMAIL_TO: ${{ vars.EMAIL_TO }}
+          JOB_STATUS: ${{ job.status }}
+        run: python -m scripts.v2_actions_notify

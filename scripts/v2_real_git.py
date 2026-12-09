@@ -9,6 +9,7 @@ from typing import Any
 
 from opencode_pipeline.v2_progress import Progress
 from opencode_pipeline.v2_real_git import prepare, qualify
+from opencode_pipeline.v2_test_profiles import PROFILES
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,9 +53,11 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--fix-candidate', type=Path, help='Second independently produced archive; used only on test exit 1')
         if action in ('qualify', 'run', 'issue-run'):
             s.add_argument('--allow', action='append', required=True)
+            s.add_argument('--new-file', action='append', default=[], help='Explicit new file, also listed in --allow')
             s.add_argument('--lock', type=Path, required=True)
             s.add_argument('--seccomp', type=Path, required=True)
             s.add_argument('--timeout', type=int, default=120)
+            s.add_argument('--test-profile', choices=sorted(PROFILES), default='python-unittest')
     a = p.parse_args(argv)
     ecc = None
     if a.action in ('run', 'issue-run'):
@@ -115,7 +118,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, progress=progress,
-                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None)
+                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file))
     elif a.action == 'issue-run':
         from opencode_pipeline.v2_real_publish import issue_run
         result = issue_run(a.source.absolute(), a.commit, a.out.absolute(), tuple(a.allow),
@@ -125,11 +128,11 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None)
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file))
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,
-                         fix=(lambda _snapshot, _diagnostics: a.fix_candidate.absolute()) if a.fix_candidate else None)
+                         fix=(lambda _snapshot, _diagnostics: a.fix_candidate.absolute()) if a.fix_candidate else None, test_profile=a.test_profile, new_files=tuple(a.new_file))
     return result
 
 
