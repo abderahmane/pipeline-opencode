@@ -239,3 +239,73 @@ def test_feedback_only_for_unchanged_issue_no_replay(fail, changed, expected, co
     if count:
         assert api.calls[0][1] == {'add_labels': 'status::to_test', 'remove_labels': 'status::todo'}
         assert api.calls[0][2]['method'] == 'PUT'
+
+
+def test_automatic_scope_dry_run_no_manual_paths(monkeypatch, tmp_path):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'admitted_resources', lambda *_: pytest.fail('resources in dry run'))
+    report = {}
+    a.run(BASE | {'ALLOW_INPUT': '', 'NEW_INPUT': ''}, tmp_path, report, 'token', '')
+    assert report['status'] == 'PASS' and report['scope_mode'] == 'automatic'
+    assert report['editable_count'] == 1 and report['new_files'] == []
+
+
+def test_issue_10_node_test_creation_no_manual_scope(monkeypatch, tmp_path):
+    row = ROW | {'labels': ['status::todo', 'repo::site'],
+                 'description': '## Prompt\nAjouter un test unitaire à une fonction pure existante.'}
+    class API(FakeAPI):
+        def request(self, path, **kwargs):
+            return row if '/issues/' in path else super().request(path, **kwargs)
+    monkeypatch.setattr(a, 'GitLab', API)
+    monkeypatch.setattr(a, 'clone_pinned', lambda *_: None)
+    monkeypatch.setattr(a, 'inventory', lambda *_: {'package.json': 0o644, 'src/calc.js': 0o644,
+                                                   'test/calc.test.js': 0o644})
+    monkeypatch.setattr(a, 'admitted_resources', lambda *_: pytest.fail('resources in dry run'))
+    report = {}
+    a.run(BASE | {'ALLOW_INPUT': '', 'NEW_INPUT': ''}, tmp_path, report, 'token', '')
+    assert report['status'] == 'PASS' and report['test_profile'] == 'node'
+    assert report['scope_mode'] == 'automatic' and report['editable_count'] == 1
+    assert report['new_files'] == ['test/issue_10.test.js']
+
+
+def test_explicit_scope_still_authoritative(monkeypatch, tmp_path):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'derive_scope', lambda *_: pytest.fail('explicit scope widened'))
+    report = {}
+    a.run(BASE, tmp_path, report, 'token', '')
+    assert report['scope_mode'] == 'explicit' and report['editable_count'] == 1
+
+
+def test_automatic_scope_excludes_protected_paths():
+    from opencode_pipeline.v2_auto_scope import derive
+    files = {p: 0o644 for p in ('src/calc.js', 'README.md', 'tests/calc.test.js', 'package.json',
+             '.github/workflows/ci.yml', '.env', 'opencode.json', 'src/a*.js', 'vendor/lib.js',
+             'node_modules/foo.js', 'src/conftest.py', 'src/sitecustomize.py', 'dist/out.js')}
+    files['src/executable.js'] = 0o755
+    paths, new = derive(files, 'node', 10, 'Fix calc')
+    assert paths == ('README.md', 'src/calc.js') and new == ()
+
+
+def test_automatic_scope_rejects_unsafe_new_path():
+    from opencode_pipeline.v2_auto_scope import derive
+    with pytest.raises(ValueError, match='v2-new-file-path-refused'):
+        derive({'src/app.js': 0o644}, 'node', 10, 'Create `../escape.js`')
+
+
+def test_automatic_named_new_source():
+    from opencode_pipeline.v2_auto_scope import derive
+    assert derive({'src/app.js': 0o644}, 'node', 10, 'Créer le fichier `src/helper.js`') == (
+        ('src/app.js',), ('src/helper.js',))
+
+
+def test_automatic_scope_respects_native_size_limit():
+    from opencode_pipeline.v2_auto_scope import derive
+    files = {f'src/{i:05d}_'+('x'*80)+'.js': 0o644 for i in range(200)}
+    with pytest.raises(ValueError, match='automatic-edit-scope-too-large'):
+        derive(files, 'node', 10, 'Fix source')
+
+
+def test_automatic_scope_refuses_empty():
+    from opencode_pipeline.v2_auto_scope import derive
+    with pytest.raises(ValueError, match='automatic-edit-scope-empty'):
+        derive({'package.json': 0o644}, 'node', 10, 'Fix source')

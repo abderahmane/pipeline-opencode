@@ -21,6 +21,7 @@ from opencode_pipeline.v2_confinement import classify_name
 from opencode_pipeline.v2_test_profiles import select_profile, plan, protected_edit, validate_profile_scope
 from opencode_pipeline.v2_progress import snapshot as progress_snapshot
 from opencode_pipeline.v2_new_files import validate_new_paths
+from opencode_pipeline.v2_auto_scope import derive as derive_scope
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
 from opencode_pipeline.v2_real_git import git, inventory
@@ -272,14 +273,24 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target,
                   repo_type=cfg['repos'][name].type, test_profile=profile)
     new = new_paths(env, name)
-    paths = allowed_paths(env, name, allow_empty=bool(new))
+    paths = allowed_paths(env, name, allow_empty=True)
     commit = branch_commit(api, project, target)
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit, test_profile=profile, new_files=list(new))
     if prior_publication(api, project, iid):
         raise ValueError('prior-v2-publication-review-required')
     source = temp / 'target.git'
     clone_pinned(source, temp, cfg, project, target, token, commit)
-    check_inventory(inventory(source, commit), paths, profile, new)
+    files = inventory(source, commit)
+    # Explicit operator restrictions remain authoritative. In their absence,
+    # derive exact editable paths from the pinned tree, never from a glob or
+    # an issue-controlled permission list.
+    if not paths and not new:
+        paths, new = derive_scope(files, profile, iid, _extract_section(row.get('description') or '', 'Prompt'))
+        report['scope_mode'] = 'automatic'
+    else:
+        report['scope_mode'] = 'explicit'
+    report.update(editable_count=len(paths), new_files=list(new))
+    check_inventory(files, paths, profile, new)
     if flag(env['DRY_RUN_INPUT']):
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return

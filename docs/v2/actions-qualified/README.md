@@ -40,9 +40,9 @@ modifier `pipeline.yml`.
 Variables complémentaires :
 
 - `V2_ALLOWED_PATHS` (JSON, p.ex. `{"mon-projet":["src/calcul.py"]}`), ou `allow`
-  au lancement : fichiers existants explicitement modifiables.
+  au lancement : restriction facultative aux fichiers existants modifiables.
 - `V2_NEW_PATHS` (JSON, p.ex. `{"mon-projet":["tests/test_calcul.py"]}`), ou
-  `new_files` au lancement : ajouts explicitement autorisés, maximum 16. Le
+  `new_files` au lancement : ajouts facultatifs explicitement autorisés, maximum 16. Le
   contrôleur fournit des placeholders éditables dans le sandbox, **sans**
   activer `write`, `patch` ou shell pour l'agent. Les noms doivent être nouveaux,
   réguliers, sans alias, et respecter la liste d'extensions. Les placeholders
@@ -54,6 +54,15 @@ Variables complémentaires :
   contribuer au moins un cas découvert. Les autres profils ne prouvent pas
   encore la découverte individuelle de chaque ajout. La qualité des tests
   reste soumise à la revue humaine.
+- Si `allow`, `new_files` et leurs variables par dépôt sont vides, le contrôleur
+  calcule le périmètre depuis l'inventaire du commit cible : fichiers source/texte
+  réguliers non exécutables, hors tests existants, chemins cachés et configurations
+  protégées. Une demande explicite d'ajout de test (français/anglais) reçoit un
+  emplacement de test conventionnel, choisi d'après l'inventaire et le profil.
+  Les ajouts arbitraires non identifiables automatiquement exigent encore un
+  chemin explicite ; aucun accès d'écriture général n'est accordé à l'agent.
+  Un périmètre dépassant le plafond natif de 16 000 octets est refusé, jamais
+  tronqué. Le rapport indique le mode, le nombre de fichiers éditables et les ajouts.
 - `V2_TEST_PROFILES` (JSON, p.ex. `{"mon-projet":"python-pytest","site":"node-native"}`)
   : sélection facultative par dépôt. Le type déclaré dans `REPOS` reste
   déterminant. Un profil incompatible est refusé.
@@ -152,12 +161,12 @@ sur la branche par défaut après revue, sans copier les sources V2.
   ou notification de fin de sonde.
 - `issue=10` (ou autre issue admissible), `dry_run=true`, `publish=false` :
   contrôle GitLab, du dépôt, du profil, du commit et du périmètre des fichiers,
-  sans IA ni publication. Pour un ajout, utiliser `new_files` plutôt que `allow`.
+  sans IA ni publication. Les champs de périmètre peuvent rester vides.
 - Pour un LIVE : `dry_run=false`, `publish=true`, `sonde=false`, `batch=false`,
-  issue précise et périmètre explicite. `publish=false` fait un essai réel
+  issue précise ; périmètre automatique par défaut. `publish=false` fait un essai réel
   sans MR ; le candidat local est temporaire et n'est pas archivé.
 - Lot : numéro d'issue vide, `batch=true`, `batch_limit` de 1 à 3. Utiliser
-  `V2_ALLOWED_PATHS` et `V2_NEW_PATHS` par dépôt, pas des chemins globaux.
+  `V2_ALLOWED_PATHS` et `V2_NEW_PATHS` par dépôt si une restriction explicite est souhaitée ; sinon périmètre automatique.
   Le lot s'arrête au premier échec, blocage ou état de publication incertain.
   Une sonde n'est pas un lot. Aucun traitement implicite de toutes les issues.
 - `feedback=true` : après MR brouillon vérifiée et seulement si l'issue approuvée

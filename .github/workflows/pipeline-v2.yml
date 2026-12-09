@@ -36,12 +36,12 @@ on:
         type: boolean
         default: true
       allow:
-        description: 'Fichiers existants modifiables (virgules), sinon V2_ALLOWED_PATHS'
+        description: 'Périmètre facultatif (virgules), sinon V2_ALLOWED_PATHS ou automatique'
         type: string
         required: false
         default: ''
       new_files:
-        description: 'Nouveaux fichiers explicitement admis (virgules), sinon V2_NEW_PATHS'
+        description: 'Ajouts facultatifs (virgules), sinon V2_NEW_PATHS ou automatique'
         type: string
         required: false
         default: ''
