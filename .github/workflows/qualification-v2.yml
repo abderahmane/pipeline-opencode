@@ -2,7 +2,8 @@ name: Qualification V2 - OmniRoute optionnel
 
 on:
   push:
-    branches: [test/r1221-omniroute-optionnel]
+    branches: [opecode-v2]
+  workflow_dispatch:
 
 permissions:
   contents: read
