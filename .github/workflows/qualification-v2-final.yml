@@ -8,6 +8,9 @@ on:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_image_scan.py
       - scripts/v2_actions_prepare.py
+      - scripts/v2_actions.py
+      - opencode_pipeline/v2_semantic_scope.py
+      - tests/test_v2_semantic_scope.py
 permissions:
   contents: read
 jobs:

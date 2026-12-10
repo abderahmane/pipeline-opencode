@@ -24,7 +24,7 @@ MAX_META = 2 * 1024 * 1024
 REASONS = frozenset({'acceptance-baseline-incomplete', 'acceptance-verdict-incomplete',
     'acceptance-process-not-proven', 'acceptance-scope-decision-required',
     'acceptance-findings-unresolved', 'ecc-review-correction-unavailable',
-    'acceptance-resume-requires-correction'})
+    'acceptance-resume-requires-correction', 'semantic-scope-inconclusive'})
 TDD = 'RED_GREEN_REFACTOR_OBSERVED'
 
 

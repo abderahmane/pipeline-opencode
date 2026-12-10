@@ -140,7 +140,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
             max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
-            after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None, tests_only: bool = False) -> dict[str, Any]:
+            after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None, tests_only: bool = False,
+            scope_review_required: bool = False) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -186,6 +187,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
               'commit_before': row['commit'], 'commit_after': None, 'production_ready': False,
               'published': False, 'autocorrection_attempts': 0, 'attempts': [],
               'new_files': list(new_files), 'prior_suite_required': prior_suite}
+    if scope_review_required:
+        report['scope_review_required']=True
     previous = base
     test_fixes = review_fixes = 0
     try:
@@ -260,7 +263,10 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             _, final = pack_tree(repo, exclude_generated=True)
             if final != previous or final['manifest'] != guard['manifest'] or final['modes'] != guard['modes']:
                 raise ValueError('real-git-candidate-changed')
-            report.update(test_exit=result.exit_code, changed=guard['changed'])
+            from .v2_semantic_scope import file_inventory
+            report.update(test_exit=result.exit_code, changed=guard['changed'],
+                          file_inventory=file_inventory(base, final),
+                          tested_candidate_sha256=hashlib.sha256(raw).hexdigest())
             report['attempts'].append({'phase': 'dev' if attempt == 0 else 'fix', 'exit': result.exit_code,
                 'export_sha256': hashlib.sha256(raw).hexdigest()})
             if result.exit_code == 0:
@@ -286,6 +292,19 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                         report['review_corrections'] = review_fixes
                         continue
                     message = decision.get('commit_message')
+                if scope_review_required:
+                    scope=report.get('semantic_scope',{})
+                    reviews=[r for r in report.get('review_reports',[]) if r.get('kind')=='scope_review']
+                    if (not reviews or reviews[-1].get('status')!='COMPLETED' or reviews[-1].get('verdict')!='PASS'
+                            or any(reviews[-1].get(k)!=scope.get(k) for k in ('baseline_sha256','candidate_sha256','scope_evidence_sha256'))
+                            or type(reviews[-1].get('successful')) is not int or type(reviews[-1].get('requests')) is not int
+                            or not 0<reviews[-1]['successful']<=reviews[-1]['requests']
+                            or any(reviews[-1].get(k)!=scope.get(k) for k in ('model','requests','successful'))
+                            or scope.get('status')!='PASS' or scope.get('baseline_sha256')!=row['archive_sha256']
+                            or scope.get('candidate_sha256')!=hashlib.sha256(raw).hexdigest()
+                            or not re.fullmatch(r'[a-f0-9]{64}',str(scope.get('scope_evidence_sha256','')))):
+                        report.update(status='BLOCKED',reason='semantic-scope-proof-missing')
+                        break
                 emit(progress, 'COMMIT')
                 git(repo, 'add', '--', *changed)
                 staged = git(repo, 'diff', '--cached', '--name-only', '-z', limit=MAX_ARCHIVE)

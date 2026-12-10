@@ -59,6 +59,12 @@ def audit_summary(rows: list) -> dict:
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,192}',model):
             continue
         row={k:item[k] for k in ('kind','model','successful')}
+        if re.fullmatch('[a-f0-9]{64}',str(item.get('candidate_sha256',''))):
+            row['candidate_sha256']=item['candidate_sha256']
+        if item.get('verdict') in ('PASS','FAIL'):
+            row['verdict']=item['verdict']
+        if isinstance(item.get('policy'),dict):
+            row['blocking']=item['policy'].get('blocking') is True
         if item.get('audit_slot') in (61,62) and all(type(item.get(k)) is int for k in ('started_ns','ended_ns')) and 0<item['started_ns']<item['ended_ns']:
             row.update(slot=item['audit_slot'],started_ns=item['started_ns'],ended_ns=item['ended_ns'])
         audited.append(row)

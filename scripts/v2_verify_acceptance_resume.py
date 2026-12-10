@@ -58,6 +58,12 @@ def check(blocked: dict, resumed: dict, tree: str, *, multifournisseur: bool=Fal
     multiple=any(a['model'].split('/')[0]!=b['model'].split('/')[0] for a,b in pairs)
     if multifournisseur:
         need(multiple,'multifournisseur-not-observed')
+    if blocked.get('scope_review_required') is True or resumed.get('scope_review_required') is True:
+        from scripts.v2_verify_live_scope import check as check_scope
+        scope=check_scope(resumed,tree,multifournisseur=multifournisseur)
+        need(resumed.get('tested_candidate_sha256')==resumed.get('acceptance_candidate_sha256'),'resumed-tested-candidate-binding')
+        errors.extend(scope['errors'])
+        multiple=scope['multifournisseur_observed']
     return {'status':'PASS_REPORT_CONSISTENCY' if not errors else 'BLOCKED', 'errors':sorted(set(errors)),
             'scope':'acceptance-resume-summary-consistency', 'engine_tree':tree,
             'controller_parallel_overlap_observed':bool(pairs),'multifournisseur_observed':multiple,

@@ -380,7 +380,7 @@ def review_options(env: dict, model: str) -> dict:
     tdd_mode = env.get('ECC_TDD_MODE') or 'red-green'
     if tdd_mode not in ('red-green','characterization'):
         raise ValueError('tdd-mode-invalid')
-    return {'ecc_enabled':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
+    return {'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
             'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
             'extra_commands':extras, 'command_model':env.get('ECC_MODEL_COMMAND') or env.get('ECC_MODEL') or model, 'tdd_refactor':env.get('ECC_TDD_REFACTOR','true')!='false', 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
             'tdd':tdd, 'tdd_mode':tdd_mode,
@@ -488,6 +488,32 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         note = f'**{title} — {item["status"]}** (OpenCode V2)\n\n' + '\n'.join('    '+line for line in (label+'\n'+raw).splitlines())
         notes.append(note)
     return rows, notes
+
+
+def report_file_inventory(result: dict, report: dict, scanner: Path, forbidden: tuple[bytes,...]) -> None:
+    # Keep the historical field as the requested/planned paths for backwards
+    # compatibility. Publish the actual inventory only after a secret scan.
+    report['planned_new_files']=list(report.get('new_files',[]))
+    actual_inventory=result.get('file_inventory')
+    report['file_inventory_status']='UNAVAILABLE'
+    if isinstance(actual_inventory,dict):
+        try:
+            from opencode_pipeline.v2_test_sandbox import scan_output
+            from opencode_pipeline.v2_confinement import classify_name
+            keys=('added','modified','removed','added_tests')
+            require(set(actual_inventory)==set(keys) and all(isinstance(actual_inventory[k],list) and all(
+                isinstance(p,str) and classify_name(p)=='keep' for p in actual_inventory[k]) and
+                actual_inventory[k]==sorted(set(actual_inventory[k])) for k in keys), 'file-inventory-invalid')
+            from opencode_pipeline.v2_new_files import is_test_addition
+            require(not set(actual_inventory['added'])&set(actual_inventory['modified']) and not actual_inventory['removed'] and
+                    actual_inventory['added_tests']==[p for p in actual_inventory['added'] if is_test_addition(p)], 'file-inventory-invalid')
+            scan_output(json.dumps(actual_inventory,ensure_ascii=False).encode(),scanner,SCANNER_SHA,
+                forbidden=forbidden)
+            report['actual_file_inventory']=actual_inventory
+            report['actual_new_files']=actual_inventory['added']
+            report['file_inventory_status']='VERIFIED_TESTED_CANDIDATE'
+        except Exception:
+            report['file_inventory_status']='UNAVAILABLE'
 
 
 def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
@@ -802,7 +828,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             acceptance_batches = (len(extract_acceptance_criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
             # At most one extra baseline session for generic AGENTS compliance.
             acceptance_batches += int(bool(acceptance_batches))
-            review_time = max(0,int(review['seconds']))*((6+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
+            review_time = max(0,int(review['seconds']))*((6+int(bool(review.get('scope_review')))+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
@@ -827,12 +853,27 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['acceptance_candidate_sha256']=candidate_digest
         final_gates = {}
         for entry in result.get('review_reports',[]):
-            if entry.get('kind') in ('review','security','shield','acceptance_controller'):
+            if entry.get('kind') in ('review','security','shield','acceptance_controller','scope_review'):
                 k=entry['kind']
                 final_gates[k] = ('PASS' if (entry.get('status')=='PASS' if k=='acceptance_controller' else
                     entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS' and not entry.get('policy',{}).get('blocking')) else 'NOT_PASS')
         if final_gates:
             report['final_gates']=final_gates
+        if review.get('scope_review') and unqualified and not recovering:
+            report['scope_review_required']=True
+        scope=result.get('semantic_scope')
+        if isinstance(scope,dict) and scope.get('status') in ('PASS','FAIL','UNVERIFIABLE') and all(
+                isinstance(scope.get(k),str) and re.fullmatch(r'[a-f0-9]{64}',scope[k]) for k in
+                ('baseline_sha256','candidate_sha256','scope_evidence_sha256')):
+            report['semantic_scope']={k:scope[k] for k in ('status','baseline_sha256','candidate_sha256','scope_evidence_sha256')}
+            if isinstance(scope.get('model'),str) and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+',scope['model']):
+                report['semantic_scope']['model']=scope['model']
+            for k in ('requests','successful'):
+                if type(scope.get(k)) is int and scope[k]>=0:
+                    report['semantic_scope'][k]=scope[k]
+        if isinstance(result.get('tested_candidate_sha256'),str) and re.fullmatch(r'[a-f0-9]{64}',result['tested_candidate_sha256']):
+            report['tested_candidate_sha256']=result['tested_candidate_sha256']
+        report_file_inventory(result,report,scanner,(token.encode(),key.encode(),*native_keys,env.get('V2_CHECKPOINT_KEY','').encode()))
         if result.get('resumed_candidate') is True:
             report['resumed_candidate'] = True
             report['development_called'] = False
