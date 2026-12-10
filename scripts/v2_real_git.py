@@ -57,13 +57,35 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--candidate', type=Path, required=True)
             s.add_argument('--fix-candidate', type=Path, help='Second independently produced archive; used only on test exit 1')
         if action in ('qualify', 'run', 'issue-run'):
-            s.add_argument('--allow', action='append', required=True)
+            s.add_argument('--allow', action='append', required=action!='issue-run', default=[])
             s.add_argument('--new-file', action='append', default=[], help='Explicit new file, also listed in --allow')
             s.add_argument('--lock', type=Path, required=True)
             s.add_argument('--seccomp', type=Path, required=True)
             s.add_argument('--timeout', type=int, default=120)
             s.add_argument('--test-profile', choices=sorted(PROFILES), default='python-unittest')
+    local = sub.add_parser('recover-publication', help='Recover an exact tested local candidate without a provider')
+    local.add_argument('--previous-out', type=Path, required=True)
+    local.add_argument('--out', type=Path, required=True)
+    local.add_argument('--lock', type=Path, required=True)
+    local.add_argument('--seccomp', type=Path, required=True)
+    local.add_argument('--scanner', type=Path, required=True)
+    local.add_argument('--scanner-sha256', required=True)
+    local.add_argument('--gitlab-url', required=True)
+    local.add_argument('--gitlab-key-file', type=Path, required=True)
+    local.add_argument('--allowed-author', action='append', required=True)
+    local.add_argument('--authorize-draft-publication', action='store_true')
+    local.add_argument('--runtime-unqualified', action='store_true')
+    local.add_argument('--timeout', type=int, default=120)
     a = p.parse_args(argv)
+    if a.action == 'recover-publication':
+        from opencode_pipeline.v2_local_publication import recover
+        result = recover(a.previous_out.absolute(), a.out.absolute(), a.lock.absolute(),
+                         a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
+                         base=a.gitlab_url, gitlab_key=a.gitlab_key_file.absolute(), authors=tuple(a.allowed_author),
+                         authorized=a.authorize_draft_publication, timeout=a.timeout,
+                         runtime_unqualified=a.runtime_unqualified)
+        print(json.dumps(result, sort_keys=True))
+        return int(result.get('status') != 'PASS')
     ecc = None
     if a.action in ('run', 'issue-run'):
         if a.runtime_unqualified and (a.ecc_native_proof or a.ecc_joint_evidence or not a.ecc_command or not a.authorize_real_provider):

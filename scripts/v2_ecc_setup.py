@@ -26,12 +26,13 @@ def placeholder(value: str) -> bool:
     return value.startswith('/absolute/') or value.startswith('REPLACE_WITH_')
 
 
-def read_lock(path: Path, seccomp: Path) -> dict[str, Any]:
+def read_historical_lock(path: Path, seccomp: Path) -> dict[str, Any]:
+    """Authenticate pinned historical identities, never admit a current runtime."""
     # Auto-selection is restricted to the exact previously verified reference.
     if sha(path) != LOCK_SHA:
         raise ValueError('unknown-auto-lock')
     row = json.loads(path.read_text())
-    if (row['policy_key'] != policy_key() or row['review_sha256'] != sha(ROOT / 'docs/v2/q1-review.json')
+    if (row['review_sha256'] != sha(ROOT / 'docs/v2/q1-review.json')
             or row['content_key'] != digest({k: v for k, v in row.items() if k != 'content_key'})
             or row['seccomp_sha256'] != seccomp_digest(json.loads(seccomp.read_text()))):
         raise ValueError('reference-lock-context-mismatch')
@@ -39,6 +40,13 @@ def read_lock(path: Path, seccomp: Path) -> dict[str, Any]:
         report = path.parent / (role + '-image.json')
         if sha(report) != expected['report_sha256']:
             raise ValueError('image-evidence-changed')
+    return row
+
+
+def read_lock(path: Path, seccomp: Path) -> dict[str, Any]:
+    row = read_historical_lock(path, seccomp)
+    if row['policy_key'] != policy_key():
+        raise ValueError('reference-lock-context-mismatch')
     return row
 
 

@@ -55,3 +55,28 @@ test('operational hooks allow navigation and record new files without blocking r
     assert.equal(f.events.at(-1).event,'failed');
   }finally{f.cleanup();}
 });
+
+test('profiles minimal standard strict and disabled hooks select actual advisory events',async()=>{
+  const previous=[process.env.ECC_HOOK_PROFILE,process.env.ECC_DISABLED_HOOKS];
+  try{
+    for(const [profile,disabled,expected] of [
+      ['minimal','',[]],['standard','',['console-warning','doc-warning']],
+      ['strict','',['console-warning','format-recommended','typecheck-recommended','doc-warning']],
+      ['strict','post:edit:format,post:edit:console-warn,pre:write:doc-file-warning',['typecheck-recommended']]]){
+      process.env.ECC_HOOK_PROFILE=profile;process.env.ECC_DISABLED_HOOKS=disabled;
+      const f=fixture();try{
+        await installOperational(f.ctx,e=>f.events.push(e),f.root);
+        for(const [name,text] of [['app.ts','console.log(1)'],['notes.md','doc']]){
+          const event={tool:'write',sessionID:'session',callID:name,input:{filePath:name}};
+          f.hooks['execute.before'](event);fs.writeFileSync(path.join(f.root,name),text);
+          await f.hooks['execute.after']({...event,status:'completed'});
+        }
+        assert.deepEqual(f.events.filter(e=>e.event==='advice').map(e=>e.kind),expected);
+      }finally{f.cleanup();}
+    }
+  }finally{
+    for(const [key,val] of [['ECC_HOOK_PROFILE',previous[0]],['ECC_DISABLED_HOOKS',previous[1]]]){
+      if(val===undefined)delete process.env[key];else process.env[key]=val;
+    }
+  }
+});

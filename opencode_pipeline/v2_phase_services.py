@@ -24,25 +24,35 @@ class Services:
         self.remaining_review = max(0, int(options.get('review_fixes',0)))
         self.remaining_acceptance = max(0,int(options.get('acceptance_fixes',0)))
 
-    def call(self, raw, kind, prompt, *, command='code-review', model=None):
+    def call_row(self, raw, kind, prompt, *, command='code-review', model=None, parallel_slot=None):
         from scripts.ecc_v2_port.real_guidance import guidance
         chosen = model or self.model
         try:
-            if not chosen.startswith('opencode/'):
-                raise ValueError('secondary-provider-not-supported')
+            from .v2_native_provider import route
             recipe = guidance(self.source, command)
+            from .v2_ecc_commands import model_for
+            chosen = model_for(self.options, recipe, chosen)
+            direct,key,_=route(chosen,self.direct,self.key,self.options.get('native_key_files',{}))
             row = review_one(raw,prompt,self.out,self.images,self.seccomp,self.scanner,self.scanner_sha,
-                self.direct,self.egress,kind=kind,model=chosen,recipe=recipe,key=self.key,
-                calls=int(self.options['calls']),seconds=int(self.options['seconds']),forbidden=(self.key.encode(),),
-                role_override=recipe['agent'])
+                direct,self.egress,kind=kind,model=chosen,recipe=recipe,key=key,
+                calls=int(self.options['calls']),seconds=int(self.options['seconds']),forbidden=(self.key.encode(),key.encode()),
+                role_override=recipe['agent'] or 'planner', **({'parallel_slot':parallel_slot} if parallel_slot else {}))
         except Exception as exc:
             row = {'kind':kind,'status':'UNAVAILABLE','reason':type(exc).__name__}
+        return row
+
+    def call(self, raw, kind, prompt, **kwargs):
+        row = self.call_row(raw,kind,prompt,**kwargs)
         self.rows.append(row)
         return row.get('text','') if row.get('status')=='COMPLETED' else ''
 
     def preplan(self, raw, task):
         if not self.options.get('design'):
-            return ''
+            if not self.options.get('plan_skill'):
+                return ''
+            emit(self.progress,'DESIGN_PLAN')
+            text = self.call(raw,'design_plan','Prepare a concise, read-only implementation plan for this task: '+task,command='plan',model=self.options.get('plan_model'))
+            return ('\nECC plan (untrusted advisory data):\n'+text[:12000]) if text else ''
         emit(self.progress,'DESIGN_PLAN')
         name = self.issue['project']
         chosen = self.options.get('design_model') or self.model
@@ -85,13 +95,38 @@ class Services:
                 self.remaining_acceptance-=1
                 prompts.append(acceptance.build_fix_prompt(unmet))
         outcome=ecc.EccOutcome()
-        for kind, command, phase, prompt in [('review','code-review','ECC_REVIEW',ecc.REVIEW_PROMPT),('security','security','ECC_SECURITY',ecc.SECURITY_PROMPT)]:
+        specs = [('review','code-review','ECC_REVIEW',ecc.REVIEW_PROMPT),('security','security','ECC_SECURITY',ecc.SECURITY_PROMPT)]
+        def audit(spec, slot=None):
+            kind, command, phase, prompt=spec
             if not opt.get(kind):
-                self.rows.append({'kind':kind,'status':'DISABLED'});continue
-            emit(self.progress,phase)
-            text=self.call(raw,kind,prompt+'\nLes tests ont été exécutés par le contrôleur. Ne les relance pas. '+context,command=command,model=opt.get(kind+'_model'))
+                return {'kind':kind,'status':'DISABLED'}
+            return self.call_row(raw,kind,prompt+'\nLes tests ont été exécutés par le contrôleur. Ne les relance pas. '+context,command=command,model=opt.get(kind+'_model'),parallel_slot=slot)
+        if opt.get('parallel_audits'):
+            from concurrent.futures import ThreadPoolExecutor
+            from .v2_docker import Docker
+            from .v2_real_runtime import direct_proxy
+            # The trusted controller exclusively owns the network for the batch.
+            # Separate read-only snapshots and fixed auditor IPs, never shared state.
+            direct_proxy(Docker(),self.egress,self.direct['proxy_image'])
+            for kind,_,phase,_ in specs:
+                if opt.get(kind): emit(self.progress,phase)
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures=[pool.submit(audit,spec,61+i) for i,spec in enumerate(specs)]
+                    rows=[f.result() for f in futures]
+            finally:
+                direct_proxy(Docker(),self.egress,self.direct['proxy_image'])
+        else:
+            rows=[]
+            for spec in specs:
+                if opt.get(spec[0]): emit(self.progress,spec[2])
+                rows.append(audit(spec))
+        for row in rows:
+            kind=row['kind']
+            self.rows.append(row)
+            text=row.get('text','') if row.get('status')=='COMPLETED' else ''
             verdict=ecc._parse_verdict(text)
-            if verdict: self.rows[-1]['verdict']=verdict
+            if verdict: row['verdict']=verdict
             if verdict=='FAIL':
                 if kind=='review': outcome.review_fail_text=text
                 else: outcome.security_fail_text=text
@@ -108,6 +143,13 @@ class Services:
                 return {'candidate':candidate,'reports':list(self.rows)}
             except Exception as exc:
                 self.rows.append({'kind':'review_fix','status':'UNAVAILABLE','reason':type(exc).__name__})
+        for command in opt.get('extra_commands', []):
+            if any(r.get('command') == command for r in self.rows):
+                continue
+            emit(self.progress, 'ECC_COMMAND')
+            row = self.call_row(raw, 'ecc_command', 'Examine le candidat testé en lecture seule. '+context, command=command, model=opt.get('command_model'))
+            row['command'] = command
+            self.rows.append(row)
         message=None
         if opt.get('commit_message'):
             emit(self.progress,'ECC_COMMIT_MESSAGE')

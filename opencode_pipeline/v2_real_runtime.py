@@ -203,7 +203,7 @@ class RealGatewayRun:
 
 
 def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_path: Path, seccomp: Path,
-            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None, runtime_unqualified: bool = False, native_original: dict[str, Any] | None = None) -> Path:
+            scanner: Path, scanner_sha: str, *, key: str, model: str, egress: str, calls: int, seconds: int, native_ecc_hooks: bool = False, direct: dict[str, str] | None = None, runtime_unqualified: bool = False, native_original: dict[str, Any] | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", command_recipe: dict | None = None) -> Path:
     if not prompt or len(prompt.encode()) > 96000:
         raise ValueError('real-prompt-size')
     entries = validate_archive(raw)
@@ -241,10 +241,13 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                 direct_proxy(docker, egress, direct['proxy_image'])
                 full_model = direct['provider'] + '/' + model
                 cfg = native_provider.config(full_model, allowed, calls, seconds)
+                if command_recipe:
+                    from .v2_ecc_commands import register
+                    cfg = register(cfg, command_recipe, 'pipeline-edit', stage_instruction='Follow the controller stage instruction in the arguments; host runs all tests and controls publication.')
                 journal.transition('RUNNING')
                 code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], egress,
                         cfg, prompt, key, seconds, forbidden, model=full_model, ecc_observation=observed,
-                        native_calls=calls, native_evidence=native_http)
+                        native_calls=calls, native_evidence=native_http, **({'ecc_profile':ecc_profile} if ecc_profile else {}), **({'ecc_disabled_hooks':ecc_disabled_hooks} if ecc_disabled_hooks else {}), **({'native_command':command_recipe['command']} if command_recipe else {}))
                 direct_proxy(docker, egress, direct['proxy_image'])
             else:
                 gateway = RealGatewayRun(docker, images['gateway']['image_id'], rid, token, key, model, egress, seccomp,

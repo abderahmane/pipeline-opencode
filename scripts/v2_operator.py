@@ -109,11 +109,11 @@ def main(argv: list[str] | None = None) -> int:
         if not any(a == '--ecc-joint-evidence' or a.startswith('--ecc-joint-evidence=') for a in args[1:]):
             raise SystemExit('ecc-run requires --ecc-joint-evidence and --ecc-evidence-sha256')
         args[0] = args[0].removeprefix('ecc-')
-    if args and args[0] in ('run', 'issue-run'):
+    if args and args[0] in ('run', 'issue-run', 'recover-publication'):
         # All admission/credential/publication flags remain owned by the
         # existing CLI. In particular no authorization flags are synthesized.
         from scripts.v2_real_git import main as pilot
-        if not any(a == '--ecc-command' or a.startswith('--ecc-command=') for a in args):
+        if args[0] != 'recover-publication' and not any(a == '--ecc-command' or a.startswith('--ecc-command=') for a in args):
             args += ['--ecc-command', 'tdd']
         try:
             return pilot(args)

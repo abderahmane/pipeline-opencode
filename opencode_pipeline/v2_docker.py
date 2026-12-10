@@ -190,8 +190,8 @@ class WorkVolume:
                 or (row.get('Config', {}).get('Labels') or {}).get('pl2.run') != self.journal.run_id):
             raise DockerError('volume-keeper-lost')
 
-    def create(self, name: str, image: str, role: str, network: str, entry: str, args: list[str], *, stdin: bool = False, dependencies: WorkVolume | None = None, native_ip: bool = False) -> None:
-        if native_ip and (network != 'opencode-v2-direct-internal' or role not in ('developer', 'auditor')):
+    def create(self, name: str, image: str, role: str, network: str, entry: str, args: list[str], *, stdin: bool = False, dependencies: WorkVolume | None = None, native_ip: bool | int = False) -> None:
+        if native_ip and (network != 'opencode-v2-direct-internal' or role not in ('developer', 'auditor') or (native_ip is not True and (native_ip not in (61,62) or role!='auditor'))):
             raise ValueError('native-provider-network')
         self.docker.image(image)
         if dependencies is not None:
@@ -202,7 +202,7 @@ class WorkVolume:
                                dependency_volume=dependencies.name if dependencies is not None else None)
         self.docker.command('create', '--name', name, '--label', 'pl2.run=' + self.journal.run_id,
                             *(['-i'] if stdin else []), *docker_args(profile, seccomp_path=str(self.seccomp)),
-                            *(['--ip', '10.214.0.60'] if native_ip else []),
+                            *(['--ip', '10.214.0.'+str(60 if native_ip is True else native_ip)] if native_ip else []),
                             '--entrypoint', entry, image, *args)
         try:
             row = self.docker.inspect('inspect', name)

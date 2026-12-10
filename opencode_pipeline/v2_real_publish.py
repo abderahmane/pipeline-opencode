@@ -187,9 +187,19 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     if branch_commit(api, project, target) != target_base:
         raise ValueError('real-publish-target-moved')
     if resume_work:
-        verify_resume(api, project, target, iid, resume_work, commit)
+        verify_resume(api, project, target, iid, resume_work, resume_work['head'])
+        if resume_work.get('local_commit', commit) != commit or git(source,'merge-base',resume_work['head'],commit).decode().strip()!=resume_work['head']:
+            raise ValueError('resume-local-commit-mismatch')
         if git(source,'merge-base',target_base,commit).decode().strip()!=target_base:
             raise ValueError('resume-target-diverged')
+    if resume_work and (resume_work.get('mr_iid') is None or resume_work.get('recover_publication') is True):
+        from .v2_resume import retest
+        result = retest(source,commit,out,lock,seccomp,scanner,scanner_sha,target_commit=target_base,
+                        test_profile=test_profile,timeout=test_timeout,runtime_unqualified=runtime_unqualified,progress=progress)
+        if result['status'] == 'PASS' and publish:
+            emit(progress,'DRAFT_PUBLICATION')
+            return publish_recovered(api,token,out,result,project,target,issue,authors,resume_work)
+        return result
     task_data: dict[str, Any] = {'issue': issue, 'instruction': 'Implement the requested change within the explicitly admitted files.'}
     phase_options = dict(review_options) if review_options is not None else None
     phase_issue = dict(issue) | {'project':project}
@@ -221,7 +231,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
         return result
     emit(progress, 'DRAFT_PUBLICATION')
     return publish_draft(api, token, out, result, project, target, issue, authors,
-                         **({'resume_work':resume_work} if resume_work else {}))
+                         **({'resume_work':resume_work} if resume_work else {}),
+                         **({'test_profile':test_profile} if test_profile != 'python-unittest' else {}))
 
 
 def verify_resume(api, project, target, iid, work, commit):
@@ -240,7 +251,7 @@ def verify_resume(api, project, target, iid, work, commit):
 
 
 def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], project: str,
-                  target: str, issue: dict[str, Any], authors: tuple[str, ...], *, resume_work: dict | None = None) -> dict[str, Any]:
+                  target: str, issue: dict[str, Any], authors: tuple[str, ...], *, resume_work: dict | None = None, test_profile: str = 'python-unittest') -> dict[str, Any]:
     before, after = verified_candidate(out, result)
     if issue_snapshot(api, issue['project'], issue['iid'], authors) != issue:
         raise ValueError('real-publish-issue-changed')
@@ -248,12 +259,38 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
     if branch_commit(api, project, target) != target_base:
         raise ValueError('real-publish-target-moved')
     if resume_work:
-        verify_resume(api,project,target,issue['iid'],resume_work,before)
+        verify_resume(api,project,target,issue['iid'],resume_work,resume_work['head'])
+        if resume_work.get('local_commit',resume_work['head']) != before:
+            raise ValueError('resume-local-commit-mismatch')
         branch = resume_work['branch']
     else:
         branch = f'opencode-v2/issue-{issue["iid"]}-{after[:16]}'
         if branch == target or branch_commit(api, project, branch, missing=True) is not None:
             raise ValueError('real-publish-branch-exists')
+        from .v2_local_publication import save_checkpoint
+        save_checkpoint(out, result, api.base, project, target, issue, branch, test_profile)
+    return publish_checked(api,token,out,result,project,target,issue,authors,branch,before,after,target_base,resume_work)
+
+
+def publish_recovered(api,token,out,result,project,target,issue,authors,work):
+    from .v2_worktree_guard import pack_tree
+    saved=json.loads((out/'resume-tests.json').read_text())
+    after=result['commit_after']; before=result['commit_before']; repo=out/'candidate'
+    if (saved != result or result['status']!='PASS' or result['test_exit']!=0 or
+        git(repo,'rev-parse','HEAD').decode().strip()!=after or git(repo,'status','--porcelain','-z') or
+        hashlib.sha256(pack_tree(repo,exclude_generated=True)[0]).hexdigest()!=result['final_tree_sha256']):
+        raise ValueError('resume-publication-not-tested')
+    if (work.get('mr_iid') is not None and work.get('recover_publication') is not True) or work.get('local_commit',work['head'])!=after:
+        raise ValueError('resume-publication-identity')
+    verify_resume(api,project,target,issue['iid'],work,work['head'])
+    if issue_snapshot(api,issue['project'],issue['iid'],authors)!=issue or branch_commit(api,project,target)!=before:
+        raise ValueError('resume-publication-changed')
+    return publish_checked(api,token,out,result,project,target,issue,authors,work['branch'],before,after,before,work)
+
+
+def publish_checked(api,token,out,result,project,target,issue,authors,branch,before,after,target_base,resume_work):
+    if resume_work and git(out/'candidate', 'merge-base', resume_work['head'], after).decode().strip() != resume_work['head']:
+        raise ValueError('resume-publication-non-fast-forward')
     intent = dict(project=project, target=target, branch=branch, before=before, after=after,
                   issue_project=issue['project'], iid=issue['iid'])
     # Durable intent forbids replay after a timeout/crash. Operator must inspect
@@ -261,7 +298,8 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
     durable(out / 'publication-intent.json', json.dumps(intent, sort_keys=True).encode())
     receipt: dict[str, Any] = dict(intent, status='FAIL', published=False, production_ready=False, stage='push')
     try:
-        push_new(out / 'candidate', api.base, project, branch, after, token, **({'expected':before} if resume_work else {}))
+        if not resume_work or resume_work['head'] != after:
+            push_new(out / 'candidate', api.base, project, branch, after, token, **({'expected':resume_work['head']} if resume_work else {}))
         receipt['stage'] = 'verify-branch'
         if branch_commit(api, project, branch) != after or branch_commit(api, project, target) != target_base:
             raise ValueError('real-publish-branch-mismatch')

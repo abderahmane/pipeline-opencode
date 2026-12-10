@@ -278,7 +278,7 @@ def pack_joint(proof: Path, lockfile: Path, out: Path, summary: dict) -> str:
 
 def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stage: Callable[[str], None],
             *, source: Path | None = None, commit: str = '', files: dict | None = None,
-            qualification: bool = True) -> dict:
+            qualification: bool = True, native_providers: tuple[str,...] = ()) -> dict:
     """Build runtime resources; perform separate qualification only when requested."""
     from urllib.parse import urlsplit
     # No arbitrary environment proxy, URL or target-controlled credentials.
@@ -344,7 +344,10 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     # The native client obtains its public model definitions from models.dev.
     # Only its official catalogue is added; the proxy still denies all other hosts.
     if native:
+        from opencode_pipeline.v2_native_provider import ROUTES
         hosts.append('models.dev')
+        hosts.extend(urlsplit(ROUTES[p][0]).hostname for p in native_providers if p in ROUTES)
+        hosts=list(dict.fromkeys(hosts))
     (proxy / 'allowlist.txt').write_text('\n'.join(hosts) + '\n')
     for p in (proxy / 'squid.conf', proxy / 'allowlist.txt'):
         p.chmod(0o644)

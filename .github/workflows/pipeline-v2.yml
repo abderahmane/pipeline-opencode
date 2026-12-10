@@ -86,6 +86,8 @@ jobs:
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
           V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
           ISSUE_INPUT: ${{ inputs.issue }}
+          V2_REWORK_EXISTING: ${{ vars.V2_REWORK_EXISTING || 'false' }}
+          V2_RESOLUTION_COMMIT: ${{ vars.V2_RESOLUTION_COMMIT }}
           SONDE_INPUT: ${{ inputs.sonde }}
           DRY_RUN_INPUT: ${{ inputs.dry_run }}
           PUBLISH_INPUT: ${{ inputs.publish }}
@@ -112,6 +114,16 @@ jobs:
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
           MODEL_FIX: ${{ vars.MODEL_FIX }}
           ECC_USE_PLAN_SKILL: ${{ vars.ECC_USE_PLAN_SKILL || 'true' }}
+          ECC_PARALLEL_AUDITS: ${{ vars.ECC_PARALLEL_AUDITS || 'false' }}
+          ECC_HOOK_PROFILE: ${{ vars.ECC_HOOK_PROFILE || 'strict' }}
+          ECC_DISABLED_HOOKS: ${{ vars.ECC_DISABLED_HOOKS }}
+          ECC_NATIVE_COMMANDS: ${{ vars.ECC_NATIVE_COMMANDS }}
+          ECC_MODEL_COMMAND: ${{ vars.ECC_MODEL_COMMAND }}
+          ECC_AGENT_MODELS: ${{ vars.ECC_AGENT_MODELS }}
+          ECC_TDD_REQUIRED: ${{ vars.ECC_TDD_REQUIRED || 'false' }}
+          ECC_TDD_REFACTOR: ${{ vars.ECC_TDD_REFACTOR || 'true' }}
+          ECC_MODEL_TDD: ${{ vars.ECC_MODEL_TDD }}
+          ECC_MODEL_PLAN: ${{ vars.ECC_MODEL_PLAN }}
           ECC_USE_TDD_WORKFLOW: ${{ vars.ECC_USE_TDD_WORKFLOW || 'true' }}
           ECC_BUILD_FIX_ENABLED: ${{ vars.ECC_BUILD_FIX_ENABLED || 'false' }}
           ECC_MODEL_BUILD_FIX: ${{ vars.ECC_MODEL_BUILD_FIX }}
@@ -149,6 +161,7 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_AUTH_JSON: ${{ secrets.OPENCODE_AUTH_JSON }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python -m scripts.v2_actions
       - name: Conserver uniquement les ressources qualifiées
         if: ${{ always() && steps.execution.outputs.qualified_cache_ready == 'true' }}

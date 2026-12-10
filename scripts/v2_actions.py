@@ -233,6 +233,14 @@ def previous_work(api: GitLab, project: str, iid: int, target: str) -> dict | No
     return None
 
 
+def publication_recovery(work: dict | None, *, requested: str, rework: bool = False) -> bool:
+    # Explicit issue numbers also resume safely by default. Rework is an
+    # independent operator decision, never inferred from a retry.
+    if rework and not requested:
+        raise ValueError('v2-rework-requires-explicit-issue')
+    return bool(work and (work.get('mr_iid') is None or not rework))
+
+
 def prior_publication(api: GitLab, project: str, iid: int) -> bool:
     # Historical public helper, not a gate in the live runner.
     prefix = f'opencode-v2/issue-{iid}-'
@@ -340,6 +348,10 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
     """
     if explicit.strip():
         return explicit.strip()
+    from opencode_pipeline.v2_native_provider import ROUTES
+    route = ROUTES.get(model.partition('/')[0])
+    if route and env.get(route[1], '').strip():
+        return env[route[1]].strip()
     auth_json = env.get('OPENCODE_AUTH_JSON', '')
     if auth_json.strip():
         try:
@@ -360,9 +372,18 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
 def review_options(env: dict, model: str) -> dict:
     # Reuse V1 variable names and their precedence. Explicit disable remains valid.
     enabled = env.get('ECC_ENABLED', 'true') != 'false'
-    return {'ecc_enabled':enabled, 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
+    from opencode_pipeline.v2_ecc_commands import names, agent_models
+    requested_commands = [s.strip() for s in env.get('ECC_NATIVE_COMMANDS','').split(',')]
+    extras = (sorted(names()) if 'all' in requested_commands else list(dict.fromkeys(s for s in requested_commands if s in names()))) if enabled else []
+    models = agent_models(env.get('ECC_AGENT_MODELS','')) if enabled else {}
+    return {'ecc_enabled':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','false')=='true',
+            'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
+            'extra_commands':extras, 'command_model':env.get('ECC_MODEL_COMMAND') or env.get('ECC_MODEL') or model, 'tdd_refactor':env.get('ECC_TDD_REFACTOR','true')!='false', 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
             'tdd':enabled and env.get('ECC_USE_TDD_WORKFLOW','true')!='false',
+            'tdd_required':env.get('ECC_TDD_REQUIRED','false')=='true',
             'fix_model':env.get('MODEL_FIX') or model,
+            'tdd_model':env.get('ECC_MODEL_TDD') or env.get('ECC_MODEL') or model,
+            'plan_model':env.get('ECC_MODEL_PLAN') or env.get('ECC_MODEL') or model,
             'build_fix':enabled and env.get('ECC_BUILD_FIX_ENABLED','false')=='true',
             'build_model':env.get('ECC_MODEL_BUILD_FIX') or env.get('ECC_MODEL') or env.get('MODEL_FIX') or model,
             'commit_message':enabled and env.get('ECC_COMMIT_MESSAGE_ENABLED','false')=='true',
@@ -438,7 +459,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -511,26 +532,55 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if publishing:
             transition(api,cfg,iid,snapshot,next(x for x in row['labels'] if st.is_status(x)),st.to_test)
         return
+    # A retry must never launch another developer on an existing publication.
+    # Deliberate rework remains available with an explicit operator switch.
+    recovering = publication_recovery(work, requested=requested, rework=flag(env.get('V2_REWORK_EXISTING') or 'false'))
+    resolution = env.get('V2_RESOLUTION_COMMIT', '').strip()
+    if resolution:
+        require(bool(requested) and bool(work) and recovering and bool(re.fullmatch(r'[a-f0-9]{40}', resolution)), 'resume-resolution-explicit-issue-required')
     target_commit = commit
     source = temp / 'target.git'
     if work:
         commit = work['head']
         clone_pinned(source,temp,cfg,project,work['branch'],token,commit)
-        require(git(source,'merge-base',target_commit,commit).decode().strip() == target_commit,'resume-target-diverged')
-        report.update(resume_branch=work['branch'],resume_mr=work['mr_iid'],resume_commit=commit)
+        from opencode_pipeline.v2_resume import integrate
+        target_source = temp / 'target-update.git'
+        clone_pinned(target_source,temp,cfg,project,target,token,target_commit)
+        git(source,'-c','protocol.file.allow=always','fetch','--no-tags',str(target_source),target_commit)
+        if resolution:
+            resolution_branch = f'opencode-v2-resolution/issue-{iid}'
+            require(branch_commit(api, project, resolution_branch) == resolution, 'resume-resolution-remote-identity')
+            resolution_source = temp / 'resolution.git'
+            clone_pinned(resolution_source, temp, cfg, project, resolution_branch, token, resolution)
+            git(source, '-c', 'protocol.file.allow=always', 'fetch', '--no-tags', str(resolution_source), resolution)
+            commit = integrate(source, commit, target_commit, resolution=resolution)
+            report['resume_resolution_commit'] = resolution
+        else:
+            commit = integrate(source,commit,target_commit)
+        if commit != work['head']:
+            report['resume_integrated_commit'] = commit
+        report.update(resume_branch=work['branch'],resume_mr=work['mr_iid'],resume_commit=work['head'])
     else:
         clone_pinned(source, temp, cfg, project, target, token, commit)
     files = inventory(source, commit)
     # Explicit operator restrictions remain authoritative. In their absence,
     # derive exact editable paths from the pinned tree, never from a glob or
     # an issue-controlled permission list.
-    if not paths and not new:
+    if recovering:
+        # A remote feature branch without a MR is a publication recovery.
+        # Do not invent another test or development scope.
+        paths, new = tuple(p for p in files if not protected_edit(p)), ()
+        report['scope_mode'] = 'publication_recovery'
+    elif not paths and not new:
         paths, new = derive_scope(files, profile, iid, issue_to_task(row | {'labels':[statuses.TODO]+[x for x in row['labels'] if not st.is_status(x)]})['Prompt'])
         report['scope_mode'] = 'automatic'
     else:
         report['scope_mode'] = 'explicit'
     report.update(editable_count=len(paths), new_files=list(new))
-    check_inventory(files, paths, profile, new)
+    if recovering:
+        plan(profile,set(files))
+    else:
+        check_inventory(files, paths, profile, new)
     qualification_only = flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
     if flag(env['DRY_RUN_INPUT']) and not qualification_only:
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
@@ -538,14 +588,37 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # From here on, explicit live dispatch. The trusted runner can prepare the
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
-    if not qualification_only:
-        key = provider_api_key(env, key, model)
+    review = review_options(env, model)
+    from opencode_pipeline.v2_native_provider import ROUTES
+    native_key_files = {}
+    native_keys = []
+    if not qualification_only and not recovering:
+        key = provider_api_key(env, key if model.startswith('opencode/') or model.partition('/')[0] not in ROUTES else '', model)
+        models = [v for k,v in review.items() if k.endswith('_model') and isinstance(v,str) and '/' in v]
+        models.extend(review['agent_models'].values())
+        for chosen in models:
+            provider_name = chosen.partition('/')[0]
+            if provider_name in native_key_files or provider_name not in ROUTES or provider_name == model.partition('/')[0]:
+                continue
+            try:
+                credential = provider_api_key(env, env.get('OPENCODE_API_KEY','') if provider_name=='opencode' else '', chosen)
+            except ValueError:
+                continue  # unavailable secondary role is reported by the service
+            path = temp / ('native-'+provider_name+'.key')
+            private_write(path,credential)
+            native_key_files[provider_name]=str(path)
+            native_keys.append(credential.encode())
+        review['native_key_files']=native_key_files
     keyfile, gitkey, providerfile = (temp / n for n in ('provider.key', 'gitlab.key', 'provider.json'))
     # Native file permission/format checks, not a provider-specific length
     # requirement. No separate provider call before resource preparation.
     automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
     resources = RESOURCES
     unqualified = automatic and not qualification_only
+    if review['agent_models'] and not (qualification_only or recovering):
+        require(unqualified and model.partition('/')[0] in ROUTES, 'ecc-agent-model-map-native-only')
+    if review['tdd_required'] and not (qualification_only or recovering):
+        require(unqualified and review['tdd'] and review['tdd_refactor'], 'tdd-required-native-cycle-unavailable')
     evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
     compose_env = clean_env()
     if automatic:
@@ -554,12 +627,13 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if not qualification_only:
             private_write(keyfile, key)
             private_write(gitkey, token)
-            private_key(keyfile)
+            if not recovering:
+                private_key(keyfile)
             private_key(gitkey)
         provider_name, sep, _ = model.partition('/')
         require(bool(sep), 'configured-model-provider-required')
         example = json.loads((ROOT / 'config/v2-direct/provider.example.json').read_text())
-        url = env.get('V2_PROVIDER_BASE_URL') or (example['base_url'] if provider_name == example['provider'] else '')
+        url = env.get('V2_PROVIDER_BASE_URL') or (ROUTES[provider_name][0] if provider_name in ROUTES else (example['base_url'] if provider_name == example['provider'] else ''))
         require(bool(url), 'provider-base-url-required-for-selected-provider')
         resources = temp / 'resources'
         def stage(name: str) -> None:
@@ -567,7 +641,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
         if unqualified:
             prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit,
-                                         files=files, qualification=False)
+                                         files=files, qualification=False, **({'native_providers':tuple(native_key_files)} if native_key_files else {}))
             lock, scanner, refs, provider = runtime_resources(resources)
             require(prepared['lock'] == lock['content_key'], 'runtime-manifest-identity-mismatch')
             report['qualification'] = {'status': 'NOT_PERFORMED', 'lock': lock['content_key']}
@@ -681,10 +755,9 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             args += ['--allowed-author', author]
         args += ['--expected-issue-sha256',hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()]
         if work:
-            args += ['--resume-work',json.dumps(work | {'target_commit':target_commit})]
+            args += ['--resume-work',json.dumps(work | {'target_commit':target_commit, 'local_commit':commit, 'recover_publication':recovering})]
         if flag(env['PUBLISH_INPUT']):
             args.append('--authorize-draft-publication')
-        review = review_options(env, model)
         review['design'] = review['design'] and (env.get('DESIGN_REVIEW_REQUIRED')=='true' or (env.get('DESIGN_REVIEW_LABEL') or 'design::required') in fresh.get('labels',[]))
         if unqualified:
             args += ['--review-options', json.dumps(review)]
@@ -692,11 +765,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         try:
             review_rounds = 1+max(0,int(review['review_fixes']))+max(0,int(review['acceptance_fixes']))
             design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
-            review_time = max(0,int(review['seconds']))*(6*review_rounds+design_rounds) if unqualified else 0
+            review_time = max(0,int(review['seconds']))*((6+len(review.get('extra_commands',[])))*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
-                         max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time))
+                         max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time+(int(review['seconds'])+2*limits[2]+120 if unqualified and review['tdd'] else 0)))
         # Retain safe progress and exit status even when the child has no JSON.
         report['pipeline_exit'] = proc.returncode
         try:
@@ -712,6 +785,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             raise ValueError('real-v2-no-json-result') from None
         require(isinstance(result, dict), 'real-v2-invalid-result')
         report['published'] = result.get('published') is True
+        if result.get('tdd_status') in ('BASELINE_NOT_GREEN','RED_NOT_OBSERVED','RED_OBSERVED','RED_GREEN_OBSERVED','RED_GREEN_REFACTOR_OBSERVED','UNAVAILABLE'):
+            report['tdd_status']=result['tdd_status']
+        if result.get('resumed_publication') is True:
+            report['resumed_publication'] = True
+            report['provider_called'] = False
         report['native_ecc_hooks_requested'] = result.get('native_ecc_hooks_requested') is True
         if result.get('provider_transport') in ('native-opencode', 'gateway'):
             report['provider_transport'] = result['provider_transport']
@@ -744,7 +822,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         # notes before publish_draft's strict snapshot checks or status feedback.
         notes = []
         try:
-            rows, notes = operation_reports(result, out, scanner, (token.encode(), key.encode()))
+            rows, notes = operation_reports(result, out, scanner, (token.encode(), key.encode(), *native_keys))
             if rows:
                 report['operation_reports'] = rows
         except Exception as exc:
@@ -798,7 +876,7 @@ def dispatch(env: dict[str, str], temp: Path, report: dict, token: str, key: str
     if not flag(env.get('BATCH_INPUT', 'false')):
         run(env, temp, report, token, key)
         return
-    require(not flag(env['SONDE_INPUT']) and not env.get('ISSUE_INPUT', '').strip(), 'batch-incompatible-inputs')
+    require(not flag(env['SONDE_INPUT']) and not env.get('ISSUE_INPUT', '').strip() and not flag(env.get('V2_REWORK_EXISTING') or 'false') and not env.get('V2_RESOLUTION_COMMIT', '').strip(), 'batch-incompatible-inputs')
     require(not env.get('ALLOW_INPUT', '').strip() and not env.get('NEW_INPUT', '').strip(), 'batch-requires-per-project-allowlist')
     limit = env.get('BATCH_LIMIT_INPUT', '1')
     require(bool(re.fullmatch(r'[1-9][0-9]*', limit)), 'positive-batch-limit-required')
@@ -826,7 +904,10 @@ def main() -> int:
     token = os.environ.pop('GITLAB_TOKEN', '')
     key = os.environ.pop('OPENCODE_API_KEY', '')
     auth_json = os.environ.pop('OPENCODE_AUTH_JSON', '')
+    openrouter_key = os.environ.pop('OPENROUTER_API_KEY', '')
     env = dict(os.environ)
+    env['OPENROUTER_API_KEY'] = openrouter_key
+    env['OPENCODE_API_KEY'] = key
     env['OPENCODE_AUTH_JSON'] = auth_json
     report: dict = {'status': 'FAIL', 'production_ready': False, 'published': False}
     destination = Path(env['RUNNER_TEMP']) / 'pipeline-v2-summary.json'
@@ -840,10 +921,11 @@ def main() -> int:
         report['status'] = 'BLOCKED' if report.get('mode') != 'live' else 'FAIL'
         report['reason'] = reason_code(exc)
     try:
-        selected_key = provider_api_key(env, key, env.get('MODEL_DEV') or 'opencode/big-pickle')
+        selected_model = env.get('MODEL_DEV') or 'opencode/big-pickle'
+        selected_key = provider_api_key(env, '' if selected_model.startswith('openrouter/') else key, selected_model)
     except ValueError:
         selected_key = ''
-    if any(s and s in str(report) for s in (token, key, selected_key, auth_json)):
+    if any(s and s in str(report) for s in (token, key, selected_key, auth_json, openrouter_key)):
         report = {'status': 'FAIL', 'reason': 'redacted', 'production_ready': False}
     text = json.dumps(report, sort_keys=True, ensure_ascii=True)
     destination.write_text(text + '\n')

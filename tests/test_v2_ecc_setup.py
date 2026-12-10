@@ -24,6 +24,10 @@ def config(tmp_path, monkeypatch):
     for key in ('source', 'task_file', 'out', 'monitor_directory'):
         row[key] = str(tmp_path / key)
     row['commit'] = 'a' * 40
+    # Positive discovery tests exercise the original matching-policy contract.
+    # The real current-policy rejection is tested independently below.
+    historical = setup.read_historical_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
+    monkeypatch.setattr(setup, 'policy_key', lambda: historical['policy_key'])
     monkeypatch.setattr(setup, 'Docker', FakeDocker)
     monkeypatch.setattr(setup, 'scanner_candidates', lambda *_: [])
     monkeypatch.setattr(setup.local, 'endpoint', lambda *_: pytest.fail('unconfigured provider inspected'))
@@ -31,9 +35,13 @@ def config(tmp_path, monkeypatch):
 
 
 def test_bundled_evidence():
-    row = setup.read_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
+    path, seccomp = setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json'
+    row = setup.read_historical_lock(path, seccomp)
     assert row['status'] == 'QUALIFIED'
     assert len(row['images']) == 4
+    assert row['policy_key'] != setup.policy_key()
+    with pytest.raises(ValueError, match='reference-lock-context-mismatch'):
+        setup.read_lock(path, seccomp)
 
 
 def test_auto_detect_does_not_grant(config, tmp_path):
@@ -130,3 +138,14 @@ def test_profile_symlink_refused(tmp_path):
     path.symlink_to(tmp_path / 'target')
     with pytest.raises(ValueError, match='profile-file-required'):
         setup.setup(path, apply=True)
+
+
+def test_stale_policy_discovery_does_not_admit(config, monkeypatch, tmp_path):
+    from opencode_pipeline.v2_image_lock import policy_key
+    monkeypatch.setattr(setup, 'policy_key', policy_key)
+    proposal, report = setup.discover(config, home=tmp_path)
+    assert proposal['lock'] == config['lock']
+    assert proposal['scanner_sha256'] == config['scanner_sha256']
+    assert report['status'] == 'BLOCKED'
+    assert 'qualified-lock-or-seccomp-invalid' in {r['code'] for r in report['blockers']}
+    assert report['provider_called'] is False and report['production_ready'] is False

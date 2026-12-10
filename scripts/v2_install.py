@@ -128,7 +128,7 @@ def image_id(docker: Docker, ref: str) -> str:
 
 
 def expected_images() -> dict[str, str]:
-    lock = setup.read_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
+    lock = setup.read_historical_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
     return {role: item['image_id'] for role, item in lock['images'].items()} | {'ecc': LINUX_IMAGE}
 
 
@@ -286,7 +286,7 @@ def availability(docker: Docker) -> dict[str, Any]:
                 raise ValueError('image-identity')
         except (DockerError, ValueError, KeyError):
             missing.append(role)
-    lock = setup.read_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
+    lock = setup.read_historical_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
     scanner = None
     for path in setup.scanner_candidates(Path.home(), setup.QUALIFIED / 'agent-image.lock.json'):
         try:
@@ -296,15 +296,17 @@ def availability(docker: Docker) -> dict[str, Any]:
                 break
         except (OSError, ValueError):
             continue
+    current_policy = lock['policy_key'] == setup.policy_key()
     return {'missing_admitted_images': missing, 'verified_scanner': scanner,
-            'pipeline_resources_present': not missing and scanner is not None,
+            'historical_lock_matches_current_policy': current_policy,
+            'pipeline_resources_present': current_policy and not missing and scanner is not None,
             'pipeline_ecc_image_id': LINUX_IMAGE, 'provider_checked': False, 'production_ready': False}
 
 
 def install_scanner(docker: Docker, image: str) -> str | None:
     # Reuse the V1 build's scanner only if the exact existing Linux trust pin
     # matches. Never replace an existing binary or silently grant trust.
-    lock = setup.read_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
+    lock = setup.read_historical_lock(setup.QUALIFIED / 'agent-image.lock.json', setup.QUALIFIED / 'seccomp.json')
     target = Path.home() / '.local/bin/gitleaks'
     if target.exists() or target.is_symlink():
         return None
@@ -364,10 +366,11 @@ def main() -> int:
             image = image_id(docker, TAG)
             verify_installed(docker, image)
             proof = smoke(docker, image) if args.action == 'smoke' else None
+        resources = availability(docker)
         report = {'status': 'IMAGE_AVAILABLE' if args.action == 'check' else 'OFFLINE_IMAGE_READY',
                   'image': image, 'tag': TAG, 'opencode': '2.3.0', 'ecc': '2.2.3',
-                  'image_admitted_for_pipeline': image == LINUX_IMAGE, 'smoke': proof,
-                  'provider_called': False} | availability(docker)
+                  'image_admitted_for_pipeline': image == LINUX_IMAGE and resources['historical_lock_matches_current_policy'], 'smoke': proof,
+                  'provider_called': False} | resources
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as exc:

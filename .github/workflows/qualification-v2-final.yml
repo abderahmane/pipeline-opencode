@@ -1,0 +1,81 @@
+# Qualification synthétique uniquement. Aucun secret ni mutation GitLab.
+name: qualification-v2-final
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Configure Git temporaire
+        run: |
+          git config --global user.name 'CI qualification V2'
+          git config --global user.email 'ci@example.com'
+          git config --global commit.gpgsign false
+      - name: Dépendances verrouillées
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Régression V2 et ECC
+        run: python -m pytest tests/test_v2*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+      - name: Rapport des tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-regression.xml
+          if-no-files-found: warn
+          retention-days: 7
+  docker-ecc:
+    needs: local-regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [python-unittest, node]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dépendances verrouillées
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Qualification réelle Docker sur données synthétiques
+        env:
+          QUALIFICATION_PROFILE: ${{ matrix.profile }}
+        run: |
+          python -m scripts.v2_final_qualification --authorize-synthetic \
+            --profile "$QUALIFICATION_PROFILE" --out "$RUNNER_TEMP/v2-final"
+      - name: Conserver les preuves synthétiques uniquement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-docker-${{ matrix.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v2-final/summary.json
+            ${{ runner.temp }}/v2-final/ecc-catalog-tests.xml
+            ${{ runner.temp }}/v2-final/resources/agent-image.lock.json
+            ${{ runner.temp }}/v2-final/resources/seccomp.json
+            ${{ runner.temp }}/v2-final/resources/build.json
+            ${{ runner.temp }}/v2-final/resources/prepared.json
+            ${{ runner.temp }}/v2-final/resources/registry.json
+            ${{ runner.temp }}/v2-final/resources/provider.json
+            ${{ runner.temp }}/v2-final/resources/*-image.json
+            ${{ runner.temp }}/v2-final/resources/*-review.json
+            ${{ runner.temp }}/v2-final/resources/*-scan.json
+            ${{ runner.temp }}/v2-final/resources/ecc-joint-evidence.zip
+            ${{ runner.temp }}/v2-final/resources/ecc-source.zip
+          if-no-files-found: warn
+          retention-days: 7

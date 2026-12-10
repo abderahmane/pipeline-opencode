@@ -28,7 +28,7 @@ from .v2_progress import emit
 from .v2_failure_detail import failure_detail, safe_diagnostics
 
 TITLES = {'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
-          'shield': 'AgentShield', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
+          'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
           'acceptance':'Critères d’acceptation', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
@@ -94,14 +94,19 @@ def same_files(raw: bytes, other: bytes) -> bool:
 def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
                scanner: Path, scanner_sha: str, direct: dict, egress: str,
                *, kind: str, model: str, recipe: dict, key: str, calls: int, seconds: int,
-               forbidden: tuple[bytes, ...], role_override: str | None = None) -> dict:
+               forbidden: tuple[bytes, ...], role_override: str | None = None, parallel_slot: int | None = None) -> dict:
     role = role_override or AGENTS[kind][1]
-    if recipe['agent'] != role:
+    if recipe['agent'] and recipe['agent'] != role:
         raise ValueError('ecc-review-agent-mismatch')
     cfg = review_config(model, role, recipe['agent_guidance'], calls, seconds)
+    command = recipe.get('command')
+    if command:
+        from .v2_ecc_commands import register
+        cfg = register(cfg, recipe, role, stage_instruction='Read-only advisory review. The controller alone executes tests and applies changes. Report only actual findings.')
     scan_output(prompt.encode(), scanner, scanner_sha, forbidden=forbidden)
     docker = Docker()
-    direct_proxy(docker, egress, direct['proxy_image'])
+    if parallel_slot is None:
+        direct_proxy(docker, egress, direct['proxy_image'])
     rid = secrets.token_hex(12)
     with RunJournal(out / rid, rid) as journal:
         try:
@@ -109,9 +114,10 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
             journal.transition('RUNNING')
             evidence: dict[str, Any] = {}
             code, output, _ = agent_snapshot(volume, images['agent']['image_id'], egress, cfg, prompt, key,
-                        seconds, forbidden, agent=role, model=model, role='auditor', native_calls=calls, native_evidence=evidence)
+                        seconds, forbidden, agent=role, model=model, role='auditor', native_calls=calls, native_evidence=evidence, **({'parallel_slot':parallel_slot} if parallel_slot else {}), **({'native_command':command} if command else {}))
             journal.transition('EXITED')
-            direct_proxy(docker, egress, direct['proxy_image'])
+            if parallel_slot is None:
+                direct_proxy(docker, egress, direct['proxy_image'])
             scan_output(output, scanner, scanner_sha, forbidden=forbidden)
             journal.transition('EXPORTING')
             exported = volume.export()
@@ -123,7 +129,7 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
             if code or not text or not evidence.get('successful'):
                 raise ValueError('ecc-review-no-report')
             return {'kind':kind, 'status':'COMPLETED', 'agent':role, 'model':model, 'text':text,
-                    'requests':evidence['requests'], 'successful':evidence['successful']}
+                    'requests':evidence['requests'], 'successful':evidence['successful'], **({'command':command} if command else {})}
         except BaseException:
             failed(journal)
             raise

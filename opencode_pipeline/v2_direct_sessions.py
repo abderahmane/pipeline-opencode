@@ -166,9 +166,11 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
-    if native and ((agent, role) not in (('pipeline-edit', 'developer'), ('code-reviewer', 'auditor'), ('security-reviewer', 'auditor'), ('planner', 'auditor')) or not model.startswith('opencode/') or native_evidence is None):
+    from .v2_ecc_commands import roles, names
+    permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
+    if native and (not permitted or model.partition('/')[0] not in ('opencode','openrouter') or native_evidence is None):
         raise ValueError('agent-profile-not-allowed')
     if not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
@@ -183,11 +185,20 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
         cfg = configure(cfg, **({'native': True} if native else {}))
         launcher = 'set -eu\n' + stage() + launcher
     if native:
+        import shlex
         from . import v2_native_provider as provider
         # Register ECC first, then the native guard; keep both trusted packages.
         cfg = provider.configure(cfg)
-        launcher = 'set -eu\n' + (stage() if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + NATIVE_WAIT
-    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model], stdin=True, **({'native_ip': True} if native else {}))
+        launcher = 'set -eu\n' + (stage() + ('export ECC_HOOK_PROFILE='+ecc_profile+'\n' if ecc_profile in ('minimal','standard','strict') else '') + 'export ECC_DISABLED_HOOKS='+shlex.quote(ecc_disabled_hooks)+'\n' if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + NATIVE_WAIT
+    if native_command is not None:
+        if not native or native_command not in names() or native_command not in json.loads(cfg).get('commands', {}):
+            raise ValueError('ecc-native-command-not-registered')
+        from .v2_command_api import launcher as command_launcher
+        entry = '(umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")'
+        if launcher.count(entry) != 1:
+            raise ValueError('ecc-native-command-launcher-mismatch')
+        launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command), 1)
+    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([native_command] if native_command else [])], stdin=True, **({'native_ip': parallel_slot or True} if native else {}))
     docker = volume.docker
     deadline = time.monotonic() + timeout
     def collect_native(require_success: bool = False):
@@ -271,11 +282,18 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     if one != two or any(v and v in one for v in forbidden):
                         raise ValueError('ecc-hook-evidence-mutated')
                     ecc_observation.update(observe(one))
+            command_output = None
+            if native_command is not None:
+                from .v2_command_api import RESULT, text_events
+                messages = docker.command('exec', name, 'cat', RESULT, limit=8*1024**2, timeout=10)
+                if any(v and v in messages for v in forbidden):
+                    raise ValueError('ecc-native-command-secret-output')
+                command_output = text_events(messages, agent, model)
             docker.command('exec', name, 'touch', '/tmp/r10-release')
             rc, raw = pending.result(timeout=max(1, deadline-time.monotonic()))
             if docker.stopped(name) != rc or rc:
                 raise DockerError('agent-not-stopped')
-            return rc, raw, first
+            return rc, command_output if command_output is not None else raw, first
         finally:
             docker.remove(name)
 

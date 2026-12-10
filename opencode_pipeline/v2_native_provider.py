@@ -21,18 +21,33 @@ PLUGIN = '/tmp/r1221-native-guard'
 EVENTS = '/tmp/r1221-native-http.jsonl'
 SOURCE = Path(__file__).resolve().parents[1] / 'scripts/ecc_v2_port/native_guard.mjs'
 OFFICIAL_HOST = 'opencode.ai'
+# Native official endpoints only. Never send a provider's credential to another
+# provider, and never manufacture free pricing for a model.
+ROUTES = {'opencode': ('https://opencode.ai/inference/openai/v1','OPENCODE_API_KEY'),
+          'openrouter': ('https://openrouter.ai/api/v1','OPENROUTER_API_KEY')}
 
 
 def selected(config: dict[str, str] | None, *, runtime_unqualified: bool) -> bool:
-    # The native client is required for the OpenCode free tier. Preserve the
-    # explicit legacy transports for other providers and qualified campaigns.
-    return bool(runtime_unqualified and config and config['provider'] == 'opencode'
-                and urlsplit(config['base_url']).hostname == OFFICIAL_HOST)
+    return bool(runtime_unqualified and config and config['provider'] in ROUTES
+                and urlsplit(config['base_url']).hostname == urlsplit(ROUTES[config['provider']][0]).hostname)
+
+
+def route(model, direct, main_key, key_files):
+    provider, sep, identifier = model.partition('/')
+    if not sep or provider not in ROUTES or not valid_id(identifier):
+        raise ValueError('native-provider-model')
+    if provider == direct['provider']:
+        return direct,main_key,identifier
+    from .v2_real_flow import private_key
+    path = key_files.get(provider)
+    if not path:
+        raise ValueError('native-provider-credential-missing')
+    return {'provider':provider,'base_url':ROUTES[provider][0],'proxy_image':direct['proxy_image']}, private_key(Path(path)), identifier
 
 
 def config(model: str, allowed: tuple[str, ...], calls: int, seconds: int) -> str:
     provider, sep, identifier = model.partition('/')
-    if provider != 'opencode' or not sep or not valid_id(identifier):
+    if provider not in ROUTES or not sep or not valid_id(identifier):
         raise ValueError('native-provider-model')
     Limits(calls, seconds, 1)
     cfg = edit_config({'OPENCODE_RUNTIME': 'v2'})
@@ -83,6 +98,7 @@ def configure(cfg: str) -> str:
 def stage(model: str, calls: int, seconds: int) -> str:
     # All sources are from the trusted controller. Nothing comes from the issue.
     text = SOURCE.read_text(encoding='utf-8')
+    variable = ROUTES[model.partition('/')[0]][1]
     package = '{"name":"pipeline-r1221-native-guard","version":"1.0.0","private":true,"type":"module","exports":"./index.js"}'
     lines = ['umask 077', 'mkdir ' + PLUGIN]
     for name, content in [('index.js', text), ('package.json', package)]:
@@ -90,7 +106,7 @@ def stage(model: str, calls: int, seconds: int) -> str:
         lines += ['printf %s ' + shlex.quote(content) + ' > ' + dest,
                   'printf "%s  %s\\n" ' + hashlib.sha256(content.encode()).hexdigest() + ' ' + dest + ' | sha256sum -c - >/dev/null']
     lines += ['chmod 0500 ' + PLUGIN + '; chmod 0400 ' + PLUGIN + '/*',
-              'IFS= read -r OPENCODE_API_KEY', 'test -n "$OPENCODE_API_KEY"', 'export OPENCODE_API_KEY',
+              'IFS= read -r '+variable, 'test -n "$'+variable+'"', 'export '+variable,
               'export PIPELINE_NATIVE_MODEL=' + shlex.quote(model),
               'export PIPELINE_NATIVE_CALLS=' + str(calls), 'export PIPELINE_NATIVE_SECONDS=' + str(seconds),
               'export HTTPS_PROXY=' + PROXY_URL + ' HTTP_PROXY=' + PROXY_URL + ' ALL_PROXY=' + PROXY_URL,

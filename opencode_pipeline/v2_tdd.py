@@ -1,0 +1,58 @@
+"""Host-observed RED/GREEN loop on a separate disposable checkout."""
+from __future__ import annotations
+import secrets
+import re
+from pathlib import Path
+from .v2_apply import apply_verified
+from .v2_new_files import is_test_addition, native_candidate_changes
+from .v2_output_guard import inspect_export
+from .v2_real_git import prepare
+from .v2_run_state import RunJournal
+from .v2_test_sandbox import run_tests_v2
+from .v2_progress import emit
+
+
+def test_only(raw, baseline, profile):
+    guard = inspect_export(raw, baseline['manifest'], baseline_modes=baseline['modes'])
+    added = native_candidate_changes(guard, baseline['manifest'], baseline['modes'], profile=profile)
+    if not added or set(guard['changed']) != set(added) or not all(is_test_addition(p) for p in added):
+        raise ValueError('tdd-not-test-only')
+    return {p:guard['manifest'][p] for p in added}
+
+
+def observed_failure(text: str, paths: tuple[str, ...]) -> bool:
+    """Require test-runner failure evidence for a newly added test; not merely rc=1.
+
+    Syntax errors, missing dependencies and empty collection are inconclusive.
+    This remains an observation, not a proof that the test is semantically sound.
+    """
+    if re.search(r'(?i)(SyntaxError:|ModuleNotFoundError:|Cannot find module|no tests found|command not found|error during collection)', text):
+        return False
+    if not re.search(r'(?im)(^FAIL(?:ED)?[ :]|^not ok\b|AssertionError|AssertionError\b|Test Suites:.*failed)',text):
+        return False
+    return any(p in text or Path(p).name in text or Path(p).stem in text for p in paths)
+
+
+def red(source, commit, out, raw, baseline, profile, timeout, docker, images, seccomp, scanner, scanner_sha, progress):
+    frozen = test_only(raw, baseline, profile)
+    red_out = out/'tdd-red'
+    check = prepare(source, commit, red_out, scanner, scanner_sha)
+    if check['baseline'] != baseline:
+        raise ValueError('tdd-baseline-changed')
+    rows=[]
+    def run(kind, phase, **kwargs):
+        emit(progress,phase)
+        rid=secrets.token_hex(12)
+        with RunJournal(out/rid,rid) as journal:
+            result=run_tests_v2(red_out/'candidate',profile,timeout,docker=docker,images=images,seccomp=seccomp,scanner=scanner,scanner_sha=scanner_sha,journal=journal,**kwargs)
+        rows.append({'kind':kind,'status':'PASS' if result.exit_code==0 else 'FAIL','exit':result.exit_code,'text':result.stdout+'\n'+result.stderr})
+        return result.exit_code
+    if run('tdd_baseline','TDD_BASELINE') != 0:
+        return {}, rows, 'BASELINE_NOT_GREEN'
+    apply_verified(red_out/'candidate',raw,baseline)
+    exit_code=run('tdd_red','TDD_RED',required_new_tests=tuple(frozen))
+    # Exit 1 records an observed failing suite, not proof of a particular
+    # assertion failure; infrastructure and timeout codes never count as RED.
+    if exit_code != 1 or not observed_failure(rows[-1]['text'],tuple(frozen)):
+        return {},rows,'RED_NOT_OBSERVED'
+    return frozen,rows,'RED_OBSERVED'

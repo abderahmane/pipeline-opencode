@@ -282,3 +282,21 @@ def test_v1_alias_accepts_legacy_options():
     result = make('run-agent-v1', 'ARGS=--task-file /tmp/task', 'FLUTTER=1', 'SCANNER=1')
     assert result.returncode == 0 and '--task-file /tmp/task' in result.stdout
     assert 'docker-compose.flutter.yml' in result.stdout and 'docker-compose.scanner.yml' in result.stdout
+
+
+def test_historical_restore_never_admits_current_policy(monkeypatch, tmp_path):
+    docker = FakeDocker()
+    docker.images.update(docker.expected.values())
+    lock = install.setup.read_historical_lock(install.setup.QUALIFIED / 'agent-image.lock.json', install.setup.QUALIFIED / 'seccomp.json')
+    scanner = tmp_path / 'gitleaks'
+    scanner.write_bytes(b'fixture')
+    monkeypatch.setattr(install.setup, 'scanner_candidates', lambda *_: [scanner])
+    monkeypatch.setattr(install, 'scanner_identity', lambda path, expected: None)
+    monkeypatch.setattr(install.setup, 'executable_platform', lambda path: True)
+    assert lock['policy_key'] != install.setup.policy_key()
+    report = install.availability(docker)
+    assert report['missing_admitted_images'] == []
+    assert report['verified_scanner'] == str(scanner)
+    assert report['historical_lock_matches_current_policy'] is False
+    assert report['pipeline_resources_present'] is False
+    assert report['production_ready'] is False

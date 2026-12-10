@@ -62,13 +62,17 @@ def write_qualification(path: Path, report: dict[str, Any]) -> None:
 OID = re.compile(r'[0-9a-f]{40}')
 
 
-def git(repo: Path, *args: str, limit: int = 1024 * 1024) -> bytes:
-    code, raw = bounded(['env', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null',
+def git_status(repo: Path, *args: str, limit: int = 1024 * 1024) -> tuple[int, bytes]:
+    return bounded(['env', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null',
                          'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_TEMPLATE_DIR=', 'GIT_LITERAL_PATHSPECS=1',
                          'git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null',
                          '-c', 'commit.gpgsign=false', '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false',
                          '-c', 'user.name=OpenCode V2 pilot',
                          '-c', 'user.email=pilot@example.invalid', *args], limit=limit)
+
+
+def git(repo: Path, *args: str, limit: int = 1024 * 1024) -> bytes:
+    code, raw = git_status(repo, *args, limit=limit)
     if code:
         raise ValueError('real-git-command-failed')
     return raw
@@ -136,7 +140,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
             max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
-            after_tests: Callable | None = None, review_corrections: int = 0) -> dict[str, Any]:
+            after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -194,6 +198,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             guard = inspect_export(raw, base['manifest'], baseline_modes=base['modes'])
             changed = cast(list[str], guard.get('changed', []))
             manifest = cast(dict[str, str], guard.get('manifest', {}))
+            if frozen_tests and any(manifest.get(p)!=digest for p,digest in frozen_tests.items()):
+                raise ValueError('tdd-test-changed-after-red')
             if native_dynamic:
                 from .v2_new_files import native_candidate_changes
                 actual_new = native_candidate_changes(guard, base['manifest'], base['modes'], profile=test_profile)

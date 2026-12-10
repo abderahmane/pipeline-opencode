@@ -92,7 +92,7 @@ def test_native_operator_route_requires_proof_and_never_grants_authority(monkeyp
 
 
 @pytest.mark.parametrize('valid', [True, False])
-def test_real_cli_imports_before_execute(tmp_path, monkeypatch, valid):
+def test_real_cli_imports_before_execute(tmp_path, monkeypatch, valid, capsys):
     from opencode_pipeline import v2_image_lock
     from scripts.ecc_v2_port import real_guidance
     lock, files = package(tmp_path)
@@ -116,6 +116,10 @@ def test_real_cli_imports_before_execute(tmp_path, monkeypatch, valid):
         assert v2_operator.main(args) == 0
         assert len(seen) == 1 and not seen[0].exists()
     else:
-        with pytest.raises(ValueError, match='package-sha'):
-            v2_operator.main(args)
+        # Operator CLI returns a redacted failure report, rather than raising
+        # raw evidence/credential errors. It must never call execute.
+        assert v2_operator.main(args) == 1
+        row = json.loads(capsys.readouterr().out)
+        assert row['status'] == 'FAIL' and not row['published'] and not row['production_ready']
+        assert row['error_type'] == 'ValueError' and row['error_location'].startswith('scripts/v2_ecc_evidence.py:')
         assert not seen

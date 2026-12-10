@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const log = '/tmp/r1221-native-http.jsonl';
+const routes = {opencode:{origin:'https://opencode.ai',paths:['/inference/openai/v1/chat/completions','/zen/v1/chat/completions','/inference/v1/chat/completions'],env:'OPENCODE_API_KEY'},openrouter:{origin:'https://openrouter.ai',paths:['/api/v1/chat/completions'],env:'OPENROUTER_API_KEY'}};
 const zero = value => typeof value === 'number' && Number.isFinite(value) && value === 0;
 // Native Model.Info.cost contains tiers with input/output and cache.read/write.
 // No cache price means no cache charge; all published tiers must be zero.
@@ -12,7 +13,7 @@ export function free(model) {
 }
 export async function install(ctx, report, options) {
   const {provider, id, calls, seconds, key, root = '/work', preflight = false} = options;
-  if (provider !== 'opencode' || !id || !Number.isSafeInteger(calls) || calls < 1 ||
+  if (!Object.hasOwn(routes,provider) || !id || !Number.isSafeInteger(calls) || calls < 1 ||
       !Number.isSafeInteger(seconds) || seconds < 1 || !key) throw Error('native-guard-setup');
   let attempts = 0;
   const deadline = Date.now()+seconds*1000;
@@ -38,8 +39,8 @@ export async function install(ctx, report, options) {
     if (!admitted) deny('native-price-unverified');
     const request = event.request;
     const url = new URL(request.url);
-    if (url.origin !== 'https://opencode.ai' || url.username || url.password || request.method !== 'POST' ||
-        !['/inference/openai/v1/chat/completions','/zen/v1/chat/completions','/inference/v1/chat/completions'].includes(url.pathname)) {
+    if (url.origin !== routes[provider].origin || url.username || url.password || request.method !== 'POST' ||
+        !routes[provider].paths.includes(url.pathname)) {
       deny('native-request-refused');
     }
     const raw = await request.clone().text();
@@ -98,10 +99,12 @@ export async function install(ctx, report, options) {
 export default {id:'pipeline.r1221.native-guard',async setup(ctx) {
   const fd = fs.openSync(log,'wx',0o600); fs.closeSync(fd);
   const report = row => fs.appendFileSync(log,JSON.stringify(row)+'\n',{mode:0o600});
-  const [provider,id] = (process.env.PIPELINE_NATIVE_MODEL || '').split('/');
+  const full = process.env.PIPELINE_NATIVE_MODEL || '';
+  const split = full.indexOf('/');
+  const provider = full.slice(0,split), id = full.slice(split+1);
   try {
     await install(ctx,report,{provider,id,calls:Number(process.env.PIPELINE_NATIVE_CALLS),
-      seconds:Number(process.env.PIPELINE_NATIVE_SECONDS),key:process.env.OPENCODE_API_KEY,
+      seconds:Number(process.env.PIPELINE_NATIVE_SECONDS),key:routes[provider] ? process.env[routes[provider].env] : undefined,
       preflight:process.env.PIPELINE_NATIVE_PREFLIGHT==='1'});
   } catch {
     // Native client must not proceed on a partially installed cost guard.
