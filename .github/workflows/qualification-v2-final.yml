@@ -12,6 +12,8 @@ on:
       - opencode_pipeline/v2_semantic_scope.py
       - tests/test_v2_semantic_scope.py
       - opencode_pipeline/v2_issue_criteria.py
+      - opencode_pipeline/v2_review_policy.py
+      - tests/test_v2_acceptance_delta.py
       - opencode_pipeline/v2_real_flow.py
       - opencode_pipeline/v2_real_publish.py
       - opencode_pipeline/v2_failure_detail.py

@@ -179,7 +179,7 @@ def build_summary_fr(report: dict, rows: list[dict]) -> str:
 def controller_criterion(criterion: acceptance.Criterion, report: dict, rows: list[dict]) -> acceptance.Judgement | None:
     """Only recognize narrow, complete process criteria; other criteria go to ECC."""
     text = normalize(criterion.text)
-    if re.fullmatch(r'cycle tdd red\s*(?:→|->|-)\s*green\s*(?:→|->|-)\s*refactor (?:demontre|valide|execute)',text):
+    if re.fullmatch(r'cycle tdd red\s*(?:→|->|-)\s*green\s*(?:→|->|-)\s*refactor (?:demontre|valide|execute|(?:reellement )?observe)',text):
         ok = report.get('tdd_status') == 'RED_GREEN_REFACTOR_OBSERVED'
         proof = 'Contrôleur : '+str(report.get('tdd_status','non observé'))
     elif text in ('tous les tests reussissent apres implementation','tous les tests reussissent','tous les tests passent'):

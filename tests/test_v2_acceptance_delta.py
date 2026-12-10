@@ -160,3 +160,84 @@ def test_french_summary_is_delivered_through_existing_report_sink(tmp_path,monke
     rows,notes=actions.operation_reports({'review_reports':[{'kind':'summary_fr','status':'COMPLETED','text':summary}]},tmp_path,tmp_path/'scanner',())
     assert rows==[{'kind':'summary_fr','status':'COMPLETED'}] and summary.splitlines()[0] in notes[0]
     assert summary.splitlines()[0] in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('wording', [
+    'Cycle TDD RED → GREEN → REFACTOR réellement observé.',
+    'Cycle TDD RED -> GREEN -> REFACTOR observé.',
+    'Cycle TDD RED → GREEN → REFACTOR démontré.',
+])
+@pytest.mark.parametrize('status', ['RED_GREEN_REFACTOR_OBSERVED', 'RED_OBSERVED', 'CHARACTERIZATION_GREEN', None])
+def test_live_158_tdd_process_criterion_requires_host_evidence(wording, status):
+    c=acceptance.Criterion(158,9,wording)
+    report={'tdd_status':status,'resumed_candidate':True}
+    result=policy.controller_criterion(c,report,[])
+    assert result is not None
+    assert result.status == (acceptance.MET if status=='RED_GREEN_REFACTOR_OBSERVED' else acceptance.UNMET)
+
+
+@pytest.mark.parametrize('wording', [
+    'Cycle TDD RED → GREEN → REFACTOR réellement observé et couverture à 100%.',
+    'Cycle TDD RED → GREEN → REFACTOR réellement observé dans README.md.',
+    'Cycle TDD RED → GREEN → REFACTOR non observé.',
+])
+def test_tdd_process_matching_does_not_swallow_extra_requirements(wording):
+    c=acceptance.Criterion(158,9,wording)
+    assert policy.controller_criterion(c,{'tdd_status':'RED_GREEN_REFACTOR_OBSERVED'},[]) is None
+
+
+@pytest.mark.parametrize('tdd,scope_answer,expected', [
+    ('RED_GREEN_REFACTOR_OBSERVED','SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js: original operations unchanged, new lookup only.',None),
+    ('RED_GREEN_REFACTOR_OBSERVED','VERDICT: PASS','semantic-scope-inconclusive'),
+    ('RED_GREEN_REFACTOR_OBSERVED','SCOPE_VERDICT: FAIL\nSCOPE_EVIDENCE: src/app.js: PATCH contract changed.','semantic-scope-out-of-scope'),
+    ('RED_OBSERVED','SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js: original operations unchanged.','acceptance-process-not-proven'),
+])
+def test_live_158_resume_tdd_criterion_and_scope_gate(tmp_path,monkeypatch,tdd,scope_answer,expected):
+    s=service(tmp_path,security=True,shield=True,review_gate=True,review_fixes=0,
+              acceptance=True,acceptance_strict=True,acceptance_fixes=0,scope_review=True,seconds=10)
+    s.criteria=[acceptance.Criterion(158,i+1,text) for i,text in enumerate([
+        'Retourner HTTP 200 avec l’objet complet de la tâche existante.',
+        'Retourner HTTP 404 avec le message « Tâche non trouvée » lorsque l’identifiant est inexistant.',
+        'Retourner HTTP 400 avec le message « ID invalide » pour un identifiant invalide.',
+        'La consultation ne modifie aucune tâche.',
+        'Les comportements des routes existantes restent strictement inchangés.',
+        'Aucun test existant n’est modifié, supprimé ou désactivé.',
+        'Aucune nouvelle dépendance n’est introduite.',
+        'Respect des instructions AGENTS.md sans introduire de nouvel écart.',
+        'Cycle TDD RED → GREEN → REFACTOR réellement observé.',
+        'Tous les tests passent.', 'Revues ECC et AgentShield exécutées.', SUMMARY])]
+    s.task='Ajouter GET uniquement.'
+    base=archive({'src/app.js':'existing routes\n'})
+    raw=archive({'src/app.js':'existing routes\nnew GET route\n','test/get-todo.test.js':'frozen test\n'})
+    (tmp_path/'baseline.tar').write_bytes(base)
+    monkeypatch.setattr(svc,'git',lambda *a,**k:b'diff')
+    monkeypatch.setattr(svc,'scan_output',lambda *a,**k:None)
+    monkeypatch.setattr(svc,'shield_one',lambda *a,**k:{'kind':'shield','status':'COMPLETED','verdict':'PASS'})
+    scope_calls=[]
+    def call_row(raw,kind,prompt,**kw):
+        if kind=='scope_review':
+            scope_calls.append(raw)
+            return {'kind':kind,'status':'COMPLETED','text':scope_answer,'model':'opencode/big-pickle','requests':2,'successful':2}
+        return {'kind':kind,'status':'COMPLETED','text':'VERDICT: PASS'}
+    monkeypatch.setattr(s,'call_row',call_row)
+    batches=[]
+    def call(raw,kind,prompt,**kw):
+        assert kind=='acceptance'
+        ids=re.findall(r'^\[(158\.\d+)\]',prompt,re.M)
+        batches.extend(ids)
+        return verdict(ids)
+    monkeypatch.setattr(s,'call',call)
+    report={'tdd_status':tdd,'test_exit':0,'test_reports':[{'kind':'tests','exit':0}],
+            'resumed_candidate':True,'file_inventory':{'modified':['src/app.js']}}
+    result=s.after_tests(tmp_path,raw,report,lambda *a:pytest.fail('resume must not regenerate'))
+    assert result.get('blocked')==expected
+    assert batches==[f'158.{i}' for i in range(1,9)]
+    gate=next(r for r in result['reports'] if r['kind']=='acceptance_controller')
+    results={r['id']:r for r in json.loads(gate['text'])}
+    assert len(results)==12 and results['158.9']['source']=='controller'
+    assert results['158.9']['status']==('unmet' if tdd=='RED_OBSERVED' else 'met')
+    if tdd=='RED_OBSERVED':
+        assert gate['status']=='FAIL' and not scope_calls
+    else:
+        assert gate['status']=='PASS' and scope_calls==[raw]
+        assert report['semantic_scope']['candidate_sha256']==hashlib.sha256(raw).hexdigest()
