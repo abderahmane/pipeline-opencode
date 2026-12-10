@@ -126,9 +126,25 @@ def _checked_repo(repo: Path) -> Path:
     if not config.is_file() or config.stat().st_size > MAX_OUTPUT:
         raise GitUnavailable('Missing or oversized local Git config')
     for relative in ('commondir', 'gitdir', 'config.worktree', 'objects/info/alternates',
-                     'objects/info/http-alternates', 'info/grafts', 'modules'):
-        if (metadata / relative).exists():
-            raise GitUnavailable('Unsupported external or substitution Git metadata')
+                     'objects/info/http-alternates', 'info/grafts'):
+        path = metadata / relative
+        if path.exists() or path.is_symlink():
+            raise GitUnavailable(
+                f'Unsupported external or substitution Git metadata: .git/{relative}'
+            )
+    # An empty modules directory carries no submodule repository or external
+    # object store. Any entry remains refused; read_git(status) also rejects
+    # indexed gitlinks before a checkout can be reported clean.
+    modules = metadata / 'modules'
+    if modules.exists() or modules.is_symlink():
+        if modules.is_symlink() or not modules.is_dir():
+            raise GitUnavailable('Unsupported Git submodule metadata: .git/modules')
+        try:
+            has_module_metadata = next(modules.iterdir(), None) is not None
+        except OSError as exc:
+            raise GitUnavailable('Unable to inspect Git submodule metadata: .git/modules') from exc
+        if has_module_metadata:
+            raise GitUnavailable('Unsupported Git submodule metadata: .git/modules')
     # Inspect only the explicit file, without repository discovery or includes.
     # Same key policy as assert_safe_git_config(), but no inherited environment,
     # no operator allowlist, no safe.directory override and bounded output.
