@@ -27,9 +27,17 @@ jobs:
           git config --global user.name 'CI qualification V2'
           git config --global user.email 'ci@example.com'
           git config --global commit.gpgsign false
+      - name: Clone Git autonome du commit exact
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
       - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v2-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Vérification Git stricte du clone
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          python -c 'import os; from pathlib import Path; from scripts.safe_git import read_git; assert read_git(Path.cwd(), "rev-parse", "--verify", "HEAD").strip() == os.environ["GITHUB_SHA"]; assert not read_git(Path.cwd(), "status", "--porcelain", "--untracked-files=all")'
       - name: Régression V2 et ECC
+        working-directory: ${{ runner.temp }}/v2-reviewed
         run: python -m pytest tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
       - name: Rapport des tests
         if: always()
@@ -54,9 +62,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Clone Git autonome du commit exact
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
       - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v2-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Vérification Git stricte du clone
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          python -c 'import os; from pathlib import Path; from scripts.safe_git import read_git; assert read_git(Path.cwd(), "rev-parse", "--verify", "HEAD").strip() == os.environ["GITHUB_SHA"]; assert not read_git(Path.cwd(), "status", "--porcelain", "--untracked-files=all")'
       - name: Qualification réelle Docker sur données synthétiques
+        working-directory: ${{ runner.temp }}/v2-reviewed
         env:
           QUALIFICATION_PROFILE: ${{ matrix.profile }}
         run: |
