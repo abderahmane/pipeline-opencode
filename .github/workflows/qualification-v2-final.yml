@@ -2,6 +2,10 @@
 name: qualification-v2-final
 on:
   workflow_dispatch:
+  push:
+    branches: [opecode-v2]
+    paths:
+      - .github/workflows/qualification-v2-final.yml
 permissions:
   contents: read
 jobs:
