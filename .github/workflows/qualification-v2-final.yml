@@ -83,3 +83,5 @@ jobs:
             ${{ runner.temp }}/v2-final/resources/ecc-source.zip
           if-no-files-found: warn
           retention-days: 7
+
+# Relance qualification apres correctif safe-git
