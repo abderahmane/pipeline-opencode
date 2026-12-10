@@ -23,7 +23,9 @@ REVIEW_PROTOCOL = (
     'OUT_OF_SCOPE includes baseline debt, unrelated endpoints, frozen tests and changes requiring '
     'new permissions or dependencies. Describe evidence and proposed fix. Do not mark HIGH or CRITICAL '
     'advisory to bypass the gate. MEDIUM may be advisory. An explicitly blocking MEDIUM must yield FAIL. '
-    'Keep the final VERDICT line exactly as requested; do not invent a finding or a test result.'
+    'Keep the final VERDICT line exactly as requested; do not invent a finding or a test result. '
+    'Distinguish pre-existing AGENTS.md deviations from new violations or risks introduced by the diff. '
+    'Never request unrelated baseline repairs unless explicitly required by the issue.'
 )
 
 _HEADER = re.compile(r'(?im)^\s*(?:[-*#>]+\s*)*\[(CRITICAL|HIGH|MEDIUM|LOW|BLOCKER|BLOQUANT|ÉLEVÉ|MOYEN)\]\s*\**\s*([^\n]*)')
@@ -119,6 +121,61 @@ def normalize(text: str) -> str:
     return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c)).strip().rstrip('.').split())
 
 
+# Only generic wording is interpreted as task-scoped compliance. A criterion
+# explicitly requesting a particular rule, file or remediation is not waived.
+def agents_delta_criterion(criterion: acceptance.Criterion) -> bool:
+    text = normalize(criterion.text).replace('’', "'").replace('`','')
+    return text in {"respect des instructions d'agents.md", "respecter les instructions d'agents.md",
+                    "respect d'agents.md", "respecter agents.md", "conformite a agents.md",
+                    "follow agents.md", "follow the instructions in agents.md"}
+
+
+AGENTS_DELTA_PROTOCOL = (
+    "\nPour le critère général de respect d'AGENTS.md, compare les instructions applicables à la tâche "
+    "avec l'état de référence et le diff réel. Une dette préexistante, non aggravée par le candidat "
+    "et non visée explicitement par l'issue, est une observation hors périmètre, pas un critère unmet. "
+    "Donne la preuve de référence et la preuve du diff. N'ignore jamais une nouvelle violation, "
+    "un risque aggravé, une exigence explicite de la tâche ou une règle applicable aux nouveaux fichiers. "
+    "Si les éléments ne permettent pas de distinguer ces situations, réponds unmet; ne devine pas. "
+    "N'exige pas de modification de configuration, de sécurité ou d'un autre endpoint pour une dette hors tâche."
+)
+
+
+def summary_criterion(criterion: acceptance.Criterion) -> bool:
+    return normalize(criterion.text) in ('resume des resultats en francais',
+        'fournir un resume des resultats en francais', 'produire un resume des resultats en francais',
+        'resumer les resultats en francais')
+
+
+def build_summary_fr(report: dict, rows: list[dict]) -> str:
+    """French report from host observations, never from a model's claims."""
+    tdd = report.get('tdd_status')
+    lines = ['Résumé des résultats en français — OpenCode V2']
+    if tdd == 'RED_GREEN_REFACTOR_OBSERVED':
+        lines.append('TDD : RED, GREEN et REFACTOR observés par le contrôleur.')
+    elif tdd == 'CHARACTERIZATION_GREEN':
+        lines.append('Caractérisation : suite verte ; aucun RED revendiqué.')
+    else:
+        lines.append('TDD : cycle complet non démontré.')
+    tests = [r for r in report.get('test_reports',[]) if r.get('kind')=='tests']
+    if report.get('test_exit') == 0 and tests and tests[-1].get('exit') == 0:
+        lines.append('Tests : dernière suite complète réussie (code de sortie 0).')
+    else:
+        lines.append('Tests : réussite de la suite complète non démontrée.')
+    latest = {r.get('kind'):r for r in rows if r.get('kind') in ('review','security','shield')}
+    for kind,label in (('review','Relecture ECC'),('security','Sécurité ECC'),('shield','AgentShield')):
+        row = latest.get(kind,{})
+        if row.get('status') == 'COMPLETED' and row.get('verdict') == 'PASS' and not row.get('policy',{}).get('blocking'):
+            detail = 'PASS'
+        elif row.get('status') == 'DISABLED':
+            detail = 'désactivé'
+        else:
+            detail = 'non validé ou indisponible'
+        lines.append(f'{label} : {detail}.')
+    lines.append('Publication : décision finale distincte, non présumée par ce résumé.')
+    return '\n'.join(lines)
+
+
 def controller_criterion(criterion: acceptance.Criterion, report: dict, rows: list[dict]) -> acceptance.Judgement | None:
     """Only recognize narrow, complete process criteria; other criteria go to ECC."""
     text = normalize(criterion.text)
@@ -133,6 +190,12 @@ def controller_criterion(criterion: acceptance.Criterion, report: dict, rows: li
         latest = {r['kind']:r for r in rows if r.get('kind') in ('review','security','shield')}
         ok = all(latest.get(k,{}).get('status')=='COMPLETED' for k in ('review','security','shield'))
         proof = 'Contrôleur : '+', '.join(k+'='+str(latest.get(k,{}).get('status','ABSENT')) for k in ('review','security','shield'))
+    elif summary_criterion(criterion):
+        expected = build_summary_fr(report, rows)
+        # Require the actual controller-generated report, not merely a promise.
+        summaries = [r for r in rows if r.get('kind') == 'summary_fr']
+        ok = bool(summaries and summaries[-1].get('status') == 'COMPLETED' and summaries[-1].get('text') == expected)
+        proof = expected if ok else 'Contrôleur : résumé français absent ou incohérent.'
     else:
         return None
     return acceptance.Judgement(criterion, acceptance.MET if ok else acceptance.UNMET, proof)

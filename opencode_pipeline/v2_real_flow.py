@@ -184,7 +184,9 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                        **({'runtime_unqualified': True} if runtime_unqualified else {}))
         if native_transport:
             from .v2_live_evidence import generation_evidence
-            entry = generation_evidence(candidate, out, stage, generation_count, selected_direct['provider']+'/'+identifier, native_hooks)
+            from .v2_review_reports import same_files
+            no_change = stage == 'tdd-refactor' and same_files(raw,candidate.read_bytes())
+            entry = generation_evidence(candidate, out, stage, generation_count, selected_direct['provider']+'/'+identifier, native_hooks, no_change=no_change)
             report.setdefault('native_generations', []).append(entry)
         return candidate
     tdd_rows = []

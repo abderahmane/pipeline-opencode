@@ -30,7 +30,7 @@ from .v2_failure_detail import failure_detail, safe_diagnostics
 TITLES = {'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
-          'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
+          'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 

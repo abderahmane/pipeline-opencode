@@ -9,7 +9,7 @@ from .v2_recovery import durable
 STAGES = {'development','tdd-write-tests','test-correction','tdd-refactor','review-correction'}
 
 
-def generation_evidence(candidate: Path, out: Path, stage: str, order: int, model: str, hooks: bool) -> dict:
+def generation_evidence(candidate: Path, out: Path, stage: str, order: int, model: str, hooks: bool, *, no_change: bool = False) -> dict:
     if stage not in STAGES or type(order) is not int or order < 1:
         raise ValueError('native-stage-invalid')
     row = {'stage':stage,'order':order,'model':model,'hooks':'NOT_REQUESTED' if not hooks else 'UNAVAILABLE'}
@@ -29,6 +29,12 @@ def generation_evidence(candidate: Path, out: Path, stage: str, order: int, mode
     obs=data.get('ecc_native_hooks',{})
     if hooks and obs.get('status') in ('OBSERVED','OBSERVED_INCOMPLETE'):
         row['hooks']=obs['status']
+        if (stage == 'tdd-refactor' and no_change and obs['status'] == 'OBSERVED_INCOMPLETE'
+                and obs.get('no_mutation_events') is True and obs.get('calls') == {}
+                and all(re.fullmatch('[a-f0-9]{64}', str(obs.get(k,''))) for k in ('events_sha256','source_sha256'))):
+            # A verified unchanged tree with an observed setup and no edit/write
+            # events is not evidence of a successful write hook.
+            row['hooks']='NOT_APPLICABLE_NO_CHANGES'
         for k in ('events_sha256','source_sha256'):
             if re.fullmatch('[a-f0-9]{64}',str(obs.get(k,''))): row[k]=obs[k]
         counts=obs.get('calls',{})

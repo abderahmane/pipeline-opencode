@@ -95,6 +95,7 @@ def observe_native(raw: bytes) -> dict[str, Any]:
     pending: dict[str, tuple[str, str]] = {}
     incomplete = False
     advice = Counter()
+    mutation_events = 0
     for row in rows[1:]:
         if set(row)=={'event','kind'} and row['event']=='advice' and row['kind'] in ('console-warning','format-recommended','typecheck-recommended','doc-warning'):
             advice[row['kind']]+=1
@@ -102,6 +103,7 @@ def observe_native(raw: bytes) -> dict[str, Any]:
         if set(row) != {'event', 'tool', 'id'} or row['tool'] not in ('edit', 'write') or not re.fullmatch('[a-f0-9]{64}', row['id']):
             raise ValueError('ecc-hook-event')
         event, tool, key = row['event'], row['tool'], row['id']
+        mutation_events += 1
         if event == 'before' and key not in pending:
             pending[key] = (tool, 'before')
         elif event == 'memory' and pending.get(key) == (tool, 'before'):
@@ -115,6 +117,7 @@ def observe_native(raw: bytes) -> dict[str, Any]:
             incomplete = True
     return {'status': 'OBSERVED' if calls and not pending and not incomplete else 'OBSERVED_INCOMPLETE',
             'calls': dict(calls), 'memory_records': sum(calls.values()), 'advice':dict(advice),
+            'no_mutation_events': mutation_events == 0 and not pending and not incomplete,
             'events_sha256': hashlib.sha256(raw).hexdigest(), 'source_sha256': identity()}
 
 

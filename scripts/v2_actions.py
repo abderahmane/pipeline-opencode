@@ -783,6 +783,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
             from opencode_pipeline.gitlab_client import extract_acceptance_criteria
             acceptance_batches = (len(extract_acceptance_criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
+            # At most one extra baseline session for generic AGENTS compliance.
+            acceptance_batches += int(bool(acceptance_batches))
             review_time = max(0,int(review['seconds']))*((6+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
