@@ -395,6 +395,7 @@ def review_options(env: dict, model: str) -> dict:
             'acceptance':env.get('ACCEPTANCE_ENABLED','true')!='false',
             'acceptance_model':env.get('ACCEPTANCE_MODEL') or model,
             'acceptance_fixes':env.get('ACCEPTANCE_FIX_MAX_ATTEMPTS') or '1',
+            'acceptance_strict':env.get('ACCEPTANCE_STRICT','false')=='true',
             'review_fixes':env.get('ECC_REVIEW_FIX_MAX_ATTEMPTS') or '1',
             'review_gate':env.get('ECC_REVIEWS_FAIL_CLOSED','true')=='true',
             'design':env.get('DESIGN_REVIEW_ENABLED','false')=='true',
@@ -456,7 +457,8 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
     def log(label, text):
         for line in text.splitlines():
             line = line.replace('##[', '＃＃[').replace('::', '∷')
-            print(f'V2 | {label} | {line}', flush=True)
+            for offset in range(0,max(1,len(line)),900):
+                print(f'V2 | {label} | {line[offset:offset+900]}', flush=True)
     from opencode_pipeline.v2_live_evidence import STAGES
     def stage_order(path):
         try:
@@ -473,7 +475,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns','policy','critical','high') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -779,7 +781,9 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         try:
             review_rounds = 1+max(0,int(review['review_fixes']))+max(0,int(review['acceptance_fixes']))
             design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
-            review_time = max(0,int(review['seconds']))*((6+len(review.get('extra_commands',[])))*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
+            from opencode_pipeline.gitlab_client import extract_acceptance_criteria
+            acceptance_batches = (len(extract_acceptance_criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
+            review_time = max(0,int(review['seconds']))*((6+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
@@ -880,6 +884,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                     if notes:
                         report['reports_feedback'] = send_report_notes(api,p+'/issues/'+str(iid),notes)
                     note = 'OpenCode V2 : exécution non publiée ; consulter le journal GitHub Actions. Statut : '+destination
+                    if isinstance(report.get('reason'),str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}',report['reason']):
+                        note += '\nMotif contrôleur : '+report['reason']
                     if retry: note = RATE_MARKER+'\nLimite de débit HTTP 429. Nouvelle tentative automatique après '+str(cfg['backoff_seconds'])+' secondes.'
                     try: api.request(p+'/issues/'+str(iid)+'/notes',{'body':note})
                     except Exception: report['issue_failure_note'] = 'FAILED_OR_UNCERTAIN'
@@ -954,6 +960,10 @@ def main() -> int:
         report = {'status': 'FAIL', 'reason': 'redacted', 'production_ready': False}
     text = json.dumps(report, sort_keys=True, ensure_ascii=True)
     destination.write_text(text + '\n')
+    # Short, separate host fields survive runner/UI line truncation. Full JSON remains in artifact.
+    for field in ('status','reason','published','tdd_status','test_exit','issue_failure_feedback','production_ready'):
+        if field in report:
+            print('RESULT V2 | '+field+' = '+json.dumps(report[field],ensure_ascii=True),flush=True)
     print(text)
     return int(report['status'] != 'PASS')
 

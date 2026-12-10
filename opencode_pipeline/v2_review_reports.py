@@ -30,7 +30,7 @@ from .v2_failure_detail import failure_detail, safe_diagnostics
 TITLES = {'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
-          'acceptance':'Critères d’acceptation', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
+          'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
@@ -168,7 +168,9 @@ def shield_one(raw: bytes, repo: Path, out: Path, images: dict, seccomp: Path,
             row, ignored = drop_lockfile_false_positives(row, repo)
             text = f"Fichiers analysés : {row['summary']['filesScanned']}; critiques : {_count(row,'critical')}; élevés : {_count(row,'high')}.\n" + format_findings(row)
             scan_output(text.encode(), scanner, scanner_sha, forbidden=forbidden)
-            return {'kind':'shield','status':'COMPLETED','text':clean_text(text)}
+            return {'kind':'shield','status':'COMPLETED','text':clean_text(text),
+                    'critical':_count(row,'critical'),'high':_count(row,'high'),
+                    'verdict':'FAIL' if _count(row,'critical') or _count(row,'high') else 'PASS'}
         except BaseException:
             failed(journal)
             raise

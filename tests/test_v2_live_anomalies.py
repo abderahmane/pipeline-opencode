@@ -36,18 +36,13 @@ def test_plan_protocol(tmp_path,monkeypatch,answer,blocked):
     assert s.decision_required is blocked
 
 
-def test_medium_review_pass_triggers_bounded_correction(tmp_path,monkeypatch):
+def test_medium_review_pass_is_advisory_without_scope(tmp_path,monkeypatch):
     s=service(tmp_path)
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'diff')
-    monkeypatch.setattr(svc,'same_files',lambda *a:False)
     monkeypatch.setattr(s,'call_row',lambda *a,**k:{'kind':'review','status':'COMPLETED','text':'**[MEDIUM]** test/issue_10.test.js:5\nAdd positive control.\nVERDICT: PASS'})
-    revised=tmp_path/'candidate.tar';revised.write_bytes(b'revised')
-    def generate(raw,findings):
-        assert 'Add positive control' in findings and 'frozen tests' in findings
-        return revised
-    result=s.after_tests(tmp_path,b'raw',{},generate)
-    assert result['candidate']==revised
-    assert s.after_tests(tmp_path,b'revised',{},generate)['blocked']=='ecc-review-findings-unresolved'
+    result=s.after_tests(tmp_path,b'raw',{},lambda *a:pytest.fail('unclassified advisory finding cannot authorize edits'))
+    assert not result.get('blocked') and not result.get('candidate')
+    assert result['reports'][0]['policy']['advisory']==1
     assert not svc.actionable_findings('**Medium Issues:** 0\n[LOW] Existing validation', 'review')
 
 

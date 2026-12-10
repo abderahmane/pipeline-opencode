@@ -221,7 +221,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                 # Existing per-agent budget, never debit the development budget twice.
                 tdd_model = opt.get('tdd_model') or full_model
                 test_rule = ('Characterization: add tests documenting existing behavior; never manufacture a failure.' if tdd_mode == 'characterization' else 'RED: add tests of the requested new behavior that would genuinely fail on the existing implementation. Never use artificial failures.')
-                test_candidate = generate(baseline_raw,{'task':task + plan_context,'ecc_tdd':recipe,'instruction':test_rule+' Create new focused tests only. Do not edit existing files or implement production code. The controller runs tests.'},int(opt['calls']),tdd_model,int(opt['seconds']),command_recipe=recipe,stage='tdd-write-tests')
+                test_candidate = generate(baseline_raw,{'task':task + plan_context,'ecc_tdd':recipe,'instruction':test_rule+' Create new focused tests only. Use deterministic fixtures; avoid real-time sleeps and wall-clock-dependent assertions. If a test needs a clock or randomness, use an existing test-framework scoped mock or fixed input and restore it, without hiding the behavior under test. Do not edit existing files or implement production code. The controller runs tests.'},int(opt['calls']),tdd_model,int(opt['seconds']),command_recipe=recipe,stage='tdd-write-tests')
                 frozen_tests,tdd_rows,tdd_status = red(source,commit,out,test_candidate.read_bytes(),base['baseline'],test_profile,test_timeout,docker,admission_lock['images'],seccomp,scanner,scanner_sha,progress,characterization=tdd_mode=='characterization')
                 report['tdd_status']=tdd_status
                 if frozen_tests:
@@ -286,6 +286,12 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                     services.rows.append({'kind':'tdd_refactor','status':'UNAVAILABLE','reason':type(exc).__name__})
                     report['tdd_status']='RED_GREEN_OBSERVED'
                     return {'blocked':'tdd-required-cycle-incomplete','reports':list(services.rows)}
+            # Preserve witnessed TDD completion even if a later independent gate blocks publication.
+            if characterization and current.get('test_exit') == 0:
+                report['tdd_status']='CHARACTERIZATION_GREEN'
+            elif green_observed and any(r.get('kind')=='tdd_refactor' and r.get('status')=='PASS' for r in services.rows):
+                report['tdd_status']='RED_GREEN_REFACTOR_OBSERVED'
+            current['tdd_status']=report.get('tdd_status')
             try:
                 return services.after_tests(repo,raw,current,lambda archive,diagnostics:generate(archive,{'task':task+plan_context,'review_findings':diagnostics,'frozen_tests':frozen_tests},int(opt['calls']),fix_model,int(opt['seconds']),stage='review-correction'))
             except Exception as exc:
