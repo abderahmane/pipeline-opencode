@@ -165,7 +165,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
               max_corrections: int = 1, runtime_unqualified: bool = False,
               review_options: dict | None = None, ecc_source: Path | None = None,
-              resume_work: dict | None = None, expected_issue_sha256: str | None = None) -> dict[str, Any]:
+              resume_work: dict | None = None, expected_issue_sha256: str | None = None,
+              resume_candidate: Path | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
@@ -192,6 +193,14 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
             raise ValueError('resume-local-commit-mismatch')
         if git(source,'merge-base',target_base,commit).decode().strip()!=target_base:
             raise ValueError('resume-target-diverged')
+    if resume_candidate is not None:
+        if resume_work or not runtime_unqualified:
+            raise ValueError('acceptance-resume-incompatible-mode')
+        from scripts.v2_actions import previous_work
+        if previous_work(api, project, iid, target) is not None:
+            raise ValueError('acceptance-resume-remote-work-exists')
+        if any(resume_candidate == p or resume_candidate in p.parents or p in resume_candidate.parents for p in (out,source,key_file,gitlab_key)):
+            raise ValueError('acceptance-resume-path')
     if resume_work and (resume_work.get('mr_iid') is None or resume_work.get('recover_publication') is True):
         from .v2_resume import retest
         result = retest(source,commit,out,lock,seccomp,scanner,scanner_sha,target_commit=target_base,
@@ -213,12 +222,16 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     task = json.dumps(task_data, ensure_ascii=False)
     if token in task:
         raise ValueError('real-issue-credential-in-task')
+    from .v2_acceptance_resume import identity
+    binding = identity(api.base,project,target,issue,commit,test_profile,allowed,new_files)
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
                  ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
                  **({'runtime_unqualified': True} if runtime_unqualified else {}),
-                 **({'phase_options':phase_options,'ecc_source':ecc_source,'issue':phase_issue} if phase_options is not None else {}))
+                 **({'phase_options':phase_options,'ecc_source':ecc_source,'issue':phase_issue} if phase_options is not None else {}),
+                 **({'checkpoint_binding':binding} if runtime_unqualified and phase_options is not None else {}),
+                 **({'resume_candidate':resume_candidate} if resume_candidate is not None else {}))
     if result.get('status') == 'PASS' and runtime_unqualified and review_options is not None and ecc_source is not None and 'review_reports' not in result:
         from .v2_review_reports import reviews
         try:

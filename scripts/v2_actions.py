@@ -505,6 +505,19 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     cfg = settings(env)
     api = GitLab(cfg['base'], token)
     p = project_path(cfg['tasks'])
+    checkpoint_requested = flag(env.get('CHECKPOINT_INPUT','false'))
+    resume_run = env.get('RESUME_RUN_ID_INPUT','').strip()
+    resume_checkpoint = None
+    if checkpoint_requested or resume_run:
+        from scripts.v2_checkpoint_transport import keys, decrypt
+        keys(env.get('V2_CHECKPOINT_KEY',''))
+        require(bool(env.get('ISSUE_INPUT','').strip()) and not flag(env['SONDE_INPUT']) and not flag(env['DRY_RUN_INPUT'])
+                and not flag(env.get('QUALIFY_ONLY_INPUT','false')) and not flag(env.get('BATCH_INPUT','false'))
+                and flag(env.get('V2_AUTO_PREPARE','false')), 'acceptance-checkpoint-explicit-live-issue-required')
+        if resume_run:
+            require(bool(re.fullmatch(r'[1-9][0-9]{0,19}',resume_run)), 'acceptance-checkpoint-run-id')
+            resume_checkpoint = temp/'resume-checkpoint'
+            decrypt(Path(env['RUNNER_TEMP'])/'v2-checkpoint-download'/'v2-acceptance-checkpoint.gpg',resume_checkpoint,env['V2_CHECKPOINT_KEY'])
     if flag(env['SONDE_INPUT']):
         report.update(status='PASS', mode='sonde', candidate_issues=eligible_issues(api, cfg))
         return
@@ -543,6 +556,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     commit = branch_commit(api, project, target)
     report.update(issue=iid, issue_project=cfg['tasks'], project=project, target=target, base_commit=commit, test_profile=profile, new_files=list(new))
     work = previous_work(api,project,iid,target)
+    if resume_checkpoint is not None:
+        require(work is None and not flag(env.get('V2_REWORK_EXISTING') or 'false'), 'acceptance-resume-remote-work-exists')
     if work and work.get('merged'):
         report.update(status='PASS',mode='already_merged',provider_called=False)
         if publishing:
@@ -770,6 +785,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         for author in cfg['authors']:
             args += ['--allowed-author', author]
         args += ['--expected-issue-sha256',hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()]
+        if resume_checkpoint is not None:
+            args += ['--resume-candidate',str(resume_checkpoint)]
         if work:
             args += ['--resume-work',json.dumps(work | {'target_commit':target_commit, 'local_commit':commit, 'recover_publication':recovering})]
         if flag(env['PUBLISH_INPUT']):
@@ -805,6 +822,28 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             raise ValueError('real-v2-no-json-result') from None
         require(isinstance(result, dict), 'real-v2-invalid-result')
         report['published'] = result.get('published') is True
+        candidate_digest = result.get('acceptance_candidate_sha256')
+        if isinstance(candidate_digest,str) and re.fullmatch(r'[a-f0-9]{64}',candidate_digest):
+            report['acceptance_candidate_sha256']=candidate_digest
+        final_gates = {}
+        for entry in result.get('review_reports',[]):
+            if entry.get('kind') in ('review','security','shield','acceptance_controller'):
+                k=entry['kind']
+                final_gates[k] = ('PASS' if (entry.get('status')=='PASS' if k=='acceptance_controller' else
+                    entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS' and not entry.get('policy',{}).get('blocking')) else 'NOT_PASS')
+        if final_gates:
+            report['final_gates']=final_gates
+        if result.get('resumed_candidate') is True:
+            report['resumed_candidate'] = True
+            report['development_called'] = False
+        if result.get('acceptance_checkpoint_saved') is True and checkpoint_requested:
+            from scripts.v2_checkpoint_transport import encrypt
+            try:
+                report['acceptance_checkpoint_sha256']=encrypt(out,Path(env['RUNNER_TEMP'])/'v2-acceptance-checkpoint.gpg',env['V2_CHECKPOINT_KEY'])
+                report['acceptance_checkpoint_saved']=True
+            except (OSError, ValueError):
+                report['acceptance_checkpoint_saved']=False
+                report['acceptance_checkpoint_error']='checkpoint-encryption-failed'
         if result.get('tdd_status') in ('BASELINE_NOT_GREEN','RED_NOT_OBSERVED','RED_OBSERVED','RED_GREEN_OBSERVED','RED_GREEN_REFACTOR_OBSERVED','CHARACTERIZATION_GREEN','CHARACTERIZATION_GREEN_OBSERVED','CHARACTERIZATION_FAILED','UNAVAILABLE'):
             report['tdd_status']=result['tdd_status']
         if result.get('tdd_mode') in ('red-green','characterization'):
@@ -848,7 +887,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         # notes before publish_draft's strict snapshot checks or status feedback.
         notes = []
         try:
-            rows, notes = operation_reports(result, out, scanner, (token.encode(), key.encode(), *native_keys))
+            rows, notes = operation_reports(result, out, scanner, (token.encode(), key.encode(), *native_keys, env.get('V2_CHECKPOINT_KEY','').encode()))
             if rows:
                 report['operation_reports'] = rows
         except Exception as exc:
@@ -909,6 +948,7 @@ def dispatch(env: dict[str, str], temp: Path, report: dict, token: str, key: str
     if not flag(env.get('BATCH_INPUT', 'false')):
         run(env, temp, report, token, key)
         return
+    require(not flag(env.get('CHECKPOINT_INPUT','false')) and not env.get('RESUME_RUN_ID_INPUT','').strip(), 'batch-incompatible-checkpoint')
     require(not flag(env['SONDE_INPUT']) and not env.get('ISSUE_INPUT', '').strip() and not flag(env.get('V2_REWORK_EXISTING') or 'false') and not env.get('V2_RESOLUTION_COMMIT', '').strip(), 'batch-incompatible-inputs')
     require(not env.get('ALLOW_INPUT', '').strip() and not env.get('NEW_INPUT', '').strip(), 'batch-requires-per-project-allowlist')
     limit = env.get('BATCH_LIMIT_INPUT', '1')
@@ -938,7 +978,9 @@ def main() -> int:
     key = os.environ.pop('OPENCODE_API_KEY', '')
     auth_json = os.environ.pop('OPENCODE_AUTH_JSON', '')
     openrouter_key = os.environ.pop('OPENROUTER_API_KEY', '')
+    checkpoint_key = os.environ.pop('V2_CHECKPOINT_KEY','')
     env = dict(os.environ)
+    env['V2_CHECKPOINT_KEY']=checkpoint_key
     env['OPENROUTER_API_KEY'] = openrouter_key
     env['OPENCODE_API_KEY'] = key
     env['OPENCODE_AUTH_JSON'] = auth_json
@@ -948,6 +990,12 @@ def main() -> int:
     try:
         require(bool(token), 'gitlab-token-required')
         require(env.get('OPENCODE_RUNTIME') == 'v2', 'v2-runtime-required')
+        if env.get('GITHUB_SHA'):
+            commit=git(ROOT,'rev-parse','HEAD').decode().strip()
+            tree=git(ROOT,'rev-parse','HEAD^{tree}').decode().strip()
+            require(commit==env['GITHUB_SHA'] and bool(re.fullmatch(r'[a-f0-9]{40}',tree))
+                    and not git(ROOT,'status','--porcelain','--untracked-files=no'), 'v2-engine-checkout-mismatch')
+            report.update(engine_commit=commit,engine_tree=tree)
         with tempfile.TemporaryDirectory(prefix='pipeline-v2-', dir=destination.parent) as folder:
             dispatch(env, Path(folder).resolve(), report, token, key)
     except Exception as exc:
@@ -958,7 +1006,7 @@ def main() -> int:
         selected_key = provider_api_key(env, '' if selected_model.startswith('openrouter/') else key, selected_model)
     except ValueError:
         selected_key = ''
-    if any(s and s in str(report) for s in (token, key, selected_key, auth_json, openrouter_key)):
+    if any(s and s in str(report) for s in (token, key, selected_key, auth_json, openrouter_key, checkpoint_key)):
         report = {'status': 'FAIL', 'reason': 'redacted', 'production_ready': False}
     text = json.dumps(report, sort_keys=True, ensure_ascii=True)
     destination.write_text(text + '\n')

@@ -70,7 +70,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         ecc_native_proof: Path | None = None, provider_config: Path | None = None,
         test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
         max_corrections: int = 1, runtime_unqualified: bool = False,
-        phase_options: dict | None = None, ecc_source: Path | None = None, issue: dict | None = None) -> dict[str, Any]:
+        phase_options: dict | None = None, ecc_source: Path | None = None, issue: dict | None = None,
+        checkpoint_binding: dict | None = None, resume_candidate: Path | None = None) -> dict[str, Any]:
     if (authorized is not True or not valid_id(model) or type(max_calls) is not int
             or type(max_corrections) is not int or not 0 <= max_corrections < max_calls
             or type(test_timeout) is not int or test_timeout <= 0 or not allowed or len(set(allowed)) != len(allowed)
@@ -101,6 +102,10 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     tdd_active = bool(native_transport and opt.get('tdd'))
     if (opt.get('tdd_required') or tdd_active) and not (native_transport and opt.get('tdd') and (tdd_mode == 'characterization' or opt.get('tdd_refactor', True)) and ecc_source and issue):
         raise ValueError('tdd-required-native-cycle-unavailable')
+    if resume_candidate is not None and (not checkpoint_binding or not runtime_unqualified or not tdd_active or tdd_mode != 'red-green'
+            or not all(opt.get(k) is True for k in ('review','security','shield','review_gate','acceptance'))
+            or not issue or not issue.get('criteria') or not native_transport or opt.get('design')):
+        raise ValueError('acceptance-resume-gates-required')
     native_hooks = ecc_native_proof is not None or (runtime_unqualified and opt.get('ecc_enabled',True))
     if direct is not None:
         model = upstream_model(direct, model)
@@ -192,6 +197,53 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     tdd_rows = []
     try:
         baseline_raw = (out / 'baseline.tar').read_bytes()
+        if resume_candidate is not None:
+            from .v2_acceptance_resume import load, save, TDD, CANDIDATE, sha
+            from .v2_tdd import red
+            from .v2_phase_services import Services
+            from .v2_staging import scan_archive
+            # The prior candidate is only input data; execute no code outside
+            # the existing isolated test boundary and admit it again.
+            raw, frozen, red_raw = load(resume_candidate, checkpoint_binding, baseline_raw, runtime_unqualified)
+            for archive in (raw, red_raw):
+                if scan_archive(archive, scanner, scanner_sha)['status'] != 'PASS':
+                    raise ValueError('acceptance-resume-secret-scan')
+            report.update(resumed_candidate=True, development_called=False, acceptance_candidate_sha256=sha(raw),
+                          tdd_mode='red-green', tdd_frozen_tests=frozen)
+            emit(progress,'ACCEPTANCE_RESUME')
+            actual, tdd_rows, observed = red(source,commit,out,red_raw,base['baseline'],test_profile,test_timeout,
+                                docker,admission_lock['images'],seccomp,scanner,scanner_sha,progress)
+            report['tdd_status']=observed
+            if observed != 'RED_OBSERVED' or actual != frozen:
+                report.update(status='BLOCKED',reason='acceptance-resume-red-not-observed',test_reports=tdd_rows)
+                return report
+            snapshot = out/'resumed-input.tar'
+            durable(snapshot,raw)
+            services = Services(out,admission_lock['images'],seccomp,scanner,scanner_sha,direct,egress,key,ecc_source,
+                opt | {'review_fixes':0,'acceptance_fixes':0,'acceptance_strict':True,'commit_message':False},progress,issue,full_model)
+            services.task = task
+            def resume_after_tests(repo, archive, current):
+                # A new GREEN is witnessed; the private host checkpoint binds
+                # the previously completed REFACTOR to this exact export.
+                report['tdd_status']=current['tdd_status']=TDD
+                current['resumed_candidate']=True
+                services.rows.append({'kind':'tdd_refactor','status':'PASS','text':'REFACTOR antérieur lié au candidat exact ; RED et GREEN revérifiés, aucune nouvelle modification.'})
+                def no_generation(*args):
+                    raise ValueError('acceptance-resume-generation-forbidden')
+                result = services.after_tests(repo,archive,current,no_generation)
+                if result.get('candidate') is not None:
+                    return {'blocked':'acceptance-resume-requires-correction','reports':list(services.rows)}
+                return result
+            report.update(qualify(out,snapshot,allowed,lock,seccomp,scanner,scanner_sha,timeout=test_timeout,
+                progress=progress,test_profile=test_profile,new_files=new_files,max_corrections=0,
+                native_dynamic=True,runtime_unqualified=True,frozen_tests=frozen,after_tests=resume_after_tests))
+            report['test_reports']=tdd_rows+report.get('test_reports',[])
+            if report['status']=='PASS':
+                emit(progress,'BUNDLE')
+                report['review_bundle']=review_bundle(out,report).name
+            elif (out/CANDIDATE).is_file():
+                report['acceptance_checkpoint_saved']=save(out,report,checkpoint_binding,runtime_unqualified)
+            return report
         plan_context = ''
         if native_transport and phase_options is not None and ecc_source and issue:
             from .v2_phase_services import Services
@@ -319,6 +371,12 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         if (tdd_active or opt.get('tdd_required')) and report.get('status')=='PASS' and report.get('tdd_status')!=('CHARACTERIZATION_GREEN' if characterization else 'RED_GREEN_REFACTOR_OBSERVED'):
             report.update(status='BLOCKED', reason='tdd-required-cycle-incomplete')
             return report
+        if checkpoint_binding and runtime_unqualified and native_transport:
+            from .v2_acceptance_resume import save, CANDIDATE, sha
+            if (out/CANDIDATE).is_file():
+                report['acceptance_checkpoint_saved']=save(out,report,checkpoint_binding,runtime_unqualified)
+                if report['acceptance_checkpoint_saved']:
+                    report['acceptance_candidate_sha256']=sha((out/CANDIDATE).read_bytes())
         if report['status'] == 'PASS':
             emit(progress, 'BUNDLE')
             bundle = review_bundle(out, report)

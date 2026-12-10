@@ -34,6 +34,18 @@ on:
         description: 'Maximum d’issues dans le lot'
         type: string
         default: '1'
+      checkpoint:
+        description: 'Conserver un candidat bloqué à l’acceptation (artefact chiffré, clé requise)'
+        type: boolean
+        default: false
+      resume_run_id:
+        description: 'ID du run GitHub avec un checkpoint chiffré (reprise sans développement)'
+        type: string
+        default: ''
+      resume_run_attempt:
+        description: 'Tentative du run de reprise (généralement 1)'
+        type: string
+        default: '1'
       feedback:
         description: 'Option historique (statut et commentaire automatiques après MR vérifiée)'
         type: boolean
@@ -50,6 +62,7 @@ on:
         default: ''
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: opencode-pipeline
   cancel-in-progress: false
@@ -77,6 +90,21 @@ jobs:
           path: ${{ runner.temp }}/v2-qualified-cache
           key: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-
+      - name: Valider la sélection du checkpoint
+        if: ${{ inputs.resume_run_id != '' }}
+        env:
+          RUN_ID: ${{ inputs.resume_run_id }}
+          RUN_ATTEMPT: ${{ inputs.resume_run_attempt }}
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
+      - name: Télécharger le checkpoint chiffré explicitement sélectionné
+        if: ${{ inputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: v2-checkpoint-${{ inputs.resume_run_id }}-${{ inputs.resume_run_attempt }}
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v2-checkpoint-download
       - name: Exécuter le pipeline V2 (admission, issue, tests et MR)
         id: execution
         env:
@@ -86,6 +114,9 @@ jobs:
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
           V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
           ISSUE_INPUT: ${{ inputs.issue }}
+          CHECKPOINT_INPUT: ${{ inputs.checkpoint || 'false' }}
+          RESUME_RUN_ID_INPUT: ${{ inputs.resume_run_id }}
+          V2_CHECKPOINT_KEY: ${{ secrets.V2_CHECKPOINT_KEY }}
           V2_REWORK_EXISTING: ${{ vars.V2_REWORK_EXISTING || 'false' }}
           V2_RESOLUTION_COMMIT: ${{ vars.V2_RESOLUTION_COMMIT }}
           SONDE_INPUT: ${{ inputs.sonde }}
@@ -173,6 +204,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/v2-qualified-cache
           key: ${{ steps.qualified-cache.outputs.cache-primary-key }}
+      - name: Conserver le checkpoint chiffré uniquement (opt-in)
+        if: ${{ always() && inputs.checkpoint }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-acceptance-checkpoint.gpg
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Rapport opérateur (aucune source ni secret)
         if: always()
         uses: actions/upload-artifact@v4

@@ -152,7 +152,7 @@ def build_summary_fr(report: dict, rows: list[dict]) -> str:
     tdd = report.get('tdd_status')
     lines = ['Résumé des résultats en français — OpenCode V2']
     if tdd == 'RED_GREEN_REFACTOR_OBSERVED':
-        lines.append('TDD : RED, GREEN et REFACTOR observés par le contrôleur.')
+        lines.append('TDD : RED et GREEN revérifiés ; REFACTOR antérieur lié au candidat exact.' if report.get('resumed_candidate') else 'TDD : RED, GREEN et REFACTOR observés par le contrôleur.')
     elif tdd == 'CHARACTERIZATION_GREEN':
         lines.append('Caractérisation : suite verte ; aucun RED revendiqué.')
     else:

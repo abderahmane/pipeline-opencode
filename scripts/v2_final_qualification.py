@@ -25,7 +25,7 @@ from scripts.v2_campaign_resume import write_json
 # No forge, provider, notification or generic CI authentication may be inherited.
 FORBIDDEN = frozenset(CREDENTIALS) | {
     'GITLAB_TOKEN', 'GITLAB_API_TOKEN', 'OPENCODE_API_KEY', 'OPENCODE_AUTH_JSON',
-    'GITHUB_TOKEN', 'GH_TOKEN', 'TELEGRAM_BOT_TOKEN', 'SLACK_TOKEN',
+    'GITHUB_TOKEN', 'GH_TOKEN', 'V2_CHECKPOINT_KEY', 'TELEGRAM_BOT_TOKEN', 'SLACK_TOKEN',
     'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy',
 }
 PROFILES = ('python-unittest', 'node')

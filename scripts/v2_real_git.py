@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument('--review-options', type=json.loads, help='Trusted operator review configuration')
             s.add_argument('--resume-work', type=json.loads, help='Host-resolved existing branch and MR')
             s.add_argument('--expected-issue-sha256')
+            s.add_argument('--resume-candidate', type=Path, help='Private host acceptance checkpoint; retest and re-audit, no development')
         if action == 'qualify':
             s.add_argument('--candidate', type=Path, required=True)
             s.add_argument('--fix-candidate', type=Path, help='Second independently produced archive; used only on test exit 1')
@@ -160,7 +161,8 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}),
                            **({'review_options': a.review_options, 'ecc_source': a.ecc_source.absolute()} if getattr(a,'review_options',None) is not None and a.ecc_source else {}),
                            **({'resume_work':a.resume_work} if getattr(a,'resume_work',None) else {}),
-                           **({'expected_issue_sha256':a.expected_issue_sha256} if getattr(a,'expected_issue_sha256',None) else {}))
+                           **({'expected_issue_sha256':a.expected_issue_sha256} if getattr(a,'expected_issue_sha256',None) else {}),
+                           **({'resume_candidate':a.resume_candidate.absolute()} if getattr(a,'resume_candidate',None) else {}))
     else:
         result = qualify(a.out.absolute(), a.candidate.absolute(), tuple(a.allow), a.lock.absolute(),
                          a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256, timeout=a.timeout,

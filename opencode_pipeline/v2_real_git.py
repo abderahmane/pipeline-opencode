@@ -130,7 +130,7 @@ def prepare(source: Path, commit: str, out: Path, scanner: Path, scanner_sha: st
     report = {'schema': 'r102-real-git/1', 'commit': commit, 'baseline': base,
               'archive_sha256': hashlib.sha256(raw).hexdigest(), 'production_ready': False}
     (out / 'admission.json').write_text(json.dumps(report, sort_keys=True))
-    (out / 'baseline.tar').write_bytes(raw)
+    durable(out / 'baseline.tar', raw)
     return report
 
 
@@ -270,6 +270,12 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                     report['review_reports'] = decision.get('reports',[])
                     if decision.get('blocked'):
                         report.update(status='BLOCKED', reason=decision['blocked'])
+                        # Keep only the independently tested export, never a refused
+                        # correction. It remains private and is not a publication proof.
+                        if native_dynamic and frozen_tests:
+                            from .v2_acceptance_resume import CANDIDATE, eligible
+                            if eligible(report) and pack_tree(repo, exclude_generated=True)[1] == final:
+                                durable(out / CANDIDATE, raw)
                         break
                     if decision.get('candidate') is not None:
                         if review_fixes >= review_corrections:
