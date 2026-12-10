@@ -18,6 +18,7 @@ from opencode_pipeline import v2_staging
 from opencode_pipeline.v2_new_files import archive_entries
 from opencode_pipeline.v2_output_guard import Entry, validate_archive
 from opencode_pipeline.v2_recovery import durable
+from opencode_pipeline.v2_issue_criteria import criteria
 from scripts import v2_checkpoint_transport as transport
 from tests.test_v2_real_git import setup
 
@@ -36,7 +37,7 @@ def blocked(tmp_path, monkeypatch):
     source, oid, old = setup(tmp_path,monkeypatch)
     baseline=(old/'baseline.tar').read_bytes()
     issue={'project':'team/tasks','iid':7,'author':'trusted','title':'Feature',
-           'description':'Implement value 2','updated_at':'first'}
+           'description':"## Description\nImplement value 2\n## **Critères d'acceptation**\n- value 2",'updated_at':'first'}
     bind=resume.identity('https://gitlab.example','team/code','main',issue,oid,'python-unittest',('app.py',),())
     for mod in (real,flow):
         monkeypatch.setattr(mod,'load_runtime_manifest',lambda *a:{'images':{}})
@@ -76,7 +77,7 @@ def checkpoint(tmp_path):
     frozen={'tests/test_feature.py':hashlib.sha256(test).hexdigest()}
     baseline=archive_entries((Entry('app.py',0o644,b'value = 1\n'),Entry('tests/test_app.py',0o644,b'pass\n')))
     raw=archive_entries((Entry('app.py',0o644,b'value = 2\n'),Entry('tests/test_app.py',0o644,b'pass\n'),Entry('tests/test_feature.py',0o644,test)))
-    issue={'project':'team/tasks','iid':7,'author':'trusted','title':'Feature','description':'Implement value 2','updated_at':'first'}
+    issue={'project':'team/tasks','iid':7,'author':'trusted','title':'Feature','description':"## Description\nImplement value 2\n## **Critères d'acceptation**\n- value 2",'updated_at':'first'}
     oid='a'*40
     bind=resume.identity('https://gitlab.example','team/code','main',issue,oid,'python-unittest',('app.py',),())
     durable(old/'baseline.tar',baseline);durable(old/resume.CANDIDATE,raw)
@@ -86,7 +87,7 @@ def checkpoint(tmp_path):
     return SimpleNamespace(oid=oid,old=old,baseline=baseline,raw=raw,bind=bind,issue=issue,frozen=frozen)
 
 
-def start_resume(tmp_path, monkeypatch, case, *, gate='pass', binding=None, **changes):
+def start_resume(tmp_path, monkeypatch, case, *, gate='pass', binding=None, omit_criteria=False, **changes):
     key=tmp_path/'provider.key';durable(key,b'fixture-key')
     monkeypatch.setattr(flow,'load_config',lambda *a:{'provider':'opencode','base_url':'https://opencode.ai/zen/v1','proxy_image':'fixture'})
     monkeypatch.setattr(flow,'produce',lambda *a,**k:pytest.fail('development or correction must never run'))
@@ -111,7 +112,7 @@ def start_resume(tmp_path, monkeypatch, case, *, gate='pass', binding=None, **ch
     result=flow.run(case.source,case.oid,tmp_path/'new-run','same feature',('app.py',),tmp_path/'lock',tmp_path/'seccomp',tmp_path/'scanner','a'*64,
         key_file=key,model='opencode/big-pickle',egress='fixture',authorized=True,runtime_unqualified=True,
         provider_config=tmp_path/'provider.json',phase_options=options,ecc_source=tmp_path/'ecc.zip',
-        issue=case.issue|{'criteria':['value 2']},checkpoint_binding=binding or case.bind,resume_candidate=case.old,progress=phases.append)
+        issue=case.issue|{'criteria':[] if omit_criteria else criteria(case.issue['description'])},checkpoint_binding=binding or case.bind,resume_candidate=case.old,progress=phases.append)
     return result,calls,phases
 
 
@@ -143,8 +144,17 @@ def test_resume_cannot_disable_gate(checkpoint,tmp_path,monkeypatch,gate):
     checkpoint.source=tmp_path/'source';checkpoint.source.mkdir()
     monkeypatch.setattr(flow,'load_runtime_manifest',lambda *a:{'images':{}})
     monkeypatch.setattr(flow,'Docker',lambda:SimpleNamespace())
-    with pytest.raises(ValueError,match='acceptance-resume-gates-required'):
+    with pytest.raises(ValueError,match='acceptance-resume-gates-required-' + gate.replace('_', '-') + '$'):
         start_resume(tmp_path,monkeypatch,checkpoint,**{gate:False})
+
+
+@pytest.mark.parametrize('options,reason', [({'omit_criteria':True},'criteria'), ({'design':True},'design')])
+def test_resume_missing_criteria_or_design_requirement_refused(checkpoint,tmp_path,monkeypatch,options,reason):
+    checkpoint.source=tmp_path/'source';checkpoint.source.mkdir()
+    monkeypatch.setattr(flow,'load_runtime_manifest',lambda *a:{'images':{}})
+    monkeypatch.setattr(flow,'Docker',lambda:SimpleNamespace())
+    with pytest.raises(ValueError,match='acceptance-resume-gates-required-' + reason + '$'):
+        start_resume(tmp_path,monkeypatch,checkpoint,**options)
 
 
 @pytest.mark.parametrize('field,value',[('base_commit','f'*40),('project','other/code'),('task_sha256','f'*64),('iid',8),('profile','node'),('allowed',['unrelated.py'])])

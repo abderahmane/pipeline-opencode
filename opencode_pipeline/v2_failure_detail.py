@@ -22,6 +22,8 @@ image-identity-or-volumes image-lock-invalid image-lock-content image-evidence-c
 scanner-digest-mismatch scanner-identity scanner-report-shape scanner-report-missing-or-invalid
 ambient-provider-or-docker-credentials docker-not-local inspect-shape export-failed unverified-volume-removal
 checkpoint-binding checkpoint-digest checkpoint-export-digest checkpoint-fixture checkpoint-proof checkpoint-state-or-size
+acceptance-resume-gates-required-binding acceptance-resume-gates-required-pilot acceptance-resume-gates-required-tdd acceptance-resume-gates-required-red-green
+acceptance-resume-gates-required-review acceptance-resume-gates-required-security acceptance-resume-gates-required-shield acceptance-resume-gates-required-review-gate acceptance-resume-gates-required-acceptance acceptance-resume-gates-required-criteria acceptance-resume-gates-required-native acceptance-resume-gates-required-design
 recovery-guard recovery-root recovery-secret-scan recovery-worktree-diverged recovery-volume-diverged recovery-resource-identity
 '''.split()) | frozenset('docker-command-failed:' + op for op in (
     'context', 'inspect', 'image', 'volume', 'network', 'create', 'start', 'exec', 'wait', 'rm', 'logs'))

@@ -116,3 +116,13 @@ def test_operator_reports_exception_as_redacted_json(monkeypatch, capsys):
     assert result['error_location'].startswith('scripts/v2_operator.py:')
     assert 'private-token' not in raw
     assert result['published'] is False
+
+
+def test_resume_admission_reports_only_fixed_reason(monkeypatch,capsys):
+    def fail(args):
+        raise ValueError('acceptance-resume-gates-required-criteria')
+    monkeypatch.setattr(v2_real_git,'main',fail)
+    assert v2_operator.main(['issue-run','--ecc-source','x.zip']) == 1
+    result=json.loads(capsys.readouterr().out)
+    assert result['failure_detail']['reason']=='acceptance-resume-gates-required-criteria'
+    assert result['published'] is False and result['production_ready'] is False

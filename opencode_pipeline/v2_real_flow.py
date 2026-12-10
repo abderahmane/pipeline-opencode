@@ -104,10 +104,22 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     tdd_active = bool(native_transport and opt.get('tdd'))
     if (opt.get('tdd_required') or tdd_active) and not (native_transport and opt.get('tdd') and (tdd_mode == 'characterization' or opt.get('tdd_refactor', True)) and ecc_source and issue):
         raise ValueError('tdd-required-native-cycle-unavailable')
-    if resume_candidate is not None and (not checkpoint_binding or not runtime_unqualified or not tdd_active or tdd_mode != 'red-green'
-            or not all(opt.get(k) is True for k in ('review','security','shield','review_gate','acceptance'))
-            or not issue or not issue.get('criteria') or not native_transport or opt.get('design')):
-        raise ValueError('acceptance-resume-gates-required')
+    if resume_candidate is not None:
+        # Fixed diagnostic codes, never task content or credentials. Preserve
+        # every admission condition; do not silently switch to development.
+        checks = (
+            ('binding', bool(checkpoint_binding)),
+            ('pilot', bool(runtime_unqualified)),
+            ('tdd', tdd_active),
+            ('red-green', tdd_mode == 'red-green'),
+            *((k.replace('_', '-'), opt.get(k) is True) for k in ('review','security','shield','review_gate','acceptance')),
+            ('criteria', bool(issue and issue.get('criteria'))),
+            ('native', bool(native_transport)),
+            ('design', not opt.get('design')),
+        )
+        for gate, ok in checks:
+            if not ok:
+                raise ValueError('acceptance-resume-gates-required-' + gate)
     native_hooks = ecc_native_proof is not None or (runtime_unqualified and opt.get('ecc_enabled',True))
     if direct is not None:
         model = upstream_model(direct, model)

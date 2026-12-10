@@ -213,8 +213,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     phase_options = dict(review_options) if review_options is not None else None
     phase_issue = dict(issue) | {'project':project}
     if phase_options is not None:
-        from .gitlab_client import extract_acceptance_criteria
-        phase_issue['criteria'] = extract_acceptance_criteria(issue['description'])
+        from .v2_issue_criteria import criteria
+        phase_issue['criteria'] = criteria(issue['description'])
         if phase_issue['criteria']:
             task_data['acceptance_criteria'] = phase_issue['criteria']
     if ecc_guidance is not None and (phase_options is None or (phase_options.get('ecc_enabled',True) and phase_options.get('tdd',True))):
