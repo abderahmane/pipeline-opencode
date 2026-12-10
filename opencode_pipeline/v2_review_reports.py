@@ -28,7 +28,7 @@ from .v2_progress import emit
 from .v2_failure_detail import failure_detail, safe_diagnostics
 
 TITLES = {'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
-          'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
+          'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
           'acceptance':'Critères d’acceptation', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
@@ -102,7 +102,7 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
     command = recipe.get('command')
     if command:
         from .v2_ecc_commands import register
-        cfg = register(cfg, recipe, role, stage_instruction='Read-only advisory review. The controller alone executes tests and applies changes. Report only actual findings.')
+        cfg = register(cfg, recipe, role, stage_instruction='Read-only advisory review. The controller alone executes tests and applies changes. Report only actual findings. For plan commands, follow the controller plan protocol: no routine confirmation, explicit DECISION_REQUIRED only for a genuine operator decision.')
     scan_output(prompt.encode(), scanner, scanner_sha, forbidden=forbidden)
     docker = Docker()
     if parallel_slot is None:

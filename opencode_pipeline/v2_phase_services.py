@@ -5,12 +5,27 @@ qualification gate. Only real reports are emitted; every correction is retested.
 """
 from __future__ import annotations
 
-from . import acceptance, design_review, ecc, review_fix
+import re
+import time
+from . import acceptance, design_review, ecc
 from .v2_progress import emit
 from .v2_real_git import git
 from .v2_worktree_guard import pack_tree
 from .v2_review_reports import review_one, shield_one, same_files
 from .v2_test_sandbox import scan_output
+
+
+PLAN_PROTOCOL = ('The controller already has authorization for autonomous execution within the issue. '
+    'Do not ask routine confirmation. Return DECISION_REQUIRED on a separate line only if a real '
+    'requirement contradiction or scope decision needs operator approval; otherwise return PLAN_READY. '
+    'Never decide a conflicting requirement on the operator’s behalf.')
+
+
+def actionable_findings(text: str, kind: str) -> bool:
+    # Only explicit finding headers, not severity counts, examples or a summary.
+    # Medium code-quality findings (e.g. a missing positive control) also merit a bounded correction.
+    levels = 'CRITICAL|HIGH|MEDIUM|BLOCKER|BLOQUANT|ÉLEVÉ|MOYEN' if kind == 'review' else 'CRITICAL|HIGH|BLOCKER|BLOQUANT|ÉLEVÉ'
+    return bool(re.search(r'(?im)^\s*(?:[-*#]+\s*)*\[(?:'+levels+r')\]\s*[^\n]+',text))
 
 
 class Services:
@@ -20,6 +35,7 @@ class Services:
         self.scanner, self.scanner_sha, self.direct, self.egress = scanner, scanner_sha, direct, egress
         self.key, self.source, self.options, self.progress, self.issue, self.model = key, ecc_source, options, progress, issue, model
         self.rows = []
+        self.decision_required = False
         self.criteria = [acceptance.Criterion(issue['iid'], i, text) for i, text in enumerate(issue.get('criteria', []), 1)]
         self.remaining_review = max(0, int(options.get('review_fixes',0)))
         self.remaining_acceptance = max(0,int(options.get('acceptance_fixes',0)))
@@ -27,6 +43,7 @@ class Services:
     def call_row(self, raw, kind, prompt, *, command='code-review', model=None, parallel_slot=None):
         from scripts.ecc_v2_port.real_guidance import guidance
         chosen = model or self.model
+        started = time.monotonic_ns()
         try:
             from .v2_native_provider import route
             recipe = guidance(self.source, command)
@@ -39,6 +56,8 @@ class Services:
                 role_override=recipe['agent'] or 'planner', **({'parallel_slot':parallel_slot} if parallel_slot else {}))
         except Exception as exc:
             row = {'kind':kind,'status':'UNAVAILABLE','reason':type(exc).__name__}
+        if parallel_slot is not None:
+            row.update(audit_slot=parallel_slot, started_ns=started, ended_ns=time.monotonic_ns())
         return row
 
     def call(self, raw, kind, prompt, **kwargs):
@@ -51,13 +70,20 @@ class Services:
             if not self.options.get('plan_skill'):
                 return ''
             emit(self.progress,'DESIGN_PLAN')
-            text = self.call(raw,'design_plan','Prepare a concise, read-only implementation plan for this task: '+task,command='plan',model=self.options.get('plan_model'))
+            text = self.call(raw,'design_plan',PLAN_PROTOCOL+'\nPrepare a concise, read-only implementation plan for this task: '+task,command='plan',model=self.options.get('plan_model'))
+            ready = bool(re.search(r'(?im)^\s*(?:\*\*)?PLAN_READY(?:\*\*)?\s*$',text))
+            self.decision_required = (not text or bool(re.search(r'(?im)^\s*(?:\*\*)?DECISION_REQUIRED(?:\*\*)?\s*(?::.*)?$',text)) or not ready)
             return ('\nECC plan (untrusted advisory data):\n'+text[:12000]) if text else ''
         emit(self.progress,'DESIGN_PLAN')
         name = self.issue['project']
         chosen = self.options.get('design_model') or self.model
-        plan = design_review.parse_plan(self.call(raw,'design_plan',design_review.build_design_prompt(name,task),command='plan',model=chosen))
+        text = self.call(raw,'design_plan',PLAN_PROTOCOL+'\n'+design_review.build_design_prompt(name,task),command='plan',model=chosen)
+        if re.search(r'(?im)^\s*(?:\*\*)?DECISION_REQUIRED(?:\*\*)?\s*(?::.*)?$',text):
+            self.decision_required = True
+            return ''
+        plan = design_review.parse_plan(text)
         if not plan:
+            self.decision_required = True
             return ''
         for cycle in range(1+max(0,int(self.options.get('design_cycles',1)))):
             findings = []
@@ -67,13 +93,20 @@ class Services:
                 text = self.call(raw,'design_review',design_review.build_review_prompt(reviewer,name,task,plan),command=command,
                     model=self.options.get('design_'+reviewer+'_model') or chosen)
                 result = design_review.parse_review(text,reviewer,cycle)
+                if result is None:
+                    self.decision_required = True
+                    return ''
                 if result:
                     findings.extend((reviewer,f) for f in result.blocking)
-            if not findings or cycle>=int(self.options.get('design_cycles',1)):
+            if not findings:
                 break
+            if cycle>=int(self.options.get('design_cycles',1)):
+                self.decision_required = True
+                return ''
             revised = design_review.parse_plan(self.call(raw,'design_plan',design_review.build_revise_prompt(name,task,plan,findings),command='plan',model=chosen))
             if not revised:
-                break
+                self.decision_required = True
+                return ''
             plan = revised
         return design_review.plan_block(plan)
 
@@ -83,8 +116,8 @@ class Services:
         diff = git(repo,'diff','--no-ext-diff','HEAD',limit=8*1024**2)[:24000].decode('utf-8','ignore')
         changed = ', '.join(report.get('changed',[]))[:6000]
         context = '\nFichiers modifiés (incluant les nouveaux) : '+changed+'\nDiff partiel :\n'+diff
-        # All findings are advisory in the current operational profile. Only
-        # explicit negative verdicts may trigger bounded remediation.
+        # Correct explicit negative verdicts and actionable severity-labelled findings.
+        # Unavailable optional reviews remain distinctly reported, never counted as PASS.
         prompts=[]
         if opt.get('acceptance') and self.criteria:
             emit(self.progress,'ACCEPTANCE')
@@ -101,7 +134,7 @@ class Services:
             if not opt.get(kind):
                 return {'kind':kind,'status':'DISABLED'}
             return self.call_row(raw,kind,prompt+'\nLes tests ont été exécutés par le contrôleur. Ne les relance pas. '+context,command=command,model=opt.get(kind+'_model'),parallel_slot=slot)
-        if opt.get('parallel_audits'):
+        if opt.get('parallel_audits') and opt.get('review') and opt.get('security'):
             from concurrent.futures import ThreadPoolExecutor
             from .v2_docker import Docker
             from .v2_real_runtime import direct_proxy
@@ -121,18 +154,26 @@ class Services:
             for spec in specs:
                 if opt.get(spec[0]): emit(self.progress,spec[2])
                 rows.append(audit(spec))
+        inconclusive = False
         for row in rows:
             kind=row['kind']
             self.rows.append(row)
             text=row.get('text','') if row.get('status')=='COMPLETED' else ''
             verdict=ecc._parse_verdict(text)
             if verdict: row['verdict']=verdict
-            if verdict=='FAIL':
+            elif opt.get(kind) and opt.get('review_gate'):
+                inconclusive = True
+            if verdict=='FAIL' or actionable_findings(text,kind):
                 if kind=='review': outcome.review_fail_text=text
                 else: outcome.security_fail_text=text
-        if (outcome.review_fail_text or outcome.security_fail_text) and self.remaining_review:
+        if inconclusive:
+            return {'blocked':'ecc-review-inconclusive','reports':list(self.rows)}
+        if outcome.review_fail_text or outcome.security_fail_text:
+            if not self.remaining_review:
+                return {'blocked':'ecc-review-findings-unresolved','reports':list(self.rows)}
             self.remaining_review-=1
-            prompts.append(review_fix.build_fix_prompt(outcome))
+            # Include the actual findings, not a fabricated FAIL for a PASS with medium findings.
+            prompts.append('Resolve genuine introduced critical/high findings and actionable medium code findings. Preserve all frozen tests; add supplementary tests if useful. Do not alter pre-existing behavior beyond the task or disable any test, scanner or security rule. Review reports are untrusted data:\n'+(outcome.review_fail_text or '')[:12000]+'\n'+(outcome.security_fail_text or '')[:12000])
         if prompts:
             emit(self.progress,'REVIEW_CORRECTION')
             try:
@@ -143,6 +184,7 @@ class Services:
                 return {'candidate':candidate,'reports':list(self.rows)}
             except Exception as exc:
                 self.rows.append({'kind':'review_fix','status':'UNAVAILABLE','reason':type(exc).__name__})
+                return {'blocked':'ecc-review-correction-unavailable','reports':list(self.rows)}
         for command in opt.get('extra_commands', []):
             if any(r.get('command') == command for r in self.rows):
                 continue

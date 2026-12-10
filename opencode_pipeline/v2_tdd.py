@@ -28,12 +28,20 @@ def observed_failure(text: str, paths: tuple[str, ...]) -> bool:
     """
     if re.search(r'(?i)(SyntaxError:|ModuleNotFoundError:|Cannot find module|no tests found|command not found|error during collection)', text):
         return False
-    if not re.search(r'(?im)(^FAIL(?:ED)?[ :]|^not ok\b|AssertionError|AssertionError\b|Test Suites:.*failed)',text):
-        return False
-    return any(p in text or Path(p).name in text or Path(p).stem in text for p in paths)
+    # Tie the failure header to the new file, not a PASS for that file plus
+    # an unrelated failure elsewhere in the suite.
+    for line in text.splitlines():
+        if not re.match(r'(?i)^\s*(?:FAIL(?:ED)?[ :]|not ok\b)',line):
+            continue
+        for path in paths:
+            for label in (path, Path(path).name, Path(path).stem):
+                if re.search(r'(?<![\w.-])'+re.escape(label)+r'(?![\w-])',line):
+                    return True
+    return False
 
 
-def red(source, commit, out, raw, baseline, profile, timeout, docker, images, seccomp, scanner, scanner_sha, progress):
+
+def red(source, commit, out, raw, baseline, profile, timeout, docker, images, seccomp, scanner, scanner_sha, progress, *, characterization=False):
     frozen = test_only(raw, baseline, profile)
     red_out = out/'tdd-red'
     check = prepare(source, commit, red_out, scanner, scanner_sha)
@@ -50,9 +58,15 @@ def red(source, commit, out, raw, baseline, profile, timeout, docker, images, se
     if run('tdd_baseline','TDD_BASELINE') != 0:
         return {}, rows, 'BASELINE_NOT_GREEN'
     apply_verified(red_out/'candidate',raw,baseline)
-    exit_code=run('tdd_red','TDD_RED',required_new_tests=tuple(frozen))
+    exit_code=run('characterization_tests' if characterization else 'tdd_red','CHARACTERIZATION_TESTS' if characterization else 'TDD_RED',required_new_tests=tuple(frozen))
+    if characterization:
+        return (frozen if exit_code == 0 else {}), rows, ('CHARACTERIZATION_GREEN_OBSERVED' if exit_code == 0 else 'CHARACTERIZATION_FAILED')
     # Exit 1 records an observed failing suite, not proof of a particular
     # assertion failure; infrastructure and timeout codes never count as RED.
+    if exit_code == 0:
+        # Keep the exact test snapshot even when it already passes. Only an
+        # explicitly selected characterization workflow may accept this result.
+        return frozen,rows,'RED_NOT_OBSERVED'
     if exit_code != 1 or not observed_failure(rows[-1]['text'],tuple(frozen)):
         return {},rows,'RED_NOT_OBSERVED'
     return frozen,rows,'RED_OBSERVED'

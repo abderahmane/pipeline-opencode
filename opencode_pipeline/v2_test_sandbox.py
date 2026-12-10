@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -63,6 +64,26 @@ def failed(journal: RunJournal) -> None:
         journal.transition('FAILED_RETAINED')
 
 
+def jest_required_tests(output: str, paths: tuple[str, ...]) -> bool:
+    """A successful Jest suite must explicitly include every required new file.
+
+    Do not equate a missing/skipped suite with green. Other npm runners retain
+    their existing profile behavior; this is specifically Jest evidence.
+    """
+    clean = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', output)
+    if not re.search(r'(?im)^Test Suites:|^> jest(?:\s|$)',clean):
+        return True  # non-Jest profile; no Jest claim
+    passed = set()
+    for line in clean.splitlines():
+        m = re.match(r'^\s*PASS\s+(\S+)(?:\s|$)',line)
+        if m:
+            name=m.group(1)
+            if name.startswith('/work/'): name=name[6:]
+            elif name.startswith('./'): name=name[2:]
+            passed.add(name)
+    return set(paths) <= passed
+
+
 def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker: Docker,
                  images: dict[str, Any], seccomp: Path, scanner: Path, scanner_sha: str,
                  journal: RunJournal, dependencies: WorkVolume | None = None,
@@ -104,7 +125,10 @@ def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker:
             raise ValueError('test-artifact-scan')
         journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(exported).hexdigest())
         volume.remove_verified()
-        return CmdResult(code, output.decode('utf-8', 'replace'), '')
+        text = output.decode('utf-8', 'replace')
+        if code == 0 and repo_type == 'node' and required_new_tests and not jest_required_tests(text, required_new_tests):
+            return CmdResult(125, text, 'required-jest-test-not-observed')
+        return CmdResult(code, text, '')
     except subprocess.TimeoutExpired:
         failed(journal)
         return CmdResult(124, '', 'test-timeout')

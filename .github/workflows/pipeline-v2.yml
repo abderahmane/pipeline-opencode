@@ -114,13 +114,14 @@ jobs:
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
           MODEL_FIX: ${{ vars.MODEL_FIX }}
           ECC_USE_PLAN_SKILL: ${{ vars.ECC_USE_PLAN_SKILL || 'true' }}
-          ECC_PARALLEL_AUDITS: ${{ vars.ECC_PARALLEL_AUDITS || 'false' }}
+          ECC_PARALLEL_AUDITS: ${{ vars.ECC_PARALLEL_AUDITS || 'true' }}
           ECC_HOOK_PROFILE: ${{ vars.ECC_HOOK_PROFILE || 'strict' }}
           ECC_DISABLED_HOOKS: ${{ vars.ECC_DISABLED_HOOKS }}
           ECC_NATIVE_COMMANDS: ${{ vars.ECC_NATIVE_COMMANDS }}
           ECC_MODEL_COMMAND: ${{ vars.ECC_MODEL_COMMAND }}
           ECC_AGENT_MODELS: ${{ vars.ECC_AGENT_MODELS }}
-          ECC_TDD_REQUIRED: ${{ vars.ECC_TDD_REQUIRED || 'false' }}
+          ECC_TDD_REQUIRED: ${{ vars.ECC_TDD_REQUIRED || 'true' }}
+          ECC_TDD_MODE: ${{ vars.ECC_TDD_MODE || 'red-green' }}
           ECC_TDD_REFACTOR: ${{ vars.ECC_TDD_REFACTOR || 'true' }}
           ECC_MODEL_TDD: ${{ vars.ECC_MODEL_TDD }}
           ECC_MODEL_PLAN: ${{ vars.ECC_MODEL_PLAN }}
@@ -129,6 +130,7 @@ jobs:
           ECC_MODEL_BUILD_FIX: ${{ vars.ECC_MODEL_BUILD_FIX }}
           ECC_COMMIT_MESSAGE_ENABLED: ${{ vars.ECC_COMMIT_MESSAGE_ENABLED || 'false' }}
           ECC_MODEL_COMMIT_MESSAGE: ${{ vars.ECC_MODEL_COMMIT_MESSAGE }}
+          ECC_REVIEWS_FAIL_CLOSED: ${{ vars.ECC_REVIEWS_FAIL_CLOSED || 'true' }}
           ECC_REVIEW_FIX_MAX_ATTEMPTS: ${{ vars.ECC_REVIEW_FIX_MAX_ATTEMPTS }}
           ACCEPTANCE_ENABLED: ${{ vars.ACCEPTANCE_ENABLED || 'true' }}
           ACCEPTANCE_MODEL: ${{ vars.ACCEPTANCE_MODEL }}

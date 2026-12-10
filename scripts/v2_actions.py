@@ -376,11 +376,15 @@ def review_options(env: dict, model: str) -> dict:
     requested_commands = [s.strip() for s in env.get('ECC_NATIVE_COMMANDS','').split(',')]
     extras = (sorted(names()) if 'all' in requested_commands else list(dict.fromkeys(s for s in requested_commands if s in names()))) if enabled else []
     models = agent_models(env.get('ECC_AGENT_MODELS','')) if enabled else {}
-    return {'ecc_enabled':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','false')=='true',
+    tdd = enabled and env.get('ECC_USE_TDD_WORKFLOW','true')!='false'
+    tdd_mode = env.get('ECC_TDD_MODE') or 'red-green'
+    if tdd_mode not in ('red-green','characterization'):
+        raise ValueError('tdd-mode-invalid')
+    return {'ecc_enabled':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
             'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
             'extra_commands':extras, 'command_model':env.get('ECC_MODEL_COMMAND') or env.get('ECC_MODEL') or model, 'tdd_refactor':env.get('ECC_TDD_REFACTOR','true')!='false', 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
-            'tdd':enabled and env.get('ECC_USE_TDD_WORKFLOW','true')!='false',
-            'tdd_required':env.get('ECC_TDD_REQUIRED','false')=='true',
+            'tdd':tdd, 'tdd_mode':tdd_mode,
+            'tdd_required':tdd and (env.get('ECC_TDD_REQUIRED') or ('true' if env.get('V2_AUTO_PREPARE')=='true' else 'false'))=='true',
             'fix_model':env.get('MODEL_FIX') or model,
             'tdd_model':env.get('ECC_MODEL_TDD') or env.get('ECC_MODEL') or model,
             'plan_model':env.get('ECC_MODEL_PLAN') or env.get('ECC_MODEL') or model,
@@ -392,6 +396,7 @@ def review_options(env: dict, model: str) -> dict:
             'acceptance_model':env.get('ACCEPTANCE_MODEL') or model,
             'acceptance_fixes':env.get('ACCEPTANCE_FIX_MAX_ATTEMPTS') or '1',
             'review_fixes':env.get('ECC_REVIEW_FIX_MAX_ATTEMPTS') or '1',
+            'review_gate':env.get('ECC_REVIEWS_FAIL_CLOSED','true')=='true',
             'design':env.get('DESIGN_REVIEW_ENABLED','false')=='true',
             'design_model':env.get('DESIGN_REVIEW_MODEL') or model,
             'design_design_model':env.get('DESIGN_REVIEW_MODEL_DESIGN') or '',
@@ -452,14 +457,23 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         for line in text.splitlines():
             line = line.replace('##[', '＃＃[').replace('::', '∷')
             print(f'V2 | {label} | {line}', flush=True)
-    for path in sorted(out.glob('*/agent-log.txt')):
+    from opencode_pipeline.v2_live_evidence import STAGES
+    def stage_order(path):
+        try:
+            marker=path.parent/'stage.json'
+            row=json.loads(marker.read_text()) if not marker.is_symlink() and marker.stat().st_size<=1024 else {}
+            if row.get('stage') in STAGES and type(row.get('order')) is int:
+                return row['order'], row['stage']
+        except (OSError,ValueError,TypeError): pass
+        return 10**9, 'stage-unavailable'
+    for path in sorted(out.glob('*/agent-log.txt'),key=stage_order):
         if path.is_file() and not path.is_symlink() and path.stat().st_size <= 8*1024**2:
-            log('Développement OpenCode', safe(path.read_text(errors='replace')))
+            log('OpenCode — '+stage_order(path)[1], safe(path.read_text(errors='replace')))
     for item in [*result.get('test_reports', []), *result.get('review_reports', [])]:
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -618,7 +632,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     if review['agent_models'] and not (qualification_only or recovering):
         require(unqualified and model.partition('/')[0] in ROUTES, 'ecc-agent-model-map-native-only')
     if review['tdd_required'] and not (qualification_only or recovering):
-        require(unqualified and review['tdd'] and review['tdd_refactor'], 'tdd-required-native-cycle-unavailable')
+        require(unqualified and review['tdd'] and (review['tdd_mode']=='characterization' or review['tdd_refactor']), 'tdd-required-native-cycle-unavailable')
     evidence_sha = env.get('V2_ECC_EVIDENCE_SHA256', '')
     compose_env = clean_env()
     if automatic:
@@ -785,8 +799,19 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             raise ValueError('real-v2-no-json-result') from None
         require(isinstance(result, dict), 'real-v2-invalid-result')
         report['published'] = result.get('published') is True
-        if result.get('tdd_status') in ('BASELINE_NOT_GREEN','RED_NOT_OBSERVED','RED_OBSERVED','RED_GREEN_OBSERVED','RED_GREEN_REFACTOR_OBSERVED','UNAVAILABLE'):
+        if result.get('tdd_status') in ('BASELINE_NOT_GREEN','RED_NOT_OBSERVED','RED_OBSERVED','RED_GREEN_OBSERVED','RED_GREEN_REFACTOR_OBSERVED','CHARACTERIZATION_GREEN','CHARACTERIZATION_GREEN_OBSERVED','CHARACTERIZATION_FAILED','UNAVAILABLE'):
             report['tdd_status']=result['tdd_status']
+        if result.get('tdd_mode') in ('red-green','characterization'):
+            report['tdd_mode']=result['tdd_mode']
+        if isinstance(result.get('native_generations'),list):
+            # Host-generated counters, model identifiers and hashes only; no raw agent output.
+            report['native_generations']=result['native_generations']
+        from opencode_pipeline.v2_live_evidence import audit_summary
+        report['native_audits']=audit_summary(result.get('review_reports',[]))
+        frozen = result.get('tdd_frozen_tests')
+        if isinstance(frozen,dict) and frozen and all(isinstance(k,str) and re.fullmatch(r'[a-f0-9]{64}',str(v)) for k,v in frozen.items()):
+            report['tdd_frozen_count']=len(frozen)
+            report['tdd_frozen_sha256']=hashlib.sha256(json.dumps(frozen,sort_keys=True).encode()).hexdigest()
         if result.get('resumed_publication') is True:
             report['resumed_publication'] = True
             report['provider_called'] = False
@@ -813,11 +838,6 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         location = result.get('error_location')
         if isinstance(location, str) and re.fullmatch(r'(?:scripts|opencode_pipeline)/[A-Za-z0-9_/]+\.py:[1-9][0-9]{0,6}', location):
             report['pipeline_error_location'] = location
-        if result.get('status') == 'BLOCKED' and isinstance(result.get('reason'), str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', result['reason']):
-            report.update(status='BLOCKED', reason=result['reason'])
-            if result.get('provider_called') is False:
-                report['provider_called'] = False
-            return
         # Reports are independent of the verified publication result. No issue
         # notes before publish_draft's strict snapshot checks or status feedback.
         notes = []
@@ -827,6 +847,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 report['operation_reports'] = rows
         except Exception as exc:
             report['operation_reports_error'] = type(exc).__name__
+        if result.get('status') == 'BLOCKED' and isinstance(result.get('reason'), str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}', result['reason']):
+            report.update(status='BLOCKED', reason=result['reason'])
+            if result.get('provider_called') is False:
+                report['provider_called'] = False
+            return
         require(proc.returncode == 0 and result.get('status') == 'PASS', 'real-v2-run-failed')
         require(not flag(env['PUBLISH_INPUT']) or report['published'], 'draft-publication-not-verified')
         report['status'] = 'PASS'

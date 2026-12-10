@@ -47,6 +47,10 @@ def test_native_command_rejects_malformed_messages(bad):
     ('no_refactor_needed','RED_GREEN_REFACTOR_OBSERVED','PASS',3),
     ('red_not_observed','RED_NOT_OBSERVED','BLOCKED',1),
     ('refactor_unavailable','RED_GREEN_OBSERVED','BLOCKED',3),
+    ('characterization','CHARACTERIZATION_GREEN','PASS',1),
+    ('characterization_fails','CHARACTERIZATION_FAILED','BLOCKED',1),
+    ('red_not_observed_optional','RED_NOT_OBSERVED','BLOCKED',1),
+    ('changed_red','RED_OBSERVED','FAIL',2),
 ])
 def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,expected,status,calls):
     source,oid,_=setup(tmp_path,monkeypatch)
@@ -78,7 +82,8 @@ def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,exp
         folder=tmp_path/f'fixture-{n}';folder.mkdir()
         shutil.copytree(source,folder,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
         test='import unittest\nfrom app import value\nclass TestRed(unittest.TestCase):\n def test_value(self): self.assertEqual(value, 2)\n'
-        if variant=='red_not_observed':test=test.replace('value, 2','value, 1')
+        if variant in ('red_not_observed','red_not_observed_optional','characterization'):test=test.replace('value, 2','value, 1')
+        if variant=='changed_red' and n>0:test=test.replace('value, 2','value, 2+0')
         (folder/'tests/test_red.py').write_text(test)
         if n>0:(folder/'app.py').write_text('value = 2\n')
         if n==2:
@@ -87,13 +92,22 @@ def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,exp
         path=dest/f'candidate-{n}.tar';path.write_bytes(pack_tree(folder,exclude_generated=True)[0]);return path
     monkeypatch.setattr(flow,'produce',producer)
     phases=[]
-    result=flow.run(source,oid,out,'change value',('app.py',),tmp_path/'lock',tmp_path/'seccomp',tmp_path/'scanner','a'*64,key_file=key,model='opencode/big-pickle',egress='net',authorized=True,max_corrections=0,provider_config=tmp_path/'provider.json',runtime_unqualified=True,progress=phases.append,ecc_source=tmp_path/'ecc.zip',issue={'iid':10,'project':'example/app'},phase_options={'tdd':True,'tdd_required':True,'tdd_refactor':True,'calls':2,'seconds':30})
+    result=flow.run(source,oid,out,'change value',('app.py',),tmp_path/'lock',tmp_path/'seccomp',tmp_path/'scanner','a'*64,key_file=key,model='opencode/big-pickle',egress='net',authorized=True,max_corrections=0,provider_config=tmp_path/'provider.json',runtime_unqualified=True,progress=phases.append,ecc_source=tmp_path/'ecc.zip',issue={'iid':10,'project':'example/app'},phase_options={'tdd':True,'tdd_required':variant!='red_not_observed_optional','tdd_mode':'characterization' if variant.startswith('characterization') else 'red-green','tdd_refactor':True,'calls':2,'seconds':30})
     assert result['status']==status, result
     assert result['tdd_status']==expected
     assert len(produced)==calls
     assert records[0][2]==0
-    if variant=='red_not_observed':
+    if variant in ('red_not_observed','red_not_observed_optional','characterization'):
         assert records[1][2]==0 and 'DEVELOPMENT' not in phases
+        if variant=='characterization':
+            assert 'TDD_RED' not in phases and 'TDD_GREEN' not in phases and 'TDD_REFACTOR' not in phases
+            assert 'CHARACTERIZATION_TESTS' in phases
+            assert (out/'candidate/app.py').read_text()==(source/'app.py').read_text()
+            assert result['changed']==['tests/test_red.py']
+    elif variant=='characterization_fails':
+        assert records[1][2]==1 and 'DEVELOPMENT' not in phases
+    elif variant=='changed_red':
+        assert records[1][2]==1 and 'TDD_GREEN' not in phases and 'COMMIT' not in phases
     else:
         assert records[1][2]==1 and 'TDD_GREEN' in phases
         assert produced==['tdd',None,'refactor-clean']

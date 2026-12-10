@@ -140,7 +140,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             progress: ProgressCallback | None = None,
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
             max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
-            after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None) -> dict[str, Any]:
+            after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None, tests_only: bool = False) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -203,6 +203,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             if native_dynamic:
                 from .v2_new_files import native_candidate_changes
                 actual_new = native_candidate_changes(guard, base['manifest'], base['modes'], profile=test_profile)
+                if tests_only and (set(changed) != set(actual_new) or not all(is_test_addition(p) for p in actual_new)):
+                    raise ValueError('characterization-not-test-only')
                 plan(test_profile, set(manifest))
                 new_tests = tuple(p for p in actual_new if is_test_addition(p))
                 prior_suite = False
@@ -266,7 +268,13 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                 if after_tests is not None:
                     decision = after_tests(repo,raw,report)
                     report['review_reports'] = decision.get('reports',[])
-                    if decision.get('candidate') is not None and review_fixes < review_corrections:
+                    if decision.get('blocked'):
+                        report.update(status='BLOCKED', reason=decision['blocked'])
+                        break
+                    if decision.get('candidate') is not None:
+                        if review_fixes >= review_corrections:
+                            report.update(status='BLOCKED', reason='review-correction-budget-exhausted')
+                            break
                         candidate = decision['candidate']
                         review_fixes += 1
                         report['review_corrections'] = review_fixes

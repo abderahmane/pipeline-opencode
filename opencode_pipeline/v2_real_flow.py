@@ -95,7 +95,11 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     opt = phase_options or {}
     if opt.get('agent_models') and not native_transport:
         raise ValueError('ecc-agent-model-map-native-only')
-    if opt.get('tdd_required') and not (native_transport and opt.get('tdd') and opt.get('tdd_refactor', True) and ecc_source and issue):
+    tdd_mode = opt.get('tdd_mode', 'red-green')
+    if tdd_mode not in ('red-green','characterization'):
+        raise ValueError('tdd-mode-invalid')
+    tdd_active = bool(native_transport and opt.get('tdd'))
+    if (opt.get('tdd_required') or tdd_active) and not (native_transport and opt.get('tdd') and (tdd_mode == 'characterization' or opt.get('tdd_refactor', True)) and ecc_source and issue):
         raise ValueError('tdd-required-native-cycle-unavailable')
     native_hooks = ecc_native_proof is not None or (runtime_unqualified and opt.get('ecc_enabled',True))
     if direct is not None:
@@ -157,9 +161,13 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                 instruction += '\nECC plan guidance (advisory, no tool grants): '+recipe['template'][:12000]
             except Exception:
                 pass
-    if opt.get('tdd'):
-        instruction += '\nWrite a targeted new test before implementation when feasible; do not claim RED or GREEN until host tests actually execute.'
-    def generate(raw: bytes, data: dict, calls: int, chosen=None, duration=None, command_recipe=None) -> Path:
+    # Stage-specific rules below supersede general development guidance.
+    if tdd_active:
+        instruction += '\nThe host owns test execution and stage transitions. Follow the explicit stage; never replace, weaken or remove a frozen test.'
+    generation_count = 0
+    def generate(raw: bytes, data: dict, calls: int, chosen=None, duration=None, command_recipe=None, stage='development') -> Path:
+        nonlocal generation_count
+        generation_count += 1
         if native_transport and command_recipe:
             from .v2_ecc_commands import model_for
             chosen = model_for(opt, command_recipe, chosen or full_model)
@@ -167,13 +175,19 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         if native_transport and chosen:
             from .v2_native_provider import route
             selected_direct,selected_key,identifier=route(chosen,direct,key,opt.get('native_key_files',{}))
-        return produce(raw, instruction + json.dumps(data, ensure_ascii=False), out, allowed,
+        candidate = produce(raw, instruction + json.dumps(data, ensure_ascii=False), out, allowed,
                        lock, seccomp, scanner, scanner_sha, key=selected_key, model=identifier, egress=egress,
                        calls=calls, seconds=duration or seconds, native_ecc_hooks=native_hooks, direct=selected_direct,
                        **({'native_original': base['baseline'], 'ecc_profile':opt.get('hook_profile')} if native_transport else {}),
                        **({'ecc_disabled_hooks':opt['disabled_hooks']} if native_transport and opt.get('disabled_hooks') else {}),
                        **({'command_recipe':command_recipe} if native_transport and command_recipe else {}),
                        **({'runtime_unqualified': True} if runtime_unqualified else {}))
+        if native_transport:
+            from .v2_live_evidence import generation_evidence
+            entry = generation_evidence(candidate, out, stage, generation_count, selected_direct['provider']+'/'+identifier, native_hooks)
+            report.setdefault('native_generations', []).append(entry)
+        return candidate
+    tdd_rows = []
     try:
         baseline_raw = (out / 'baseline.tar').read_bytes()
         plan_context = ''
@@ -181,15 +195,24 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
             from .v2_phase_services import Services
             try:
                 services = Services(out,admission_lock['images'],seccomp,scanner,scanner_sha,direct,egress,key,ecc_source,opt,progress,issue,full_model)
-                plan_context = services.preplan(baseline_raw,task)
+                plan_context = services.preplan(baseline_raw,task + ('\nController mode: '+tdd_mode+'; '+('only new tests of existing behavior, no production edits.' if tdd_mode=='characterization' else 'new tests must genuinely fail before implementation, no artificial failures.') if tdd_active else ''))
+                if services.decision_required:
+                    report.update(status='BLOCKED', reason='design-decision-required')
+                    return report
             except Exception as exc:
                 row = {'kind':'design_plan','status':'UNAVAILABLE','reason':type(exc).__name__}
                 if services is not None: services.rows.append(row)
                 else: report['review_reports'] = [row]
+                if opt.get('plan_skill') or opt.get('design'):
+                    report.update(status='BLOCKED', reason='design-plan-unavailable')
+                    return report
+        if plan_context:
+            instruction += '\nUse the controller-provided plan consistently; do not independently choose a different feature or test objective.'
         frozen_tests = {}
         development_raw = baseline_raw if native_transport else seeded_archive(baseline_raw,new_files)
         tdd_rows = []
-        if native_transport and services is not None and opt.get('tdd'):
+        if tdd_active and services is not None:
+            report['tdd_mode'] = tdd_mode
             from .v2_tdd import red
             try:
                 from scripts.ecc_v2_port.real_guidance import guidance
@@ -197,24 +220,34 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                 emit(progress,'TDD_WRITE_TESTS')
                 # Existing per-agent budget, never debit the development budget twice.
                 tdd_model = opt.get('tdd_model') or full_model
-                test_candidate = generate(baseline_raw,{'task':task,'ecc_tdd':recipe,'instruction':'RED stage only. Create new focused tests for the requested behaviour. Do not edit existing files or implement production code.'},int(opt['calls']),tdd_model,int(opt['seconds']),command_recipe=recipe)
-                frozen_tests,tdd_rows,tdd_status = red(source,commit,out,test_candidate.read_bytes(),base['baseline'],test_profile,test_timeout,docker,admission_lock['images'],seccomp,scanner,scanner_sha,progress)
+                test_rule = ('Characterization: add tests documenting existing behavior; never manufacture a failure.' if tdd_mode == 'characterization' else 'RED: add tests of the requested new behavior that would genuinely fail on the existing implementation. Never use artificial failures.')
+                test_candidate = generate(baseline_raw,{'task':task + plan_context,'ecc_tdd':recipe,'instruction':test_rule+' Create new focused tests only. Do not edit existing files or implement production code. The controller runs tests.'},int(opt['calls']),tdd_model,int(opt['seconds']),command_recipe=recipe,stage='tdd-write-tests')
+                frozen_tests,tdd_rows,tdd_status = red(source,commit,out,test_candidate.read_bytes(),base['baseline'],test_profile,test_timeout,docker,admission_lock['images'],seccomp,scanner,scanner_sha,progress,characterization=tdd_mode=='characterization')
                 report['tdd_status']=tdd_status
                 if frozen_tests:
                     development_raw=test_candidate.read_bytes()
-                    instruction += '\nRED was observed by the controller. Implement the behavior; preserve these exact tests: '+', '.join(frozen_tests)
+                    report['tdd_frozen_tests'] = dict(frozen_tests)
+                    if tdd_status == 'RED_OBSERVED':
+                        instruction += '\nRED was observed by the controller. Implement the behavior; preserve these exact tests: '+', '.join(frozen_tests)
             except Exception as exc:
                 report['tdd_status']='UNAVAILABLE'
                 tdd_rows.append({'kind':'tdd_red','status':'UNAVAILABLE','reason':type(exc).__name__})
-        if opt.get('tdd_required') and not frozen_tests:
-            report.update(status='BLOCKED', reason='tdd-required-red-not-observed', test_reports=tdd_rows)
-            return report
-        emit(progress, 'DEVELOPMENT')
-        first = generate(development_raw,
-                         {'task': task + plan_context, 'allowed': allowed, 'operator_new_files': new_files}, allocation[0])
+        if tdd_active or opt.get('tdd_required'):
+            expected = 'CHARACTERIZATION_GREEN_OBSERVED' if tdd_mode == 'characterization' else 'RED_OBSERVED'
+            if not frozen_tests or report.get('tdd_status') != expected:
+                report.update(status='BLOCKED', reason='tdd-required-red-not-observed' if tdd_mode == 'red-green' else 'characterization-not-green', test_reports=tdd_rows)
+                return report
+        characterization = tdd_active and tdd_mode == 'characterization'
+        if characterization:
+            # No production development: publish only the exact, green test additions.
+            first = test_candidate
+        else:
+            emit(progress, 'DEVELOPMENT')
+            first = generate(development_raw,
+                         {'task': task + plan_context, 'allowed': allowed, 'operator_new_files': new_files, 'frozen_tests': frozen_tests, 'instruction': 'GREEN: implement the same controller-provided plan and frozen RED tests.' if frozen_tests else 'Implement the task.'}, allocation[0])
         def correction(snapshot: Path, diagnostics: str) -> Path:
             emit(progress, 'CORRECTION')
-            data = {'task': task, 'allowed': allowed,'failed_tests':diagnostics,'operator_new_files':new_files}
+            data = {'task': task+plan_context, 'allowed': allowed,'failed_tests':diagnostics,'operator_new_files':new_files,'frozen_tests':frozen_tests}
             chosen = fix_model
             if opt.get('build_fix') and ecc_source and test_profile in ('node','node-native','angular'):
                 from scripts.ecc_v2_port.real_guidance import guidance
@@ -223,26 +256,27 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                     chosen = build_model
                 except Exception:
                     pass
-            return generate(snapshot.read_bytes(),data,next(correction_calls),chosen,command_recipe=data.get('ecc_build_fix'))
+            return generate(snapshot.read_bytes(),data,next(correction_calls),chosen,command_recipe=data.get('ecc_build_fix'),stage='test-correction')
         refactor_attempted = False
         refactor_pending = False
         green_observed = False
         def after_tests(repo,raw,current):
             nonlocal refactor_attempted, refactor_pending, green_observed
-            if frozen_tests and not green_observed:
+            if frozen_tests and not characterization and not green_observed:
                 green_observed = True
+                report['tdd_status']='RED_GREEN_OBSERVED'
                 emit(progress, 'TDD_GREEN')
             if refactor_pending:
                 refactor_pending = False
                 services.rows.append({'kind':'tdd_refactor','status':'PASS','text':'Refactor candidate retested successfully with frozen RED tests.'})
-            if frozen_tests and not refactor_attempted and opt.get('tdd_refactor', True):
+            if frozen_tests and not characterization and not refactor_attempted and opt.get('tdd_refactor', True):
                 refactor_attempted = True
                 emit(progress,'TDD_REFACTOR')
                 try:
                     from scripts.ecc_v2_port.real_guidance import guidance
                     from .v2_review_reports import same_files
                     recipe = guidance(ecc_source,'refactor-clean')
-                    revised = generate(raw, {'task':task,'instruction':'GREEN observed. Refactor only if useful; preserve behavior and exact RED tests. If no refactor is needed, leave files unchanged.'}, int(opt['calls']),opt.get('tdd_model') or full_model,int(opt['seconds']),command_recipe=recipe)
+                    revised = generate(raw, {'task':task+plan_context,'frozen_tests':frozen_tests,'instruction':'GREEN observed. Refactor only if useful; preserve behavior and exact RED tests. If no refactor is needed, leave files unchanged.'}, int(opt['calls']),opt.get('tdd_model') or full_model,int(opt['seconds']),command_recipe=recipe,stage='tdd-refactor')
                     if not same_files(raw,revised.read_bytes()):
                         refactor_pending = True
                         services.rows.append({'kind':'tdd_refactor','status':'COMPLETED','text':'Refactor candidate produced; retest required.'})
@@ -250,27 +284,31 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                     services.rows.append({'kind':'tdd_refactor','status':'PASS','text':'No refactoring changes; existing GREEN tree preserved.'})
                 except Exception as exc:
                     services.rows.append({'kind':'tdd_refactor','status':'UNAVAILABLE','reason':type(exc).__name__})
+                    report['tdd_status']='RED_GREEN_OBSERVED'
+                    return {'blocked':'tdd-required-cycle-incomplete','reports':list(services.rows)}
             try:
-                return services.after_tests(repo,raw,current,lambda archive,diagnostics:generate(archive,{'task':task,'review_findings':diagnostics},int(opt['calls']),fix_model,int(opt['seconds'])))
+                return services.after_tests(repo,raw,current,lambda archive,diagnostics:generate(archive,{'task':task+plan_context,'review_findings':diagnostics,'frozen_tests':frozen_tests},int(opt['calls']),fix_model,int(opt['seconds']),stage='review-correction'))
             except Exception as exc:
                 services.rows.append({'kind':'review','status':'UNAVAILABLE','reason':type(exc).__name__})
-                return {'reports':services.rows}
+                return {'blocked':'ecc-review-service-failed','reports':services.rows}
         phase_kw = {}
         if services:
-            phase_kw = {'after_tests':after_tests,'review_corrections':services.remaining_review+services.remaining_acceptance+int(bool(frozen_tests and opt.get('tdd_refactor',True)))}
+            phase_kw = {'after_tests':after_tests,'review_corrections':services.remaining_review+services.remaining_acceptance+int(bool(frozen_tests and not characterization and opt.get('tdd_refactor',True)))}
         report.update(qualify(out, first, allowed, lock, seccomp, scanner, scanner_sha,
-                              timeout=test_timeout, fix=correction if max_corrections else None, progress=progress,
+                              timeout=test_timeout, fix=correction if max_corrections and not characterization else None, progress=progress,
                               test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
                               **({'native_dynamic': True} if native_transport else {}),
                               **({'runtime_unqualified': True} if runtime_unqualified else {}),
-                              **({'frozen_tests': frozen_tests} if frozen_tests else {}), **phase_kw))
+                              **({'frozen_tests': frozen_tests} if frozen_tests else {}), **({'tests_only':True} if characterization else {}), **phase_kw))
         if tdd_rows:
             report['test_reports'] = tdd_rows + report.get('test_reports',[])
-        if frozen_tests and report.get('test_exit') == 0 and report['status']=='PASS':
+        if characterization and report.get('test_exit') == 0 and report['status']=='PASS':
+            report['tdd_status']='CHARACTERIZATION_GREEN'
+        elif frozen_tests and report.get('test_exit') == 0 and report['status']=='PASS':
             report['tdd_status']='RED_GREEN_OBSERVED'
             if services and any(r.get('kind')=='tdd_refactor' and r.get('status')=='PASS' for r in services.rows):
                 report['tdd_status']='RED_GREEN_REFACTOR_OBSERVED'
-        if opt.get('tdd_required') and report.get('status')=='PASS' and report.get('tdd_status')!='RED_GREEN_REFACTOR_OBSERVED':
+        if (tdd_active or opt.get('tdd_required')) and report.get('status')=='PASS' and report.get('tdd_status')!=('CHARACTERIZATION_GREEN' if characterization else 'RED_GREEN_REFACTOR_OBSERVED'):
             report.update(status='BLOCKED', reason='tdd-required-cycle-incomplete')
             return report
         if report['status'] == 'PASS':
@@ -282,6 +320,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         report.update(status='FAIL', error_type=type(exc).__name__,
                       failure_detail=safe_diagnostics(failure_detail(exc)))
     finally:
+        if tdd_rows and not report.get('test_reports'):
+            report['test_reports'] = tdd_rows
         if services is not None:
             report['review_reports'] = services.rows
         durable(out / 'real-flow.json', json.dumps(report, sort_keys=True).encode())
