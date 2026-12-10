@@ -30,6 +30,20 @@ MAX_METADATA = 16 * 1024**2
 MAX_ENTRIES = 300_000
 MAX_LAYERS = 128
 CHUNK = 1024**2
+# Only locally defined, fixed error codes may leave the scanner. Never copy
+# exception arguments from JSON, tar headers, subprocesses or file paths.
+SCAN_ERROR_CODES = frozenset({
+    'image-archive-file', 'archive-name', 'archive-size-limit', 'image-id',
+    'image-archive-inventory', 'image-metadata-size', 'image-metadata-file',
+    'image-metadata-truncated', 'single-image-required', 'image-config-digest-mismatch',
+    'image-layer-inventory', 'image-layer-reference-conflict', 'image-base-evidence-mismatch',
+    'image-layer-file', 'image-layer-diff-id-mismatch', 'image-base-layer-evidence-mismatch',
+    'layer-entry-limit', 'layer-metadata-limit', 'layer-unscannable-file',
+    'layer-truncated-file', 'image-archive-changed', 'scanner-identity',
+    'scanner-untrusted-mode', 'scanner-digest-mismatch', 'scanner-report-missing-or-invalid',
+    'scanner-report-shape', 'scanner-verdict-mismatch', 'scanner-fingerprint-shape',
+    'scanner-fingerprint-path',
+})
 
 
 
@@ -86,12 +100,14 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                               'qualified': False, 'scope': 'docker-save-config-and-all-referenced-layers-scanner-coverage',
                               'layers': [], 'secret_absence_proved': False,
                               'coverage_limit': 'scanner-recognized-content-only-binary-and-nested-formats-not-proven'}
+    phase = 'archive-preflight'
     try:
         if not DIGEST.fullmatch(image):
             raise ValueError('image-id')
         scanner_identity(scanner, scanner_sha256)
         archive_sha = file_digest(path)
         report['archive_sha256'] = archive_sha
+        phase = 'archive-index'
         with tarfile.open(path, 'r:') as archive, tempfile.TemporaryDirectory(prefix='v2-image-scan-') as tmp:
             index: dict[str, tarfile.TarInfo] = {}
             for member in archive:
@@ -115,6 +131,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                     raise ValueError('image-metadata-truncated')
                 return raw
 
+            phase = 'image-manifest'
             manifests = parse_json(read('manifest.json'))
             if not isinstance(manifests, list) or len(manifests) != 1 or not isinstance(manifests[0], dict):
                 raise ValueError('single-image-required')
@@ -128,8 +145,19 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
             if (config['rootfs']['type'] != 'layers' or not isinstance(layers, list) or not isinstance(diff_ids, list)
                     or not 0 < len(layers) == len(diff_ids) <= MAX_LAYERS
                     or any(not isinstance(v, str) or not DIGEST.fullmatch(v) for v in diff_ids)
-                    or any(not isinstance(v, str) for v in layers) or len(set(layers)) != len(layers)):
+                    or any(not isinstance(v, str) for v in layers)):
                 raise ValueError('image-layer-inventory')
+            # Content-addressed Docker archives may refer to one physical blob
+            # more than once (e.g. repeated empty layers). This is not a duplicate
+            # tar member. Each occurrence is still independently hash-checked.
+            # A reference cannot represent two different uncompressed digests.
+            references: dict[str, str] = {}
+            for name, diff_id in zip(layers, diff_ids, strict=True):
+                name = normal_name(name)
+                if name in references and references[name] != diff_id:
+                    raise ValueError('image-layer-reference-conflict')
+                references[name] = diff_id
+            phase = 'base-evidence'
             # The caller may provide an authenticated historical scan. Reuse
             # only an exact prefix of immutable diff IDs, still checking the
             # uncompressed layer bytes against their content address below.
@@ -141,6 +169,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                         or [r['diff_id'] for r in reused] != diff_ids[:len(reused)]
                         or any(r['scan']['status'] not in ('PASS', 'VIOLATION') for r in reused)):
                     raise ValueError('image-base-evidence-mismatch')
+            phase = 'config-scan'
             root = Path(tmp)
             config_dir = root / 'config'
             config_dir.mkdir()
@@ -153,6 +182,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                 return report
             shutil.rmtree(config_dir)
             for i, (layer, expected) in enumerate(zip(layers, diff_ids, strict=True)):
+                phase = 'layer-bytes'
                 work = root / f'layer-{i:03d}'
                 work.mkdir()
                 layer_file = work / 'layer.tar'
@@ -177,6 +207,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                     report['layers'].append(reused[i])
                     shutil.rmtree(work)
                     continue
+                phase = 'layer-inventory'
                 blobs = work / 'blobs'
                 blobs.mkdir()
                 counts = dict.fromkeys(('files', 'links', 'special', 'sensitive_names', 'entries', 'file_bytes'), 0)
@@ -222,6 +253,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                                     and public_certificate((blobs / f'b{counts["files"]-1:06d}').read_bytes()))
                             sensitive_entries.append({'path': name, 'entry_sha256': hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest(),
                                                       'public_certificate': cert})
+                phase = 'layer-scan'
                 scan = (scan_blobs(work, blobs, scanner, scanner_sha256, counts['files'] + 1, fingerprint=True)
                         if diagnostics else scan_blobs(work, blobs, scanner, scanner_sha256, counts['files'] + 1))
                 if diagnostics:
@@ -237,6 +269,7 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
                 if scan['status'] != 'PASS' and not diagnostics:
                     report['status'] = scan['status']
                     return report
+            phase = 'archive-recheck'
             if file_digest(path) != archive_sha:
                 raise ValueError('image-archive-changed')
             # Sensitive names (including public certificates) need explicit
@@ -255,6 +288,11 @@ def image_scan(path: Path, image: str, scanner: Path, scanner_sha256: str, *, di
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, tarfile.TarError, subprocess.SubprocessError) as exc:
         report['status'] = 'INCONCLUSIVE'
         report['error'] = type(exc).__name__
+        report['error_phase'] = phase
+        # str(exc) is never emitted verbatim. Match only known static codes.
+        code = exc.args[0] if type(exc) is ValueError and len(exc.args) == 1 else None
+        report['error_reason'] = code if isinstance(code, str) and code in SCAN_ERROR_CODES else 'unclassified-scan-error'
+        report['diagnostics_complete'] = False
     return report
 
 

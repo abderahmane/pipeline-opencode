@@ -6,6 +6,8 @@ on:
     branches: [opecode-v2]
     paths:
       - .github/workflows/qualification-v2-final.yml
+      - scripts/v2_image_scan.py
+      - scripts/v2_actions_prepare.py
 permissions:
   contents: read
 jobs:

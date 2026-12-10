@@ -30,7 +30,7 @@ from scripts.v2_ecc_local import LINUX_IMAGE
 from scripts.v2_ecc_pipeline_check import check_pipeline
 from scripts.v2_ecc_evidence import import_proof
 from scripts.v2_ecc_setup import LOCK_SHA
-from scripts.v2_image_scan import image_scan
+from scripts.v2_image_scan import SCAN_ERROR_CODES, image_scan
 from scripts.v2_install import image_id, host
 from scripts.v2_prepare_agent import GATEWAY_SOURCES
 from scripts.v2_validate import smoke
@@ -241,6 +241,13 @@ def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out:
     finally:
         archive.unlink(missing_ok=True)
     write_json(out / (role + '-scan.json'), scan)
+    if scan.get('diagnostics_complete') is not True or scan.get('error'):
+        # A partial scan cannot prove anything about ancestry. Keep the real
+        # scanner error distinct from a verified prefix comparison failure.
+        reason = scan.get('error_reason')
+        if not isinstance(reason, str) or reason not in SCAN_ERROR_CODES:
+            reason = 'unclassified-scan-error'
+        raise ValueError('derived-image-scan-incomplete:' + reason)
     review = inherited_review(scan, base_report, json.loads(REVIEW.read_text()))
     resolution = review_scan(scan, review)
     resolution = package_name_advisories(scan, base_report, resolution, role)

@@ -136,3 +136,49 @@ def test_qualified_layer_reuse_keeps_content_address_check(tmp_path, scanner):
     p = tmp_path/'changed.tar'; identity = make_image(p, [[('base.txt', b'changed')]])
     rejected = v2_image_scan.image_scan(p, identity, *scanner[:2], diagnostics=True, qualified_base=base)
     assert rejected['status'] == 'INCONCLUSIVE' and 'error' in rejected
+
+
+def repeated_reference_image(path, *, conflicting=False, corrupt=False):
+    raw = tar_bytes([])
+    diff_id = 'sha256:' + hashlib.sha256(raw).hexdigest()
+    config = json.dumps({'rootfs': {'type': 'layers', 'diff_ids': [
+        diff_id, 'sha256:' + '1'*64 if conflicting else diff_id]}}).encode()
+    manifest = json.dumps([{'Config': 'config.json', 'Layers': ['blob.tar', 'blob.tar']}]).encode()
+    stored = tar_bytes([('different.txt', b'bad')]) if corrupt else raw
+    path.write_bytes(tar_bytes([('manifest.json', manifest), ('config.json', config), ('blob.tar', stored)]))
+    return 'sha256:' + hashlib.sha256(config).hexdigest()
+
+
+def test_repeated_content_addressed_reference_is_scanned_at_each_index(tmp_path, scanner):
+    path = tmp_path/'image.tar'
+    image = repeated_reference_image(path)
+    report = v2_image_scan.image_scan(path, image, *scanner[:2], diagnostics=True)
+    assert report['status'] == 'PASS' and report['diagnostics_complete']
+    assert [r['index'] for r in report['layers']] == [0, 1]
+    assert report['layers'][0]['diff_id'] == report['layers'][1]['diff_id']
+    assert not report['qualified']
+
+
+@pytest.mark.parametrize('kwargs,reason,phase', [
+    ({'conflicting': True}, 'image-layer-reference-conflict', 'image-manifest'),
+    ({'corrupt': True}, 'image-layer-diff-id-mismatch', 'layer-bytes'),
+])
+def test_repeated_reference_never_weakens_digest_checks(tmp_path, scanner, kwargs, reason, phase):
+    path = tmp_path/'image.tar'
+    image = repeated_reference_image(path, **kwargs)
+    report = v2_image_scan.image_scan(path, image, *scanner[:2], diagnostics=True)
+    assert report['status'] == 'INCONCLUSIVE' and not report['diagnostics_complete']
+    assert report['error_reason'] == reason and report['error_phase'] == phase
+
+
+def test_scan_diagnostics_never_expose_arbitrary_exception_text(tmp_path, scanner, monkeypatch):
+    path = tmp_path/'image.tar'
+    image = make_image(path, [[('ordinary.txt', b'ok')]])
+    def fail(*args, **kwargs):
+        raise ValueError('private-untrusted-value')
+    monkeypatch.setattr(v2_image_scan, 'scan_blobs', fail)
+    report = v2_image_scan.image_scan(path, image, *scanner[:2], diagnostics=True)
+    assert report['error_reason'] == 'unclassified-scan-error'
+    assert report['error_phase'] == 'config-scan'
+    assert 'private-untrusted-value' not in json.dumps(report)
+    assert not report['diagnostics_complete']

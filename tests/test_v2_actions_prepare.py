@@ -268,3 +268,29 @@ def test_runtime_preparation_does_not_qualify_or_generate_proof(monkeypatch, tmp
     (out/'agent-image.lock.json').write_text(json.dumps(row))
     with pytest.raises(ValueError, match='runtime-image-manifest-invalid'):
         load_runtime_manifest(out/'agent-image.lock.json', out/'seccomp.json', out/'gitleaks', scanner_sha)
+
+
+@pytest.mark.parametrize('reason,expected', [
+    ('image-layer-inventory', 'image-layer-inventory'),
+    ('scanner-fingerprint-path', 'scanner-fingerprint-path'),
+    ('private-untrusted-value', 'unclassified-scan-error'),
+    (None, 'unclassified-scan-error'),
+])
+def test_partial_scan_not_misreported_as_layer_ancestry(monkeypatch, tmp_path, reason, expected):
+    class FakeDocker:
+        def command(self, *args, **kwargs):
+            assert args[0] == 'save'
+            Path(args[2]).write_bytes(b'fixture')
+    def forbidden(*args, **kwargs):
+        pytest.fail('partial scan must never enter review or smoke')
+    monkeypatch.setattr(prep, 'image_scan', lambda *a, **k: {
+        'status':'INCONCLUSIVE', 'error':'ValueError', 'error_reason':reason,
+        'diagnostics_complete':False, 'layers':[]})
+    monkeypatch.setattr(prep, 'inherited_review', forbidden)
+    monkeypatch.setattr(prep, 'smoke', forbidden)
+    with pytest.raises(ValueError, match='^derived-image-scan-incomplete:' + expected + '$'):
+        prep.qualify_image(FakeDocker(), 'sha256:'+'1'*64, 'gateway', {'scan': {}}, tmp_path,
+                           tmp_path/'scanner', {'scanner_sha256':'2'*64}, tmp_path/'build.json')
+    assert (tmp_path/'gateway-scan.json').is_file()
+    assert not (tmp_path/'gateway.tar').exists()
+    assert not (tmp_path/'gateway-image.json').exists()
