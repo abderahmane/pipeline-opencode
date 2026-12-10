@@ -294,3 +294,84 @@ def test_partial_scan_not_misreported_as_layer_ancestry(monkeypatch, tmp_path, r
     assert (tmp_path/'gateway-scan.json').is_file()
     assert not (tmp_path/'gateway.tar').exists()
     assert not (tmp_path/'gateway-image.json').exists()
+
+
+def just_diff_case():
+    from opencode_pipeline.v2_image_lock import digest
+    base_layer = 'sha256:' + 'a'*64
+    layer = 'sha256:' + 'b'*64
+    files = [
+        ('index.mjs', 79, '2d3eef1b11e8da9dcd695711f8fe468b7320058652196b82290c53321cecfb93'),
+        ('index.cjs', 84, '1b73ffb5cba2f5ba219ef8fff57f9b34f77d7dd4b0229f6396c022f796e7993d'),
+    ]
+    values = ['ae3f07e6360d7dd1659f31f82ec070fb390a25bc6a127485f9bf60828f4aff7f',
+              '59e3fbea8ff197e5558e16ef0ffb5c5b02eb412a1b35c7683874d363cd902dff']
+    fps = [{'path': 'usr/lib/node_modules/npm/node_modules/just-diff/' + name,
+            'rule': 'generic-api-key', 'line': line + 2*i, 'file_sha256': file_hash,
+            'value_sha256': value_hash}
+           for name, line, file_hash in files for i, value_hash in enumerate(values)]
+    empty = {'finding_count': 0, 'fingerprints': [], 'status': 'PASS'}
+    base = {'scan': {'layers': [{'diff_id': base_layer, 'scan': empty}]}}
+    scan = {'image': 'sha256:' + 'c'*64, 'status': 'VIOLATION', 'diagnostics_complete': True,
+            'config_scan': empty, 'sensitive_names': 0, 'layers': [*base['scan']['layers'],
+                {'diff_id': layer, 'scan': {'finding_count': len(fps), 'fingerprints': fps, 'status': 'VIOLATION'}}]}
+    review = {'schema': 'r10-image-review/1', 'entries': []}
+    return base, scan, review
+
+
+def resolve_just_diff(base, scan, review, role='test'):
+    first = review_scan(scan, review)
+    entries = prep.reviewed_just_diff(scan, base, first, role)
+    return entries, review_scan(scan, review | {'entries': entries})
+
+
+def test_just_diff_four_exact_content_reviews():
+    base, scan, review = just_diff_case()
+    entries, result = resolve_just_diff(base, scan, review)
+    assert len(entries) == result['resolved'] == 4
+    assert result['status'] == 'PASS'
+    assert all(e['image'] == scan['image'] and e['status'] == 'PUBLIC_VERIFIED' for e in entries)
+    # Different legitimate layer/image identity still requires a fresh exact review.
+    scan['layers'][-1]['diff_id'] = 'sha256:' + 'd'*64
+    scan['image'] = 'sha256:' + 'e'*64
+    new, result = resolve_just_diff(base, scan, review)
+    assert result['status'] == 'PASS' and len(new) == 4
+    assert {e['identity'] for e in entries}.isdisjoint(e['identity'] for e in new)
+
+
+@pytest.mark.parametrize('key,value', [('path', 'node_modules/just-diff/index.mjs'),
+    ('rule', 'other-rule'), ('line', 80), ('file_sha256', '0'*64), ('value_sha256', '1'*64)])
+def test_just_diff_changed_fingerprint_remains_blocking(key, value):
+    base, scan, review = just_diff_case()
+    scan['layers'][-1]['scan']['fingerprints'][0][key] = value
+    entries, result = resolve_just_diff(base, scan, review)
+    assert len(entries) == 3 and result['unresolved'] == 1 and result['status'] == 'FAIL'
+
+
+@pytest.mark.parametrize('role', ['agent', 'helper', 'gateway', 'proxy'])
+def test_just_diff_not_reviewed_for_other_roles(role):
+    base, scan, review = just_diff_case()
+    entries, result = resolve_just_diff(base, scan, review, role)
+    assert not entries and result['unresolved'] == 4
+
+
+def test_just_diff_config_inherited_and_ambiguous_matches_remain_blocking():
+    base, scan, review = just_diff_case()
+    scan['config_scan'] = copy.deepcopy(scan['layers'][-1]['scan'])
+    base['scan']['layers'].append(copy.deepcopy(scan['layers'][-1]))
+    entries, result = resolve_just_diff(base, scan, review)
+    assert not entries and result['unresolved'] == 8
+    base, scan, review = just_diff_case()
+    other = copy.deepcopy(scan['layers'][-1]); other['diff_id'] = 'sha256:' + 'f'*64
+    scan['layers'].append(other)
+    entries, result = resolve_just_diff(base, scan, review)
+    assert not entries and result['unresolved'] == 8
+
+
+def test_just_diff_does_not_hide_additional_real_finding():
+    base, scan, review = just_diff_case()
+    layer = scan['layers'][-1]['scan']
+    layer['fingerprints'].append(layer['fingerprints'][0] | {'line': 100, 'value_sha256': '9'*64})
+    layer['finding_count'] += 1
+    entries, result = resolve_just_diff(base, scan, review)
+    assert len(entries) == 4 and result['unresolved'] == 1 and result['status'] == 'FAIL'

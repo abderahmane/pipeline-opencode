@@ -185,6 +185,52 @@ def inherited_review(scan: dict, old_report: dict, old_review: dict) -> dict:
     return {'schema': old_review['schema'], 'entries': entries}
 
 
+# Reviewed source bytes from just-diff 6.0.2 bundled with npm. Both
+# full-file SHA256 and scanner value SHA256 were independently reproduced.
+# A rebuilt Alpine layer may have a different diff_id; bind each review to
+# the actual scanned layer/image, never to a rule or pathname alone.
+_JUST_DIFF_ROOT = 'usr/lib/node_modules/npm/node_modules/just-diff/'
+_JUST_DIFF_FILES = {
+    'index.mjs': ('2d3eef1b11e8da9dcd695711f8fe468b7320058652196b82290c53321cecfb93', (79, 81)),
+    'index.cjs': ('1b73ffb5cba2f5ba219ef8fff57f9b34f77d7dd4b0229f6396c022f796e7993d', (84, 86)),
+}
+_JUST_DIFF_VALUES = (
+    hashlib.sha256(b'obj1Keys.length').hexdigest(),
+    hashlib.sha256(b'obj2Keys.length').hexdigest(),
+)
+
+
+def reviewed_just_diff(scan: dict, base_report: dict, resolution: dict, role: str) -> list[dict]:
+    """Rebind only four byte-verified false positives in a derived test layer.
+
+    Called after complete scan, ancestry validation and historical review.
+    Other findings (even in the same files), ambiguous repeated matches,
+    inherited layers, config findings and other image roles are not exempt.
+    """
+    if role != 'test':
+        return []
+    before = {row['diff_id'] for row in base_report['scan']['layers']}
+    added = {row['diff_id'] for row in scan['layers']} - before
+    entries = []
+    for name, (file_sha, lines) in _JUST_DIFF_FILES.items():
+        for line, value_sha in zip(lines, _JUST_DIFF_VALUES, strict=True):
+            expected = {'kind': 'finding', 'path': _JUST_DIFF_ROOT + name,
+                        'rule': 'generic-api-key', 'line': line,
+                        'file_sha256': file_sha, 'value_sha256': value_sha}
+            hits = [row for row in resolution['remaining']
+                    if row.get('layer') in added
+                    and all(row.get(k) == v for k, v in expected.items())
+                    and row.get('identity') == digest(expected | {'layer': row['layer']})]
+            if len(hits) != 1:
+                continue
+            entries.append({'image': scan['image'], 'identity': hits[0]['identity'],
+                            'status': 'PUBLIC_VERIFIED', 'reviewer': 'byte-verified-host-review',
+                            'date': '2026-12-10',
+                            'reason': 'Exact public source property length expression, not a credential',
+                            'reference': 'https://www.npmjs.com/package/just-diff/v/6.0.2'})
+    return entries
+
+
 def package_name_advisories(scan: dict, base_report: dict, resolution: dict, role: str) -> dict:
     """Names alone are not secrets in newly built public package layers.
 
@@ -250,6 +296,10 @@ def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out:
         raise ValueError('derived-image-scan-incomplete:' + reason)
     review = inherited_review(scan, base_report, json.loads(REVIEW.read_text()))
     resolution = review_scan(scan, review)
+    public_reviews = reviewed_just_diff(scan, base_report, resolution, role)
+    if public_reviews:
+        resolution = review_scan(scan, review | {'entries': review['entries'] + public_reviews})
+        resolution['public_content_reviews'] = public_reviews
     resolution = package_name_advisories(scan, base_report, resolution, role)
     report_findings(role, resolution)
     write_json(out / (role + '-review.json'), resolution)
