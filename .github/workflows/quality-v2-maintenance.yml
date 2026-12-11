@@ -72,7 +72,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py
+          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py
           --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
@@ -116,14 +116,15 @@ jobs:
   gateway-native-live:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
-      && inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute')
+      && ((inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute'))
+      || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))
     needs: [static-quality, gateway-regression, gateway-native-fixture]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     concurrency:
       group: opencode-v2-external-gateway-live
       cancel-in-progress: false
-    environment: v2-gateway-${{ inputs.live_gateway }}
+    environment: v2-gateway-${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,9 +133,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      # Default-branch dispatch schema may have no inputs. Explicit opt-in in
+      # the protected FreeLLMAPI environment enables a manual no-input run.
+      # No push, no implicit authorization, no OmniRoute fallback.
       - name: Start pinned isolated gateway and run real synthetic native session
+        if: >-
+          (inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute'))
+          || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true
+          && vars.V2_FREELLMAPI_MANUAL_LIVE == 'true')
         env:
-          GATEWAY: ${{ inputs.live_gateway }}
+          GATEWAY: ${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}
           V2_GATEWAY_IMAGE: ${{ vars.V2_GATEWAY_IMAGE }}
           V2_GATEWAY_PROVIDER: ${{ vars.V2_GATEWAY_PROVIDER }}
           V2_GATEWAY_MODEL: ${{ vars.V2_GATEWAY_MODEL }}
@@ -148,7 +156,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gateway-native-live-${{ inputs.live_gateway }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gateway-native-live-${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-live/summary.json
           retention-days: 7
           if-no-files-found: warn

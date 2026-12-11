@@ -1,7 +1,7 @@
 """Start a dedicated operator-configured, digest-pinned gateway on a CI runner.
 
-No automatic credentials acquisition or provider activation. The protected
-GitHub environment supplies a reviewed free-only instance configuration.
+The protected GitHub environment supplies the provider credential. A fresh
+FreeLLMAPI pilot can provision its own ephemeral local access key.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
 from opencode_pipeline.v2_recovery import durable
 from scripts.v2_external_live import run
+from scripts.v2_freellmapi_bootstrap import Admin, configure, prepare
 
 IMAGES = {'freellmapi': 'ghcr.io/tashfeenahmed/freellmapi',
           'omniroute': 'cheaperinference/omniroute'}
@@ -100,11 +101,16 @@ def main() -> int:
     if args.out.resolve() != args.out or args.out.exists():
         parser.error('fresh absolute output directory required')
     try:
-        if not key or not config or (args.gateway == 'omniroute' and not state):
+        bootstrap = args.gateway == 'freellmapi' and not key
+        if not config or (args.gateway == 'omniroute' and (not key or not state)) or (bootstrap and state):
             raise ValueError('sidecar-configuration-required')
         image = validate_image(args.gateway, os.environ['V2_GATEWAY_IMAGE'])
         route = Route(args.gateway, os.environ['V2_GATEWAY_PROVIDER'], os.environ['V2_GATEWAY_MODEL'],
                       os.environ['V2_GATEWAY_REQUEST_MODEL'], PORTS[args.gateway])
+        password = ''
+        if bootstrap:
+            stage = 'bootstrap-config'
+            config, password = prepare(config, route, image)
         stage = 'pinned-image'
         docker = Docker()
         docker.command('pull', '--platform=linux/amd64', image, timeout=900, limit=4*1024**2)
@@ -144,6 +150,13 @@ def main() -> int:
                 if (container['Image'] != info['Id'] or container['HostConfig'].get('Privileged')
                         or ports != {f'{route.port}/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(route.port)}]}):
                     raise ValueError('sidecar-port-or-identity')
+                if bootstrap:
+                    stage = 'bootstrap-admin'
+                    admin = Admin(route.port)
+                    admin.login(password)
+                    stage = 'bootstrap-route'
+                    key = configure(admin)
+                    del admin, password
                 # Readiness probes query the model catalog only, not inference.
                 stage = 'catalog'
                 deadline = time.monotonic() + 90
