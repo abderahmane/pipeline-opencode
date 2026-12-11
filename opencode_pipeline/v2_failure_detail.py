@@ -11,7 +11,8 @@ agent-cli-exit agent-process-exit agent-release-missing agent-exit-marker-invali
 snapshot-content-or-size snapshot-entry snapshot-total snapshot-trailer snapshot-empty snapshot-mutated snapshot-secret-scan
 reader-session-id reader-detail reader-output-limit-or-token reader-not-ready reader-exit
 native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
-unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response
+unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response direct-real-tool-inventory
+external-live-catalog external-live-agent-exit external-live-export external-relay-network external-relay-seccomp external-relay-attestation external-relay-not-ready
 page-shape cursor-cycle cursor-invalid cursor-missing empty-page-with-cursor page-limit row-id-invalid-or-duplicate row-limit
 native-candidate-scope native-candidate-mode native-dynamic-runtime-only native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
 forbidden-output-content output-limit output-secret-scan fixture-not-observed ledger-order ledger-count ledger-incomplete ledger-tool-witness
@@ -83,6 +84,12 @@ _TRANSPORT_REASONS = frozenset("""
     real-provider-path real-provider-arguments real-provider-read-arguments real-provider-read-range
     real-provider-edit-arguments real-provider-edit-content real-provider-tool-forbidden
     real-provider-choice real-provider-legacy-call real-provider-call-type real-provider-deadline
+    external-live-route external-live-request-size external-live-catalog external-live-deadline external-live-http
+    external-live-fallback external-live-identity external-live-cache-or-route external-live-model external-live-usage
+    external-live-choice external-live-tool-shape external-live-finish external-live-response-id external-live-secret
+    gateway-local-quota-exhausted gateway-key gateway-response-encoding gateway-response-bound gateway-duplicate-header
+    gateway-secret-echo gateway-catalog gateway-ledger-status gateway-ledger-result gateway-ledger-attempt
+    ambiguous-choice message-shape json-size json-duplicate-key json-nonfinite
 """.split())
 _TRANSPORT_LABELS = _TRANSPORT_REASONS | {'transport-timeout', 'transport-connection-error',
                                         'upstream-response-invalid', 'transport-unclassified'}

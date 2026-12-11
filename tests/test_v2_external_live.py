@@ -277,3 +277,120 @@ def test_qualified_dispatch_refuses_other_provider_or_model():
         gate.Route('freellmapi', 'groq', 'model', 'model', 3001, qualified_dispatch=True)
     with pytest.raises(ValueError, match='gateway-qualified-dispatch'):
         gate.Route('omniroute', 'groq', 'model', 'groq/model', 20128, qualified_dispatch=True)
+
+
+def test_observe_transport_preserves_reply_and_redacts(route):
+    secret = 'private-provider-secret'
+    original = gate.Reply(200, {'x-routed-via': secret, 'x-fallback-trail': secret},
+                          json.dumps({'model': secret, 'id': secret, 'created': 1,
+                                      'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 3},
+                                      'choices': [{'message': {'role': 'assistant', 'content': secret},
+                                                   'finish_reason': secret}]}).encode())
+    events = []
+    send = Mock(return_value=original)
+    observed = harness.observe_transport(send, events)
+    body = {'messages': [{'content': secret}]}
+    assert observed(route, secret, body) is original
+    send.assert_called_once_with(route, secret, body)
+    assert events[0]['http_status'] == 200
+    assert events[0]['route_matches'] is False
+    assert events[0]['fallback_reported'] is True
+    assert events[0]['response_shape']['finish_reason'] == 'other'
+    assert events[0]['response_shape']['tokens']['total_tokens'] == 3
+    assert secret not in json.dumps(events)
+
+
+@pytest.mark.parametrize('status', [400, 401, 429, 503])
+def test_observe_completion_http_without_retry(route, status):
+    events = []
+    send = Mock(return_value=gate.Reply(status, {}, b'private error body'))
+    result = harness.observe_transport(send, events)(route, 'private-key', {})
+    assert result.status == status
+    assert events == [{'kind': 'completion', 'http_status': status}]
+    send.assert_called_once()
+
+
+def test_observe_transport_bounded_failure(route):
+    events = []
+    send = Mock(side_effect=ValueError('private-provider-secret'))
+    observed = harness.observe_transport(send, events)
+    for _ in range(35):
+        with pytest.raises(ValueError, match='private-provider-secret'):
+            observed(route, 'private-key', None)
+    assert len(events) == 32
+    assert send.call_count == 35
+    assert events[0] == {'kind': 'catalog', 'reason': 'transport-unclassified'}
+    assert 'private' not in json.dumps(events)
+
+
+def test_native_failure_report_includes_agent_and_gateway_reason(route, tmp_path, monkeypatch):
+    import os
+
+    from opencode_pipeline.v2_failure_detail import AgentExit
+
+    monkeypatch.setattr(harness, 'Docker', Mock())
+    monkeypatch.setattr(harness.prep, 'historical', Mock(return_value=({'scanner_sha256': 'a' * 64}, {}, {})))
+    monkeypatch.setattr(harness.prep, 'restore_pinned', Mock(return_value={'ecc': 'e', 'helper': 'h', 'agent': 'a'}))
+    monkeypatch.setattr(harness.prep, 'copy_scanner', Mock())
+    monkeypatch.setattr(harness, 'scan_archive', Mock(return_value={'status': 'PASS'}))
+
+    def volume(_docker, journal, *_args):
+        journal.transition('LOADED')
+        return Mock()
+
+    monkeypatch.setattr(harness, 'WorkVolume', volume)
+    monkeypatch.setattr(harness, 'relay_start', Mock(return_value=('net', 'relay')))
+    monkeypatch.setattr(harness, 'relay_close', Mock())
+    ledger = Mock()
+    ledger.rows.return_value = [{'event': 'request'}, {'event': 'result', 'status': 'uncertain',
+        'transport_diagnostic': {'reason': 'external-live-http', 'private': 'secret-raw'}}]
+    monkeypatch.setattr(harness, 'Ledger', Mock(return_value=ledger))
+    monkeypatch.setattr(harness, 'build_gateway', Mock())
+    failure = AgentExit('agent-cli-exit', 1)
+    failure.agent_diagnostic = {'output_received': True, 'categories': ['gateway-transport-uncertain', 'secret-raw']}
+    monkeypatch.setattr(harness, 'agent_snapshot', Mock(side_effect=failure))
+    old = os.umask(0o022)
+    try:
+        report = harness.run(route, 'synthetic-fixture-only', tmp_path / 'out', confirmed=True, fixture=True)
+    finally:
+        os.umask(old)
+    assert report['status'] == 'BLOCKED'
+    assert report['native_step'] == 'opencode-agent'
+    detail = report['failure_detail']
+    assert detail['reason'] == 'agent-cli-exit' and detail['exit_code'] == 1
+    assert detail['agent']['categories'] == ['gateway-transport-uncertain']
+    assert detail['gateway']['transport_errors'] == [{'reason': 'external-live-http'}]
+    assert report['upstream_http'] == [{'kind': 'catalog', 'http_status': 200}]
+    assert 'secret-raw' not in json.dumps(report)
+    assert json.loads((tmp_path / 'out' / 'summary.json').read_text()) == report
+
+
+@pytest.mark.parametrize('status', [400, 429, 502])
+def test_actual_gateway_refusal_retains_upstream_reason_and_no_retry(route, tmp_path, status):
+    from opencode_pipeline.v2_budget import Budget, Limits
+    from opencode_pipeline.v2_failure_detail import gateway_rows_diagnostic, safe_diagnostics
+    from opencode_pipeline.v2_ledger import Ledger
+    from opencode_pipeline.v2_real_provider import build_gateway
+
+    budget = Budget(tmp_path / 'budget.db', 'run', Limits(6, 240, 1))
+    ledger = Ledger(tmp_path / 'ledger.db', 'run', 'tdd')
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    send = transport(route, gate.Reply(status, {}, b'private error body'))
+    events = []
+    app = build_gateway(budget, ledger, model=route.request_model, token='private-local-token-with-at-least-32-characters',
+                        upstream_key='private-upstream-key', readable=frozenset({'canary.txt'}),
+                        editable=frozenset({'canary.txt'}), authorized=True,
+                        transport=live.native_transport(route, quota, confirmed=True,
+                                                        send=harness.observe_transport(send, events)))
+    raw = json.dumps({'model': 'developer', 'messages': [], 'stream': True}).encode()
+    env = {'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
+           'HTTP_AUTHORIZATION': 'Bearer private-local-token-with-at-least-32-characters', 'CONTENT_LENGTH': str(len(raw)),
+           'wsgi.input': io.BytesIO(raw)}
+    statuses = []
+    output = b''.join(app(env, lambda s, h: statuses.append(s)))
+    assert statuses == ['502 Bad Gateway'] and b'private' not in output
+    assert send.call_count == 2  # one catalog and one completion, no replay
+    assert events == [{'kind': 'catalog', 'http_status': 200}, {'kind': 'completion', 'http_status': status}]
+    detail = safe_diagnostics({'gateway': gateway_rows_diagnostic(ledger.rows())})
+    assert detail['gateway']['transport_errors'] == [{'reason': 'external-live-http'}]
+    assert budget.summary()['calls'] == 1 and quota.summary(route)['attempts'] == 1

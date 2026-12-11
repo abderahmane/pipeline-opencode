@@ -13,6 +13,7 @@ import os
 import secrets
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
 
 from opencode_pipeline.v2_budget import Budget, Limits
 from opencode_pipeline.v2_confinement import seccomp_digest
+from opencode_pipeline.v2_contract import parse_json
 from opencode_pipeline.v2_direct_sessions import agent_snapshot, independent_read
 from opencode_pipeline.v2_docker import Docker, WorkVolume
 from opencode_pipeline.v2_ecc_hooks import reconcile
@@ -39,6 +41,14 @@ from opencode_pipeline.v2_external_gateway import (
     request,
 )
 from opencode_pipeline.v2_external_live import native_transport
+from opencode_pipeline.v2_failure_detail import (
+    AgentExit,
+    agent_output_diagnostic,
+    failure_detail,
+    gateway_rows_diagnostic,
+    safe_diagnostics,
+    transport_diagnostic,
+)
 from opencode_pipeline.v2_ledger import Ledger
 from opencode_pipeline.v2_output_guard import inspect_export, validate_archive
 from opencode_pipeline.v2_pilot_profile import edit_config
@@ -209,6 +219,61 @@ def runtime_failure(exc: BaseException) -> str:
     return code if code in _RUNTIME_CODES else 'runtime-error-unclassified'
 
 
+def response_shape(route: Route, raw: bytes) -> dict[str, Any]:
+    """Fixed fields only; never return the model's text, arguments or identifiers."""
+    try:
+        data = parse_json(raw)
+    except (ValueError, RecursionError):
+        return {'valid_json': False}
+    if not isinstance(data, dict):
+        return {'valid_json': True, 'object': False}
+    shape: dict[str, Any] = {'valid_json': True, 'object': True,
+        'error_present': bool(data.get('error')),
+        'model_matches': data.get('model') in (route.model, route.identity),
+        'id_is_string': isinstance(data.get('id'), str),
+        'created_is_integer': type(data.get('created')) is int}
+    usage = data.get('usage')
+    shape['usage_present'] = isinstance(usage, dict)
+    if isinstance(usage, dict):
+        shape['tokens'] = {k: usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')
+                           if type(usage.get(k)) is int and 0 <= usage[k] <= 10**9}
+        shape['nonzero_cost'] = any(usage.get(k, 0) != 0 for k in ('cost', 'total_cost'))
+    choices = data.get('choices')
+    shape['single_choice'] = isinstance(choices, list) and len(choices) == 1
+    if shape['single_choice'] and isinstance(choices[0], dict):
+        choice = choices[0]
+        reason = choice.get('finish_reason')
+        shape['finish_reason'] = reason if reason in ('stop', 'tool_calls', 'length', 'content_filter', 'function_call') else 'other'
+        message = choice.get('message')
+        shape['assistant_message'] = isinstance(message, dict) and message.get('role') == 'assistant'
+        if isinstance(message, dict):
+            shape['tool_calls_present'] = bool(message.get('tool_calls'))
+    return shape
+
+
+def observe_transport(send: Transport, events: list[dict[str, Any]]) -> Transport:
+    """Observe the existing calls only; never store headers, payloads or secrets."""
+    def observed(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
+        event: dict[str, Any] = {'kind': 'catalog' if body is None else 'completion'}
+        # A bounded diagnostic must not alter or retry a request.
+        if len(events) < 32:
+            events.append(event)
+        try:
+            reply = send(route, key, body)
+        except Exception as exc:
+            event.update(transport_diagnostic(exc))
+            raise
+        if type(reply.status) is int and 100 <= reply.status <= 599:
+            event['http_status'] = reply.status
+        if body is not None and reply.status == 200:
+            event['route_matches'] = reply.headers.get('x-routed-via') == route.identity
+            event['fallback_reported'] = (reply.headers.get('x-fallback-attempts') not in (None, '0')
+                                          or bool(reply.headers.get('x-fallback-trail')))
+            event['response_shape'] = response_shape(route, reply.raw)
+        return reply
+    return observed
+
+
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False) -> dict[str, Any]:
     if confirmed is not True or sys.platform != 'linux' or out.resolve() != out or out.exists():
         raise ValueError('external-live-authorization-or-host')
@@ -220,7 +285,10 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         'transport_mode': 'FIXTURE' if fixture else 'LIVE_SYNTHETIC'}
     stage = 'catalog'
     runtime: dict[str, str] = {}
-    send: Transport = fixture_transport(route) if fixture else request
+    events: list[dict[str, Any]] = []
+    native_step = 'not-started'
+    ledger: Ledger | None = None
+    send = observe_transport(fixture_transport(route) if fixture else request, events)
     try:
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
@@ -254,15 +322,19 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
             raise ValueError('external-live-input-scan')
         stage = 'native-session'
+        native_step = 'journal-and-volume'
         with RunJournal(out / rid, rid) as journal:
             volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
+            native_step = 'budget-and-ledger'
             budget = Budget(journal.root / 'budget.db', rid, Limits(NATIVE_DAILY_CALLS, 240, 1))
             ledger = Ledger(journal.root / 'ledger.db', rid, 'tdd')
+            native_step = 'trusted-gateway'
             app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                 readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
                                 authorized=True, transport=native_transport(route, quota, confirmed=confirmed, send=send))
             # Unix path stays short enough for AF_UNIX; the private directory is
             # not mounted. Only its socket is exposed to the trusted relay.
+            native_step = 'unix-relay-server'
             try:
                 with tempfile.TemporaryDirectory(prefix='v2-live-', dir='/tmp') as temp:
                     path = Path(temp) / 'relay.sock'
@@ -272,16 +344,21 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                         thread = threading.Thread(target=server.serve_forever, daemon=True)
                         thread.start()
                         try:
+                            native_step = 'relay-start'
                             network, relay = relay_start(docker, images['helper'], rid, seccomp, path)
                             try:
                                 cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
                                 observed: dict[str, Any] = {}
                                 journal.transition('RUNNING')
+                                native_step = 'opencode-agent'
                                 code, output, snapshot = agent_snapshot(volume, images['agent'], network,
                                     cfg, PROMPT, token, 240, forbidden, ecc_observation=observed)
                                 journal.transition('EXITED')
                                 if code:
-                                    raise ValueError('external-live-agent-exit')
+                                    exc = AgentExit('external-live-agent-exit', code)
+                                    exc.agent_diagnostic = agent_output_diagnostic(output)
+                                    raise exc
+                                native_step = 'agent-output-scan'
                                 scan_output(output, scanner, old['scanner_sha256'], forbidden=forbidden)
                             finally:
                                 relay_close(docker, network, relay)
@@ -290,11 +367,14 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                             server.shutdown()
                             thread.join(timeout=60)
                 stage = 'independent-evidence'
+                native_step = 'session-reader'
                 rows = {'ledger': ledger.rows()}
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
                                            old['scanner_sha256'], forbidden, real_prompt=PROMPT)
+                native_step = 'ecc-reconciliation'
                 hooks = reconcile(observed, rows)
                 journal.transition('EXPORTING')
+                native_step = 'export-guard'
                 exported = volume.export()
                 guard = inspect_export(exported, baseline['manifest'], baseline_modes=baseline['modes'])
                 if (guard.get('ok') is not True or guard.get('changed') != ['canary.txt'] or guard.get('removed')
@@ -312,6 +392,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 proof = json.dumps(report, sort_keys=True).encode()
                 durable(journal.root / 'evidence.json', proof)
                 journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())
+                native_step = 'verified-volume-removal'
                 volume.remove_verified()
             except BaseException:
                 failed(journal)
@@ -321,6 +402,18 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         if stage == 'pinned-runtime':
             runtime.setdefault('runtime_reason', runtime_failure(exc))
             report.update(runtime)
+        if stage in ('native-session', 'independent-evidence'):
+            report['native_step'] = native_step
+            detail = failure_detail(exc)
+            if ledger is not None:
+                try:
+                    detail['gateway'] = gateway_rows_diagnostic(ledger.rows())
+                except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                    detail['gateway'] = {'available': False}
+            report['failure_detail'] = safe_diagnostics(detail)
+            if 'identity_checks' in detail:
+                report['failure_detail']['identity_checks'] = detail['identity_checks']
+            report['upstream_http'] = events
     finally:
         # Only the explicit metadata report is uploaded. No raw model output,
         # key, Docker config, session store or private ledger is published.
