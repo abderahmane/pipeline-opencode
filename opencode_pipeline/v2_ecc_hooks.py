@@ -94,7 +94,7 @@ def observe_native(raw: bytes) -> dict[str, Any]:
     calls: Counter[str] = Counter()
     pending: dict[str, tuple[str, str]] = {}
     incomplete = False
-    advice = Counter()
+    advice: Counter[str] = Counter()
     mutation_events = 0
     for row in rows[1:]:
         if set(row)=={'event','kind'} and row['event']=='advice' and row['kind'] in ('console-warning','format-recommended','typecheck-recommended','doc-warning'):

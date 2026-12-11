@@ -9,17 +9,18 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 
 from opencode_pipeline.v2_docker import CREDENTIALS, Docker, host_env
 from opencode_pipeline.v2_image_lock import policy_key, sha
 from opencode_pipeline.v2_native_provider import ROUTES
-from scripts import v2_actions_prepare as prep, v2_install as install
+from scripts import v2_actions_prepare as prep
+from scripts import v2_install as install
 from scripts.v2_campaign_resume import write_json
 
 # No forge, provider, notification or generic CI authentication may be inherited.

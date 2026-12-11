@@ -19,7 +19,8 @@ def sha(value, n=64):
 def check(row: dict, tree: str, *, multifournisseur: bool=False, require_segmented: bool=False) -> dict:
     errors=[]
     def need(ok, reason):
-        if not ok: errors.append(reason)
+        if not ok:
+            errors.append(reason)
     need(sha(tree,40) and row.get('engine_tree')==tree and sha(row.get('engine_commit'),40),'engine-identity')
     need(row.get('mode')=='live' and row.get('provider_transport')=='native-opencode','live-native-transport')
     need(row.get('production_ready') is False,'pilot-only')
@@ -45,7 +46,12 @@ def check(row: dict, tree: str, *, multifournisseur: bool=False, require_segment
         from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA
         need(isinstance(scope,dict) and scope.get('schema')==SCOPE_SCHEMA,'segmented-scope-not-proven')
     if isinstance(scope,dict) and 'schema' in scope:
-        from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA, MAX_SCOPE_SEGMENTS, digest, encoded
+        from opencode_pipeline.v2_semantic_scope import (
+            MAX_SCOPE_SEGMENTS,
+            SCOPE_SCHEMA,
+            digest,
+            encoded,
+        )
         segments=scope.get('segment_sha256')
         valid=(scope.get('schema')==SCOPE_SCHEMA and scope.get('policy') in ('DIFFERENTIAL','ADDITIVE_ONLY')
                and sha(scope.get('objective_sha256')) and sha(scope.get('contract_sha256'))
@@ -84,7 +90,8 @@ def check(row: dict, tree: str, *, multifournisseur: bool=False, require_segment
     overlap=bool(a and b and max(a['started_ns'],b['started_ns'])<min(a['ended_ns'],b['ended_ns']))
     multiple=bool(overlap and a['model'].split('/')[0]!=b['model'].split('/')[0])
     need(overlap and audits.get('controller_overlap_observed') is True,'final-parallel-audits-not-proven')
-    if multifournisseur: need(multiple,'final-multifournisseur-not-observed')
+    if multifournisseur:
+        need(multiple,'final-multifournisseur-not-observed')
     return {'status':'PASS_REPORT_CONSISTENCY' if not errors else 'BLOCKED','errors':sorted(set(errors)),
             'scope':'live-scope-summary-consistency','engine_tree':tree,'final_parallel_overlap_observed':overlap,
             'multifournisseur_observed':multiple,'full_native_live_qualified':False,'production_ready':False,'pilot_only':True}
@@ -98,9 +105,11 @@ def main():
     p.add_argument('--require-segmented',action='store_true')
     args=p.parse_args()
     try:
-        if args.summary.stat().st_size>4*1024**2: raise ValueError('summary-too-large')
+        if args.summary.stat().st_size>4*1024**2:
+            raise ValueError('summary-too-large')
         row=json.loads(args.summary.read_bytes())
-        if not isinstance(row,dict): raise ValueError('summary-not-object')
+        if not isinstance(row,dict):
+            raise ValueError('summary-not-object')
         result=check(row,args.engine_tree,multifournisseur=args.require_multifournisseur,require_segmented=args.require_segmented)
     except (OSError,ValueError,TypeError,KeyError):
         result={'status':'BLOCKED','reason':'invalid-summary','production_ready':False,'pilot_only':True}

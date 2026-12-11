@@ -1,7 +1,8 @@
 """Synthetic summaries verify the verifier; never claim LIVE evidence."""
 import pytest
-from scripts.v2_verify_acceptance_resume import check
+
 from opencode_pipeline.v2_acceptance_resume import TDD
+from scripts.v2_verify_acceptance_resume import check
 
 TREE='a'*40
 
@@ -22,20 +23,24 @@ def pair():
     return blocked,resumed
 
 def test_report_pair_consistent_without_promotion():
-    a,b=pair(); result=check(a,b,TREE,multifournisseur=True)
+    a,b=pair()
+    result=check(a,b,TREE,multifournisseur=True)
     assert result['status']=='PASS_REPORT_CONSISTENCY' and result['multifournisseur_observed']
     assert result['production_ready'] is False and result['full_native_live_qualified'] is False
 
 @pytest.mark.parametrize('key,value',[('engine_tree','3'*40),('acceptance_candidate_sha256','5'*64),('tdd_frozen_count',2),('development_called',True),('published',False),('prior_suite_exits',[1]),('final_gates',{'review':'PASS'}),('operation_reports',[]),('native_generations',[{'stage':'development'}]),('native_audits',{})])
 def test_reject_missing_or_changed_evidence(key,value):
-    a,b=pair(); b[key]=value
+    a,b=pair()
+    b[key]=value
     assert check(a,b,TREE)['status']=='BLOCKED'
 
 def test_no_multifournisseur_claim_with_one_provider():
-    a,b=pair(); b['native_audits']['sessions'][1]['model']='opencode/other'
+    a,b=pair()
+    b['native_audits']['sessions'][1]['model']='opencode/other'
     assert check(a,b,TREE)['status']=='PASS_REPORT_CONSISTENCY'
     assert check(a,b,TREE,multifournisseur=True)['status']=='BLOCKED'
 
 def test_reject_phase_overlap_claim_without_intersecting_sessions():
-    a,b=pair(); b['native_audits']['sessions'][1].update(started_ns=6,ended_ns=9)
+    a,b=pair()
+    b['native_audits']['sessions'][1].update(started_ns=6,ended_ns=9)
     assert check(a,b,TREE)['status']=='BLOCKED'

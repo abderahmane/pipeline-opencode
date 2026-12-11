@@ -5,11 +5,12 @@ read from the target repository. No provider discovery or fallback is implicit.
 """
 from __future__ import annotations
 
-import os
 import json
-import time
+import os
 import re
 import stat
+import time
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,10 @@ from urllib.parse import urlsplit
 
 import requests
 
-from .v2_failure_detail import CatalogHTTPError
-
 from .v2_budget import valid_id
-from .v2_contract import parse_json
 from .v2_confinement import DIGEST
+from .v2_contract import parse_json
+from .v2_failure_detail import CatalogHTTPError
 
 PROXY_NAME = 'v2-provider-proxy'
 PROXY_IP = '10.214.0.10'
@@ -83,10 +83,10 @@ def require_free(catalog: Any, model: str) -> None:
         raise ValueError('direct-provider-price-unverified') from exc
 
 
-def transport(config: dict[str, str], model: str):
+def transport(config: dict[str, str], model: str) -> Callable[[dict, str, float], tuple[requests.Response, Callable[[], None]]]:
     """No anonymous request, no redirect, no ambient proxy, no paid fallback."""
     base = validate_config(config)['base_url']
-    def post(body: dict, key: str, timeout: float):
+    def post(body: dict, key: str, timeout: float) -> tuple[requests.Response, Callable[[], None]]:
         if body.get('model') != model or not key or timeout <= 0:
             raise ValueError('direct-provider-request')
         session = requests.Session()
@@ -110,14 +110,14 @@ def transport(config: dict[str, str], model: str):
                     if len(raw) > 2_000_000:
                         raise ValueError('direct-provider-catalog-size')
                 # Preserve tiny nonzero values rather than rounding to zero.
-                def unique(pairs):
+                def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
                     result = {}
                     for k, v in pairs:
                         if k in result:
                             raise ValueError('direct-provider-catalog-duplicate-key')
                         result[k] = v
                     return result
-                def reject_constant(_):
+                def reject_constant(_: str) -> None:
                     raise ValueError('direct-provider-catalog-nonfinite')
                 catalog = json.loads(raw, parse_float=Decimal, object_pairs_hook=unique,
                                      parse_constant=reject_constant)

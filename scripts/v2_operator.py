@@ -132,7 +132,10 @@ def main(argv: list[str] | None = None) -> int:
                     frames.append(f'{relative.as_posix()}:{frame.lineno}')
             result = {'status': 'FAIL', 'published': False, 'production_ready': False,
                       'error_type': type(exc).__name__, 'error_location': frames[-1] if frames else None}
-            from opencode_pipeline.v2_failure_detail import failure_detail, safe_diagnostics
+            from opencode_pipeline.v2_failure_detail import (
+                failure_detail,
+                safe_diagnostics,
+            )
             detail = safe_diagnostics(failure_detail(exc))
             # Expose only allowlisted, internal resume-admission reason codes.
             if detail.get('reason', '').startswith('acceptance-resume-gates-required-'):

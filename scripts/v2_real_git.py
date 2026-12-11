@@ -5,11 +5,15 @@ import argparse
 import json
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from opencode_pipeline.v2_progress import Progress
 from opencode_pipeline.v2_real_git import prepare, qualify
 from opencode_pipeline.v2_test_profiles import PROFILES
+
+
+class _RuntimeOptions(TypedDict, total=False):
+    runtime_unqualified: bool
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -137,6 +141,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progress | None) -> dict[str, Any]:
+    runtime_options: _RuntimeOptions = {}
+    if getattr(a, 'runtime_unqualified', False):
+        runtime_options['runtime_unqualified'] = True
     if a.action == 'prepare':
         result = prepare(a.source.absolute(), a.commit, a.out.absolute(), a.scanner.absolute(), a.scanner_sha256)
     elif a.action == 'run':
@@ -148,7 +155,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                      a.lock.absolute(), a.seccomp.absolute(), a.scanner.absolute(), a.scanner_sha256,
                      key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                      authorized=a.authorize_real_provider, max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, progress=progress,
-                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}))
+                     ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **runtime_options)
     elif a.action == 'issue-run':
         from opencode_pipeline.v2_real_publish import issue_run
         result = issue_run(a.source.absolute(), a.commit, a.out.absolute(), tuple(a.allow),
@@ -158,7 +165,7 @@ def execute(a: argparse.Namespace, ecc: dict[str, str] | None, progress: Progres
                            publish=a.authorize_draft_publication, authorized=a.authorize_real_provider,
                            key_file=a.key_file.absolute(), model=a.model, egress=a.egress_network,
                            max_calls=a.max_calls, seconds=a.seconds, test_timeout=a.timeout, ecc_guidance=ecc, progress=progress,
-                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **({'runtime_unqualified': True} if getattr(a, 'runtime_unqualified', False) else {}),
+                           ecc_native_proof=a.ecc_native_proof, provider_config=a.provider_config.absolute() if a.provider_config else None, test_profile=a.test_profile, new_files=tuple(a.new_file), max_corrections=getattr(a, 'max_corrections', 1), **runtime_options,
                            **({'review_options': a.review_options, 'ecc_source': a.ecc_source.absolute()} if getattr(a,'review_options',None) is not None and a.ecc_source else {}),
                            **({'resume_work':a.resume_work} if getattr(a,'resume_work',None) else {}),
                            **({'expected_issue_sha256':a.expected_issue_sha256} if getattr(a,'expected_issue_sha256',None) else {}),

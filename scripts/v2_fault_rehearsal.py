@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Generator, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ class FixtureResponse:
         self.status_code = {'rate-limit': 429, 'child-error': 500}.get(mode, 200)
         self.closed = False
 
-    def iter_content(self, chunk_size: int):
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
         if self.mode == 'empty-stream':
             return
         yield CHUNK
@@ -57,7 +58,7 @@ def fault(root: Path, mode: str, phase: str) -> dict[str, Any]:
     responses: list[FixtureResponse] = []
     closes: list[bool] = []
 
-    def post(body, key, timeout):
+    def post(body: dict[str, Any], key: str, timeout: float) -> tuple[FixtureResponse, Callable[[], None]]:
         calls.append(body['model'])
         if mode == 'timeout':
             raise TimeoutError('synthetic timeout')
@@ -68,7 +69,7 @@ def fault(root: Path, mode: str, phase: str) -> dict[str, Any]:
     gateway = Gateway(budget, Routes(('main',), ('dev', 'dev-fallback'), ('audit', 'audit-fallback')),
                       token=token, upstream_key='synthetic-fixture', child_role=role, post=post, ledger=ledger)
 
-    def request():
+    def request() -> tuple[list[str], Iterable[bytes]]:
         body = json.dumps({'model': role, 'messages': [], 'stream': True}).encode()
         status: list[str] = []
         result = gateway({'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
@@ -81,6 +82,8 @@ def fault(root: Path, mode: str, phase: str) -> dict[str, Any]:
     try:
         if mode == 'disconnect':
             next(iter(stream))
+            if not isinstance(stream, Generator):
+                raise ValueError('synthetic-stream-not-generator')
             stream.close()
         else:
             b''.join(stream)

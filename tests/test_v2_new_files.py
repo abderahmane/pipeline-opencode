@@ -5,11 +5,10 @@ import pytest
 
 from opencode_pipeline import v2_new_files as new
 from opencode_pipeline import v2_real_git as real
-from opencode_pipeline import v2_real_flow as flow
-from opencode_pipeline.v2_output_guard import validate_archive, manifest
+from opencode_pipeline.v2_output_guard import manifest, validate_archive
 from opencode_pipeline.v2_worktree_guard import pack_tree
-from tests.test_v2_real_git import setup
 from scripts import v2_actions as actions
+from tests.test_v2_real_git import setup
 
 
 @pytest.mark.parametrize('path', ['../foo.py', '.env.py', 'app.py', 'APP.py', 'src.py/x.py', 'src/APP.py',

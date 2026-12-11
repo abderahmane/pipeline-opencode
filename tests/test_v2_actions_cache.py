@@ -2,8 +2,8 @@
 import json
 from pathlib import Path
 
-from scripts import v2_actions_cache as cache
 from opencode_pipeline.v2_image_lock import sha
+from scripts import v2_actions_cache as cache
 
 
 def test_identity_changes_only_with_relevant_inputs(monkeypatch, tmp_path):
@@ -21,9 +21,12 @@ def test_identity_changes_only_with_relevant_inputs(monkeypatch, tmp_path):
 
 
 def test_copy_only_qualified_allowlist(tmp_path):
-    src = tmp_path / 'resources'; src.mkdir()
+    src = tmp_path / 'resources'
+    src.mkdir()
     for name in cache.FILES:
-        p = src / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(name)
+        p = src / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(name)
     (src / 'provider.key').write_text('never-cache')
     (src / 'build-contexts/target.tar').write_text('never-cache')
     dest = tmp_path / 'copy'
@@ -33,7 +36,9 @@ def test_copy_only_qualified_allowlist(tmp_path):
 
 
 def test_corrupt_cache_falls_back_without_docker(monkeypatch, tmp_path):
-    root = tmp_path / 'cache'; entry = root / ('a'*64); entry.mkdir(parents=True)
+    root = tmp_path / 'cache'
+    entry = root / ('a'*64)
+    entry.mkdir(parents=True)
     (entry / 'receipt.json').write_text(json.dumps({'key': 'a'*64, 'files': {}}))
     monkeypatch.setattr(cache, 'Docker', lambda: (_ for _ in ()).throw(AssertionError('no docker')))
     dest = tmp_path / 'resources'
@@ -45,18 +50,23 @@ def test_save_restore_only_admitted_resources(monkeypatch, tmp_path):
     from scripts import v2_actions, v2_ecc_evidence
     from scripts.ecc_v2_port import real_guidance
     root = tmp_path / 'cache'
-    resources = tmp_path / 'resources'; resources.mkdir()
+    resources = tmp_path / 'resources'
+    resources.mkdir()
     refs = {role: 'sha256:' + str(i)*64 for i, role in enumerate((*cache.ROLES, 'proxy'), 1)}
     for name in cache.FILES:
-        p = resources / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(name)
+        p = resources / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(name)
     marker = {'lock': 'b'*64, 'ecc_evidence_sha256': sha(resources/'ecc-joint-evidence.zip')}
     (resources / 'prepared.json').write_text(json.dumps(marker))
     commands = []
     class FakeDocker:
         def command(self, *args, **kw):
-            commands.append(args[0]);
-            if args[0]=='save': Path(args[2]).write_bytes(b'fixture-image-archive')
-        def image(self, image): assert image in refs.values()
+            commands.append(args[0])
+            if args[0]=='save':
+                Path(args[2]).write_bytes(b'fixture-image-archive')
+        def image(self, image):
+            assert image in refs.values()
     monkeypatch.setattr(cache, 'Docker', FakeDocker)
     monkeypatch.setattr(v2_actions, 'admitted_resources', lambda dest, **kw: ({'content_key': marker['lock']}, dest/'gitleaks', refs, {}))
     monkeypatch.setattr(v2_ecc_evidence, 'import_proof', lambda *a, **kw: None)

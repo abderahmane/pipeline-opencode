@@ -11,27 +11,33 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import secrets
 import shutil
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from opencode_pipeline.v2_confinement import DIGEST, seccomp_digest
 from opencode_pipeline.v2_direct_provider import validate_config
 from opencode_pipeline.v2_docker import Docker, DockerError
-from opencode_pipeline.v2_image_lock import ROLES, digest, load_lock, policy_key, review_scan, sha
+from opencode_pipeline.v2_image_lock import (
+    ROLES,
+    digest,
+    load_lock,
+    policy_key,
+    review_scan,
+    sha,
+)
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts.ecc_v2_port.real_guidance import guidance
 from scripts.v2_campaign_resume import write_json
+from scripts.v2_ecc_evidence import import_proof
 from scripts.v2_ecc_local import LINUX_IMAGE
 from scripts.v2_ecc_pipeline_check import check_pipeline
-from scripts.v2_ecc_evidence import import_proof
 from scripts.v2_ecc_setup import LOCK_SHA
 from scripts.v2_image_scan import SCAN_ERROR_CODES, image_scan
-from scripts.v2_install import image_id, host
+from scripts.v2_install import host, image_id
 from scripts.v2_prepare_agent import GATEWAY_SOURCES
 from scripts.v2_validate import smoke
 
@@ -382,7 +388,8 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
             'RUN apk add --no-cache nodejs npm && node --version && npm --version\nUSER 1000:1000\n')
         images['test'] = build(docker, ctx, network='default')
         if source is not None:
-            from scripts.v2_actions_node_deps import stage as stage_deps, recipe
+            from scripts.v2_actions_node_deps import recipe
+            from scripts.v2_actions_node_deps import stage as stage_deps
             stage('prepare-locked-node-dependencies')
             dep = work / 'node-dependencies'
             if stage_deps(source, commit, files or {}, dep, scanner, old['scanner_sha256']):
@@ -397,13 +404,21 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     proxy = work / 'proxy'
     proxy.mkdir()
     shutil.copyfile(DIRECT / 'squid.conf', proxy / 'squid.conf')
-    hosts = [urlsplit(config['base_url']).hostname]
+    primary_host = urlsplit(config['base_url']).hostname
+    if primary_host is None:
+        raise ValueError('provider-host-missing')
+    hosts = [primary_host]
     # The native client obtains its public model definitions from models.dev.
     # Only its official catalogue is added; the proxy still denies all other hosts.
     if native:
         from opencode_pipeline.v2_native_provider import ROUTES
         hosts.append('models.dev')
-        hosts.extend(urlsplit(ROUTES[p][0]).hostname for p in native_providers if p in ROUTES)
+        for provider_name in native_providers:
+            if provider_name in ROUTES:
+                native_host = urlsplit(ROUTES[provider_name][0]).hostname
+                if native_host is None:
+                    raise ValueError('provider-host-missing')
+                hosts.append(native_host)
         hosts=list(dict.fromkeys(hosts))
     (proxy / 'allowlist.txt').write_text('\n'.join(hosts) + '\n')
     for p in (proxy / 'squid.conf', proxy / 'allowlist.txt'):

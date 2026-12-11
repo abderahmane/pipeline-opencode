@@ -14,6 +14,7 @@ import secrets
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from opencode_pipeline.v2_bounded_io import capture
 from opencode_pipeline.v2_confinement import (
@@ -121,7 +122,7 @@ EXPECTED_CHECKS = frozenset({'nonroot', 'cap_zero', 'nnp', 'seccomp', 'separate_
                              'rename_alias_blocked', 'dirfd_link_blocked'})
 
 
-def smoke_status(checks, guard):
+def smoke_status(checks: object, guard: dict[str, Any]) -> str:
     if not isinstance(checks, dict) or set(checks) != EXPECTED_CHECKS or any(type(v) is not bool for v in checks.values()):
         return 'INCONCLUSIVE'
     if not all(checks.values()) or guard['ok'] is not True or guard['changed'] != ['canary.txt'] or guard['removed']:
@@ -129,13 +130,13 @@ def smoke_status(checks, guard):
     return 'PASS'
 
 
-def docker(*args, input_bytes=None, timeout=90, check=True):
+def docker(*args: str, input_bytes: bytes | None = None, timeout: int = 90, check: bool = True) -> subprocess.CompletedProcess[bytes]:
     # No inherited DOCKER_HOST / provider credentials. Default local context.
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR') if k in os.environ}
     return subprocess.run(['docker', *args], input=input_bytes, capture_output=True, env=env, timeout=timeout, check=check)
 
 
-def docker_export(*args, timeout=90):
+def docker_export(*args: str, timeout: int = 90) -> bytes:
     """Create a named export container and always remove it, including on overflow."""
     name = 'lot9-export-' + secrets.token_hex(12)
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR') if k in os.environ}
@@ -146,11 +147,11 @@ def docker_export(*args, timeout=90):
         docker('rm', '-f', name, timeout=30)
 
 
-def json_result(*args):
+def json_result(*args: str) -> Any:
     return json.loads(docker(*args).stdout)
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True)
     parser.add_argument('--out', type=Path, required=True)

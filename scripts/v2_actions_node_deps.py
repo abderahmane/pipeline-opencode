@@ -14,6 +14,7 @@ import json
 import re
 import urllib.request
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from opencode_pipeline.v2_real_git import git
@@ -60,7 +61,7 @@ def packages(package: dict, lock: dict | None) -> list[tuple[str, str]]:
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         return None
 
 
@@ -97,6 +98,8 @@ def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, 
     refs = packages(package, lock)
     if not refs:
         return False
+    if lock_raw is None:
+        raise ValueError('npm-lockfile-required-for-dependencies')
     context.mkdir()
     blobs = context.parent / (context.name + '-scan')
     blobs.mkdir()

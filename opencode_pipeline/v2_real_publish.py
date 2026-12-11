@@ -12,17 +12,33 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict, overload
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .gitlab_url import normalize_gitlab_url, valid_web_url
 from .v2_progress import ProgressCallback, emit
-from .v2_real_flow import private_key, run
+from .v2_real_flow import private_key as private_key
+from .v2_real_flow import run
 from .v2_real_git import OID, git
 from .v2_recovery import durable
+from .v2_test_sandbox import valid_test_timeout
 from .v2_worktree_guard import pack_tree
+
+
+class _RunOptions(TypedDict, total=False):
+    runtime_unqualified: bool
+    phase_options: dict[str, Any]
+    ecc_source: Path | None
+    issue: dict[str, Any]
+    checkpoint_binding: dict[str, Any]
+    resume_candidate: Path
+
+
+class _DraftOptions(TypedDict, total=False):
+    resume_work: dict[str, Any]
+    test_profile: str
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -71,6 +87,14 @@ def branch_path(project: str, branch: str) -> str:
             or any(s.startswith('.') or s.endswith('.lock') for s in branch.split('/'))):
         raise ValueError('real-publish-branch')
     return project_path(project) + '/repository/branches/' + quote(branch, safe='')
+
+
+@overload
+def branch_commit(api: GitLab, project: str, branch: str, *, missing: Literal[False] = False) -> str: ...
+
+
+@overload
+def branch_commit(api: GitLab, project: str, branch: str, *, missing: bool) -> str | None: ...
 
 
 def branch_commit(api: GitLab, project: str, branch: str, *, missing: bool = False) -> str | None:
@@ -169,6 +193,8 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
               resume_candidate: Path | None = None) -> dict[str, Any]:
     if authorized is not True or type(publish) is not bool or not OID.fullmatch(commit):
         raise ValueError('real-issue-authorization')
+    if not valid_test_timeout(test_timeout):
+        raise ValueError('invalid-test-timeout')
     if out.exists() or out.resolve() != out or source.resolve() != source or source in out.parents:
         raise ValueError('real-issue-path')
     if gitlab_key == key_file:
@@ -224,14 +250,22 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
         raise ValueError('real-issue-credential-in-task')
     from .v2_acceptance_resume import identity
     binding = identity(api.base,project,target,issue,commit,test_profile,allowed,new_files)
+    run_options: _RunOptions = {}
+    if runtime_unqualified:
+        run_options['runtime_unqualified'] = True
+    if phase_options is not None:
+        run_options['phase_options'] = phase_options
+        run_options['ecc_source'] = ecc_source
+        run_options['issue'] = phase_issue
+        if runtime_unqualified:
+            run_options['checkpoint_binding'] = binding
+    if resume_candidate is not None:
+        run_options['resume_candidate'] = resume_candidate
     result = run(source, commit, out, task, allowed, lock, seccomp, scanner, scanner_sha,
                  key_file=key_file, model=model, egress=egress, authorized=authorized,
                  max_calls=max_calls, seconds=seconds, test_timeout=test_timeout, progress=progress,
                  ecc_native_proof=ecc_native_proof, provider_config=provider_config, test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,
-                 **({'runtime_unqualified': True} if runtime_unqualified else {}),
-                 **({'phase_options':phase_options,'ecc_source':ecc_source,'issue':phase_issue} if phase_options is not None else {}),
-                 **({'checkpoint_binding':binding} if runtime_unqualified and phase_options is not None else {}),
-                 **({'resume_candidate':resume_candidate} if resume_candidate is not None else {}))
+                 **run_options)
     if result.get('status') == 'PASS' and runtime_unqualified and review_options is not None and ecc_source is not None and 'review_reports' not in result:
         from .v2_review_reports import reviews
         try:
@@ -243,12 +277,16 @@ def issue_run(source: Path, commit: str, out: Path, allowed: tuple[str, ...], lo
     if result.get('status') != 'PASS' or not publish:
         return result
     emit(progress, 'DRAFT_PUBLICATION')
-    return publish_draft(api, token, out, result, project, target, issue, authors,
-                         **({'resume_work':resume_work} if resume_work else {}),
-                         **({'test_profile':test_profile} if test_profile != 'python-unittest' else {}))
+    draft_options: _DraftOptions = {}
+    if resume_work:
+        draft_options['resume_work'] = resume_work
+    if test_profile != 'python-unittest':
+        draft_options['test_profile'] = test_profile
+    return publish_draft(api, token, out, result, project, target, issue, authors, **draft_options)
 
 
-def verify_resume(api, project, target, iid, work, commit):
+def verify_resume(api: GitLab, project: str, target: str, iid: int,
+                  work: dict[str, Any], commit: str) -> None:
     branch = work['branch']
     branch_path(project,branch)
     if not branch.startswith(f'opencode-v2/issue-{iid}-') or branch == target or work['head'] != commit or branch_commit(api,project,branch) != commit:
@@ -285,10 +323,14 @@ def publish_draft(api: GitLab, token: str, out: Path, result: dict[str, Any], pr
     return publish_checked(api,token,out,result,project,target,issue,authors,branch,before,after,target_base,resume_work)
 
 
-def publish_recovered(api,token,out,result,project,target,issue,authors,work):
+def publish_recovered(api: GitLab, token: str, out: Path, result: dict[str, Any],
+                      project: str, target: str, issue: dict[str, Any],
+                      authors: tuple[str, ...], work: dict[str, Any]) -> dict[str, Any]:
     from .v2_worktree_guard import pack_tree
     saved=json.loads((out/'resume-tests.json').read_text())
-    after=result['commit_after']; before=result['commit_before']; repo=out/'candidate'
+    after=result['commit_after']
+    before=result['commit_before']
+    repo=out/'candidate'
     if (saved != result or result['status']!='PASS' or result['test_exit']!=0 or
         git(repo,'rev-parse','HEAD').decode().strip()!=after or git(repo,'status','--porcelain','-z') or
         hashlib.sha256(pack_tree(repo,exclude_generated=True)[0]).hexdigest()!=result['final_tree_sha256']):
@@ -301,7 +343,10 @@ def publish_recovered(api,token,out,result,project,target,issue,authors,work):
     return publish_checked(api,token,out,result,project,target,issue,authors,work['branch'],before,after,before,work)
 
 
-def publish_checked(api,token,out,result,project,target,issue,authors,branch,before,after,target_base,resume_work):
+def publish_checked(api: GitLab, token: str, out: Path, result: dict[str, Any],
+                    project: str, target: str, issue: dict[str, Any], authors: tuple[str, ...],
+                    branch: str, before: str, after: str, target_base: str,
+                    resume_work: dict[str, Any] | None) -> dict[str, Any]:
     if resume_work and git(out/'candidate', 'merge-base', resume_work['head'], after).decode().strip() != resume_work['head']:
         raise ValueError('resume-publication-non-fast-forward')
     intent = dict(project=project, target=target, branch=branch, before=before, after=after,

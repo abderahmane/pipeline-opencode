@@ -233,7 +233,10 @@ def snapshot(root: Path) -> dict[str, Any]:
         if isinstance(row, dict) and row.get('status') == 'PASS_R110_JOINT_OFFLINE':
             if row.get('native_log_sha256') != hashlib.sha256(raw).hexdigest():
                 raise ValueError('joint monitor log mismatch')
-            final_report(raw, row.get('exit'))
+            rc = row.get('exit')
+            if type(rc) is not int:
+                raise ValueError('joint native process or phase evidence failed')
+            final_report(raw, rc)
             state['verdict'] = 'PASS_R110_JOINT_OFFLINE'
     return state
 

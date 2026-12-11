@@ -11,9 +11,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socket import socket
+from typing import Any
 
 from opencode_pipeline import native_v2 as native
 
@@ -24,13 +27,13 @@ MAX_CALLS = 12
 MAX_BODY = 2 * 1024 * 1024
 
 
-def encode(value):
+def encode(value: object) -> bytes:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode()
 
 
-def completion(model, stream, marker=MARKER, call=None):
+def completion(model: str, stream: bool, marker: str = MARKER, call: dict[str, Any] | None = None) -> bytes:
     common = {"id": "fixture-1", "created": 1, "model": model}
-    message = {"role": "assistant", "content": marker}
+    message: dict[str, Any] = {"role": "assistant", "content": marker}
     reason = "stop"
     if call is not None:
         message = {"role": "assistant", "content": None, "tool_calls": [call]}
@@ -47,11 +50,11 @@ def completion(model, stream, marker=MARKER, call=None):
     return b"".join(b"data: " + encode(f) + b"\n\n" for f in frames) + b"data: [DONE]\n\n"
 
 
-def tool_shape(tools):
+def tool_shape(tools: object) -> list[dict[str, Any]]:
     """Only bounded identifier/schema structure, never tool descriptions or values."""
     if not isinstance(tools, list):
         return []
-    def name(v):
+    def name(v: object) -> str:
         return v if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", v) else "<redacted>"
     result = []
     for t in tools[:100]:
@@ -70,7 +73,7 @@ def tool_shape(tools):
 
 class Delegation:
     """A single deterministic tool call and correlated child result, not a session audit."""
-    def __init__(self, phase):
+    def __init__(self, phase: str) -> None:
         self.child = native.DEVELOPER if phase == "tdd" else native.AUDITOR
         self.model = "developer" if phase == "tdd" else "auditor"
         self.call_id = "call_fixture_" + secrets.token_hex(8)
@@ -80,16 +83,16 @@ class Delegation:
         self.issued = False
         self.child_requests = 0
         self.correlated = False
-        self.errors = []
-        self.parent_traces = []
-        self.correlation_kind = None
+        self.errors: list[str] = []
+        self.parent_traces: list[dict[str, Any]] = []
+        self.correlation_kind: str | None = None
         self.async_correlated = False
-        self._ack_prefixes = set()
+        self._ack_prefixes: set[bytes] = set()
 
-    def inspect_parent(self, messages):
+    def inspect_parent(self, messages: list[dict[str, Any]]) -> str | None:
         """Observe only synthetic marker presence and relational IDs; never print payloads."""
-        ids = {}
-        def alias(value):
+        ids: dict[str, str] = {}
+        def alias(value: object) -> str | None:
             if not isinstance(value, str) or not value:
                 return None
             if value == self.call_id:
@@ -100,12 +103,12 @@ class Delegation:
 
         matched_calls = set()
         correlated = None
-        trace = []
+        trace: list[dict[str, Any]] = []
         ack = False
         # The observed V2 transport has an immediate tool response without
         # the result, followed by a later user-role notification. Compare
         # exact transcript prefixes across requests, never log their content.
-        def fingerprint(items):
+        def fingerprint(items: object) -> bytes:
             return hashlib.sha256(encode(items)).digest()
 
         for index, m in enumerate(messages):
@@ -113,7 +116,7 @@ class Delegation:
             role = role if role in ("system", "user", "assistant", "tool", "developer", "function") else "unknown"
             content = m.get("content")
             has_marker = self.child_marker in json.dumps(content)
-            entry = {"role": role, "content_type": type(content).__name__,
+            entry: dict[str, Any] = {"role": role, "content_type": type(content).__name__,
                      "child_marker": has_marker, "tool_id": alias(m.get("tool_call_id"))}
             calls = m.get("tool_calls")
             if isinstance(calls, list):
@@ -163,7 +166,7 @@ class Delegation:
         self.parent_traces.append({"message_count": len(messages), "messages": trace[-12:]})
         return correlated
 
-    def reply(self, data):
+    def reply(self, data: dict[str, Any]) -> bytes:
         model, stream = data["model"], data.get("stream", False)
         messages = data["messages"]
         if not all(isinstance(m, dict) for m in messages):
@@ -196,7 +199,7 @@ class Delegation:
             return completion(model, stream, call=call)
         return completion(model, stream)
 
-    def evidence(self):
+    def evidence(self) -> dict[str, Any]:
         return {"call_issued": self.issued, "expected_child": self.child,
                 "child_requests": self.child_requests, "correlated_tool_result": self.correlated,
                 "delegation_errors": self.errors, "correlation_kind": self.correlation_kind,
@@ -205,10 +208,12 @@ class Delegation:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
+    server: Server
+
+    def log_message(self, *args: object) -> None:
         pass
 
-    def respond(self, status, data, content_type="application/json"):
+    def respond(self, status: int, data: bytes, content_type: str = "application/json") -> None:
         self.send_response_only(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -216,10 +221,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def refuse(self, status):
+    def refuse(self, status: int) -> None:
         self.respond(status, encode({"error": {"message": "synthetic fixture refused"}}))
 
-    def admit(self):
+    def admit(self) -> bool:
         s = self.server
         s.count += 1
         if s.count > MAX_CALLS:
@@ -232,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if not self.admit():
             return
         if self.path != "/v1/models":
@@ -242,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, encode({"object": "list", "data": [
             {"id": m, "object": "model", "created": 1, "owned_by": "fixture"} for m in MODELS]}))
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if not self.admit():
             return
         if self.path != "/v1/chat/completions":
@@ -270,22 +275,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(HTTPServer):
-    def __init__(self, delegation=None):
+    def __init__(self, delegation: Delegation | None = None) -> None:
         self.delegation = delegation
-        self.count, self.events, self.errors = 0, [], []
+        self.count = 0
+        self.events: list[dict[str, Any]] = []
+        self.errors: list[str] = []
         super().__init__(("127.0.0.1", 0), Handler)
 
-    def get_request(self):
+    def get_request(self) -> tuple[socket, Any]:
         sock, addr = super().get_request()
         sock.settimeout(3)
         return sock, addr
 
-    def handle_error(self, *args):
+    def handle_error(self, *args: object) -> None:
         self.errors.append("transport")
 
 
 @contextmanager
-def fixture(delegation=None):
+def fixture(delegation: Delegation | None = None) -> Iterator[Server]:
     with Server(delegation) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -296,16 +303,16 @@ def fixture(delegation=None):
             thread.join(5)
 
 
-def session_linkage(listing, details, delegation):
+def session_linkage(listing: object, details: dict[str, Any], delegation: Delegation) -> dict[str, Any]:
     """Check the two observed session identities, not completeness or provenance."""
     rows = listing.get("data") if isinstance(listing, dict) else None
     if not isinstance(rows, list) or len(rows) != 2 or not all(isinstance(r, dict) for r in rows):
         return {"ok": False, "reason": "expected-two-listed-sessions"}
-    root = [r for r in rows if r.get("agent") == native.PARENT and not r.get("parentID")]
-    child = [r for r in rows if r.get("agent") == delegation.child]
-    if len(root) != 1 or len(child) != 1:
+    roots = [r for r in rows if r.get("agent") == native.PARENT and not r.get("parentID")]
+    children = [r for r in rows if r.get("agent") == delegation.child]
+    if len(roots) != 1 or len(children) != 1:
         return {"ok": False, "reason": "unexpected-agents"}
-    root, child = root[0], child[0]
+    root, child = roots[0], children[0]
     rid, cid = root.get("id"), child.get("id")
     if not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", v) for v in (rid, cid)):
         return {"ok": False, "reason": "invalid-session-id"}
@@ -327,7 +334,7 @@ def session_linkage(listing, details, delegation):
     return {"ok": True, "reason": "observed-list-and-details-consistent"}
 
 
-def message_trace(response, delegation, session_ids):
+def message_trace(response: object, delegation: Delegation, session_ids: dict[str, str]) -> dict[str, Any]:
     """Locate evidence within message fields, never emit content or raw IDs.
 
     Field/type discovery only: no assertion of notification authenticity.
@@ -341,9 +348,9 @@ def message_trace(response, delegation, session_ids):
     # Only conventional schema identifiers; redact arbitrary keys and strings.
     known_keys = set("id type role agent model providerID content text value data input output arguments result callID toolCallID tool_call_id name tool state status message sessionID parentID childID metadata body payload error title finish rawFinish reason time outcome notification source parts context snapshot synthetic author target origin".split())
     enums = set("user assistant system tool developer message text tool-call tool-result tool_call tool_result reasoning step-start step-finish step_start step_finish notification synthetic event completed success succeeded failed error aborted cancelled canceled interrupted pending running idle busy stop tool_calls done ok start finish shell subagent".split())
-    def enum(v):
+    def enum(v: object) -> str | None:
         return v if isinstance(v, str) and v in enums else "other" if v is not None else None
-    def hits(value, path="", depth=0):
+    def hits(value: object, path: str = "", depth: int = 0) -> list[dict[str, Any]]:
         if depth > 10:
             return []
         if isinstance(value, str):
@@ -373,13 +380,14 @@ def message_trace(response, delegation, session_ids):
     return {"shape_ok": True, "messages": result}
 
 
-def session_message_chain(listing, details, messages, delegation):
+def session_message_chain(listing: object, details: dict[str, Any], messages: dict[str, Any],
+                          delegation: Delegation) -> dict[str, Any]:
     """Check typed references in the observed API page, not global completeness.
 
     The synthetic notification must refer to the actual child, not merely
     repeat its marker. Unknown schema or ambiguous matches fail closed.
     """
-    def refuse(reason):
+    def refuse(reason: str) -> dict[str, Any]:
         return {"ok": False, "reason": reason}
     if not session_linkage(listing, details, delegation)["ok"]:
         return refuse("linkage")
@@ -387,7 +395,7 @@ def session_message_chain(listing, details, messages, delegation):
     cid = next(k for k, v in details.items() if v["agent"] == delegation.child)
     if set(messages) != {rid, cid}:
         return refuse("message-sessions")
-    def rows(sid):
+    def rows(sid: str) -> list[dict[str, Any]] | None:
         page = messages[sid]
         data = page.get("data") if isinstance(page, dict) else None
         if not isinstance(data, list) or not 0 < len(data) <= 100 or not all(isinstance(r, dict) for r in data):
@@ -396,21 +404,21 @@ def session_message_chain(listing, details, messages, delegation):
     parent, child = rows(rid), rows(cid)
     if parent is None or child is None:
         return refuse("message-shape")
-    def author(row, agent, model):
+    def author(row: dict[str, Any], agent: str, model: str) -> bool:
         m = row.get("model")
         return (row.get("type") == "assistant" and row.get("agent") == agent
                 and isinstance(m, dict) and m.get("id") == model and m.get("providerID") == native.PROVIDER)
-    def parts(row):
+    def parts(row: dict[str, Any]) -> list[Any]:
         data = row.get("content")
         return data if isinstance(data, list) else []
-    def exact_text(row, marker):
+    def exact_text(row: dict[str, Any], marker: str) -> int:
         return sum(isinstance(p, dict) and p.get("type") == "text" and p.get("text") == marker
                    for p in parts(row))
-    def indexes(rows, predicate):
+    def indexes(rows: list[dict[str, Any]], predicate: Callable[[dict[str, Any]], bool]) -> list[int]:
         return [i for i, row in enumerate(rows) if predicate(row)]
-    def contains_once(value, marker):
+    def contains_once(value: object, marker: str) -> bool:
         return isinstance(value, str) and value.count(marker) == 1
-    def successful(row):
+    def successful(row: dict[str, Any]) -> bool:
         return row.get("type") == "idle" and row.get("outcome") == "succeeded"
     # The observed endpoint returns newest first. Require this observed
     # ordering rather than accepting a marker in any arbitrary message.
@@ -455,15 +463,15 @@ def session_message_chain(listing, details, messages, delegation):
     return {"ok": True, "reason": "typed-observed-message-chain", "scope": "observed-pages-only"}
 
 
-def session_observation(output, delegation, repo, env):
+def session_observation(output: bytes, delegation: Delegation, repo: Path, env: dict[str, str]) -> dict[str, Any]:
     """Read-only API discovery in the same isolated HOME after standalone run.
 
     A new standalone API server may not recover all sessions. Missing records
     are an observation failure, not proof of absence or a qualified audit.
     """
-    ids = {}
-    errors = []
-    def alias(value):
+    ids: dict[str, str] = {}
+    errors: list[str] = []
+    def alias(value: object) -> str | None:
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
             return None
         if value not in ids:
@@ -472,7 +480,7 @@ def session_observation(output, delegation, repo, env):
             ids[value] = f"session-{len(ids) + 1}"
         return ids[value]
 
-    def api(path):
+    def api(path: str) -> Any:
         with tempfile.TemporaryFile() as out:
             try:
                 proc = subprocess.run(["opencode", "api", "--standalone", "GET", path],
@@ -487,7 +495,7 @@ def session_observation(output, delegation, repo, env):
                 errors.append("api-read-failed")
                 return None
 
-    def shape(value, depth=0):
+    def shape(value: object, depth: int = 0) -> object:
         if depth >= 3:
             return type(value).__name__
         if isinstance(value, dict):
@@ -499,12 +507,12 @@ def session_observation(output, delegation, repo, env):
 
     markers = {"child_prompt": delegation.prompt, "child_result": delegation.child_marker,
                "parent_result": delegation.parent_marker, "call": delegation.call_id}
-    def signals(obj):
+    def signals(obj: object) -> dict[str, bool]:
         raw = json.dumps(obj, ensure_ascii=True)
         return {name: marker in raw for name, marker in markers.items()}
 
     # Collect only explicit session fields, not message/tool IDs.
-    def collect(obj, depth=0):
+    def collect(obj: object, depth: int = 0) -> None:
         if depth > 12:
             return
         if isinstance(obj, dict):
@@ -545,7 +553,7 @@ def session_observation(output, delegation, repo, env):
     details = {}
     messages = {}
     for sid, label in list(ids.items()):
-        record = {"session": label}
+        record: dict[str, Any] = {"session": label}
         for suffix, route in (("", "/api/session/{sessionID}"),
                               ("/message", "/api/session/{sessionID}/message"),
                               ("/agent", "/api/session/{sessionID}/agent")):
@@ -577,7 +585,7 @@ def session_observation(output, delegation, repo, env):
             "audit_qualified": False}
 
 
-def probe(phase, delegate=False, observe_sessions=False):
+def probe(phase: str, delegate: bool = False, observe_sessions: bool = False) -> dict[str, Any]:
     delegation = Delegation(phase) if delegate else None
     with tempfile.TemporaryDirectory(prefix="v2-wire-") as tmp, fixture(delegation) as server:
         root = Path(tmp)
@@ -596,11 +604,11 @@ def probe(phase, delegate=False, observe_sessions=False):
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(cfg)
         with tempfile.TemporaryFile() as out:
             try:
-                p = subprocess.run(["opencode", "run", "--standalone", "--agent", native.PARENT,
+                process = subprocess.run(["opencode", "run", "--standalone", "--agent", native.PARENT,
                                     "--model", f"{native.PROVIDER}/orchestrator", "--format", "json",
                                     "--", "Synthetic wire test only."], cwd=repo, env=env,
                                    stdout=out, stderr=subprocess.DEVNULL, timeout=75)
-                exit_code = p.returncode
+                exit_code = process.returncode
             except subprocess.TimeoutExpired:
                 exit_code = 124
             out.seek(0)
@@ -619,7 +627,7 @@ def probe(phase, delegate=False, observe_sessions=False):
                 "requests": server.count, "events": server.events, "errors": server.errors}
 
 
-def loopback_only(sys_net=Path("/sys/class/net")):
+def loopback_only(sys_net: Path = Path("/sys/class/net")) -> bool:
     """Reject active non-loopback links, including kernel fallback tunnels.
 
     Docker's isolated Linux namespace may expose inactive IPIP/IP6 tunnel
@@ -649,7 +657,7 @@ def loopback_only(sys_net=Path("/sys/class/net")):
         return False
 
 
-def main():
+def main() -> int:
     # Some isolated Linux namespaces include inactive kernel fallback tunnels.
     if (os.geteuid() == 0 or os.environ.get("OPENCODE_RUNTIME") != "v2"
             or not Path("/opt/opencode-v2/PILOT_ONLY").is_file()

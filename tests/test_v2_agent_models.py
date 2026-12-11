@@ -1,9 +1,9 @@
 import json
-from types import SimpleNamespace
 
 import pytest
 
-from opencode_pipeline import v2_ecc_commands as ecc, v2_phase_services as svc
+from opencode_pipeline import v2_ecc_commands as ecc
+from opencode_pipeline import v2_phase_services as svc
 from scripts import v2_actions as actions
 
 
@@ -26,7 +26,9 @@ def test_model_map_fails_closed(raw):
 def test_readonly_role_routes_to_own_provider(tmp_path, monkeypatch):
     from opencode_pipeline import v2_native_provider as native
     from scripts.ecc_v2_port import real_guidance
-    keyfile=tmp_path/'router.key'; keyfile.write_text('router-secret'); keyfile.chmod(0o600)
+    keyfile=tmp_path/'router.key'
+    keyfile.write_text('router-secret')
+    keyfile.chmod(0o600)
     direct={'provider':'opencode','base_url':native.ROUTES['opencode'][0],'proxy_image':'sha256:'+'a'*64}
     options=actions.review_options({'ECC_AGENT_MODELS':'{"security-reviewer":"openrouter/example/free:free"}'},'opencode/big-pickle')
     options['native_key_files']={'openrouter':str(keyfile)}

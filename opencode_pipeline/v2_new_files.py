@@ -11,7 +11,7 @@ import re
 import tarfile
 from pathlib import PurePosixPath
 
-from .v2_confinement import classify_name, canonical_component
+from .v2_confinement import canonical_component, classify_name
 from .v2_output_guard import MAX_ARCHIVE, MAX_ENTRIES, Entry, validate_archive
 from .v2_test_profiles import protected_edit
 
@@ -57,7 +57,7 @@ def validate_new_paths(paths: tuple[str, ...], original: set[str]) -> None:
                 or any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', p) for p in parts)
                 or PurePosixPath(path).suffix.casefold() not in EXTENSIONS
                 or any(p.startswith('.') for p in parts)
-                or any(p.casefold() in {'opencode.json', 'opencode.jsonc', 'node_modules', 'vendor', 'build', 'dist', 'target', 'coverage', 'gradle', 'node_modules', 'vendor'} for p in parts)
+                or any(p.casefold() in {'opencode.json', 'opencode.jsonc', 'node_modules', 'vendor', 'build', 'dist', 'target', 'coverage', 'gradle'} for p in parts)
                 or (protected_edit(path) and not is_test_addition(path))
                 or PurePosixPath(path).name.casefold() in {'__init__.py', 'conftest.py', 'sitecustomize.py', 'usercustomize.py', 'pytest.py', 'unittest.py'}):
             raise ValueError('v2-new-file-path-refused')

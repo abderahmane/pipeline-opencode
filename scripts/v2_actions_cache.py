@@ -7,7 +7,6 @@ A miss/corrupt entry triggers real preparation; all admissions are rechecked.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import tempfile
@@ -71,9 +70,9 @@ def copy_resources(source: Path, dest: Path) -> None:
 
 
 def restore(root: Path, key: str, dest: Path) -> dict | None:
-    from scripts.v2_actions import admitted_resources, SCANNER_SHA
-    from scripts.v2_ecc_evidence import import_proof
     from scripts.ecc_v2_port.real_guidance import guidance
+    from scripts.v2_actions import admitted_resources
+    from scripts.v2_ecc_evidence import import_proof
     entry = root / key
     if not entry.is_dir() or entry.resolve() != entry:
         return None

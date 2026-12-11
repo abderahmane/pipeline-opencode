@@ -5,8 +5,10 @@ same isolated primary session as its explicitly selected agent/model. Controller
 services own side effects and actual testing; extra catalogue commands are advisory.
 """
 from __future__ import annotations
+
 import json
 from pathlib import Path
+from typing import Any, cast
 
 MANIFEST = Path(__file__).resolve().parents[1] / 'scripts/ecc_v2_port/catalog-sha256.json'
 
@@ -40,7 +42,7 @@ def agent_models(raw: str) -> dict[str, str]:
         return {}
     if len(raw.encode()) > 8192:
         raise ValueError('ecc-agent-model-map-size')
-    def unique(pairs):
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
         for key, value in pairs:
             if key in result:
@@ -63,4 +65,4 @@ def agent_models(raw: str) -> dict[str, str]:
 
 
 def model_for(options: dict, recipe: dict, fallback: str) -> str:
-    return options.get('agent_models', {}).get(recipe.get('agent') or 'planner', fallback)
+    return cast(str, options.get('agent_models', {}).get(recipe.get('agent') or 'planner', fallback))

@@ -8,13 +8,14 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from . import acceptance, ecc
 from .v2_new_files import is_test_addition
-from .v2_output_guard import validate_archive
+from .v2_output_guard import Entry, validate_archive
 from .v2_test_profiles import protected_edit
-
 
 REVIEW_PROTOCOL = (
     '\nFor each actual finding use a separate header: [CRITICAL|HIGH|MEDIUM|LOW] '
@@ -74,11 +75,11 @@ def classify(text: str, kind: str) -> ReviewPolicy:
                         tuple(fixes), advisory, medium, hard)
 
 
-def _files(raw: bytes):
+def _files(raw: bytes) -> dict[str, Entry]:
     return {e.name:e for e in validate_archive(raw) if e.data is not None}
 
 
-def _opcodes(a: list[bytes], b: list[bytes]):
+def _opcodes(a: list[bytes], b: list[bytes]) -> Sequence[tuple[str, int, int, int, int]]:
     # Fail closed rather than run an unbounded quadratic diff on huge/repeated files.
     if len(a)*len(b) > 4_000_000:
         raise ValueError('review-correction-scope-too-large')
@@ -109,11 +110,15 @@ def check_correction_scope(baseline: bytes, current: bytes, revised: bytes) -> N
         if original is None:
             # New implementation file already admitted by the GREEN candidate.
             continue
-        if original.data == before.data or b'\0' in (original.data+before.data+entry.data):
+        # _files admits only entries whose data is not None.
+        original_data = cast(bytes, original.data)
+        before_data = cast(bytes, before.data)
+        entry_data = cast(bytes, entry.data)
+        if original_data == before_data or b'\0' in (original_data+before_data+entry_data):
             raise ValueError('review-correction-out-of-scope')
-        lines = before.data.splitlines(keepends=True)
-        zones = [(j,k) for tag,_,__,j,k in _opcodes(original.data.splitlines(keepends=True),lines) if tag != 'equal']
-        for tag,i,j,_,__ in _opcodes(lines,entry.data.splitlines(keepends=True)):
+        lines = before_data.splitlines(keepends=True)
+        zones = [(j,k) for tag,_,__,j,k in _opcodes(original_data.splitlines(keepends=True),lines) if tag != 'equal']
+        for tag,i,j,_,__ in _opcodes(lines,entry_data.splitlines(keepends=True)):
             if tag != 'equal' and not any(lo <= i <= j <= hi for lo,hi in zones):
                 raise ValueError('review-correction-out-of-scope')
 

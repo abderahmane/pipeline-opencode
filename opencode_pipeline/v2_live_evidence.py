@@ -1,9 +1,11 @@
 """Redacted host observations; never convert them into a qualification proof."""
 from __future__ import annotations
+
 import hashlib
 import json
 import re
 from pathlib import Path
+
 from .v2_recovery import durable
 
 STAGES = {'development','tdd-write-tests','test-correction','tdd-refactor','review-correction'}
@@ -36,7 +38,8 @@ def generation_evidence(candidate: Path, out: Path, stage: str, order: int, mode
             # events is not evidence of a successful write hook.
             row['hooks']='NOT_APPLICABLE_NO_CHANGES'
         for k in ('events_sha256','source_sha256'):
-            if re.fullmatch('[a-f0-9]{64}',str(obs.get(k,''))): row[k]=obs[k]
+            if re.fullmatch('[a-f0-9]{64}',str(obs.get(k,''))):
+                row[k]=obs[k]
         counts=obs.get('calls',{})
         if isinstance(counts,dict):
             row['hook_calls']={k:v for k,v in counts.items() if k in ('edit','write') and type(v) is int and v>=0}

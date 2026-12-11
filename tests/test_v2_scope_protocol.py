@@ -6,13 +6,19 @@ import json
 import pytest
 
 from opencode_pipeline import acceptance
-from opencode_pipeline import v2_semantic_scope as scope
 from opencode_pipeline import v2_response_protocol as protocol
+from opencode_pipeline import v2_semantic_scope as scope
 from opencode_pipeline.v2_new_files import archive_entries
 from opencode_pipeline.v2_output_guard import Entry
 from tests.test_v2_live_anomalies import service
 from tests.test_v2_review_policy import archive
-from tests.test_v2_semantic_scope import BASE, GREEN, BAD, response, native_row, packet_response
+from tests.test_v2_semantic_scope import (
+    BAD,
+    BASE,
+    GREEN,
+    native_row,
+    packet_response,
+)
 
 
 def large_change():
@@ -57,7 +63,8 @@ def test_large_single_line_no_truncation():
 
 @pytest.mark.parametrize('value', ['x'*200000,'\x00abc'])
 def test_inadmissible_large_or_binary_evidence_blocks(value):
-    with pytest.raises(ValueError): scope.scope_plan(archive({'a.py':'a'}),archive({'a.py':value}))
+    with pytest.raises(ValueError):
+        scope.scope_plan(archive({'a.py':'a'}),archive({'a.py':value}))
 
 
 @pytest.mark.parametrize('after',[BAD,BASE|{'test/old.test.js':'changed'}, {'src/app.js':'only source'}])
@@ -79,11 +86,13 @@ def test_deterministic_additive_policy_rejects_issue_157_patch_regression():
 def test_mode_changes_block_without_model():
     a=archive_entries((Entry('a.py',0o644,b'print(1)'),))
     b=archive_entries((Entry('a.py',0o755,b'print(1)'),))
-    with pytest.raises(ValueError,match='scope-objective-violation'): scope.scope_plan(a,b)
+    with pytest.raises(ValueError,match='scope-objective-violation'):
+        scope.scope_plan(a,b)
 
 
 def test_objective_failure_never_calls_agent(tmp_path,monkeypatch):
-    s=service(tmp_path,scope_review=True); s.task='V2_SCOPE_POLICY: ADDITIVE_ONLY\nAdd DELETE'
+    s=service(tmp_path,scope_review=True)
+    s.task='V2_SCOPE_POLICY: ADDITIVE_ONLY\nAdd DELETE'
     (tmp_path/'baseline.tar').write_bytes(archive(BASE))
     monkeypatch.setattr(s,'call_row',lambda *a,**k:pytest.fail('objective failure must not call model'))
     assert s.review_scope(archive(BAD),{})['blocked']=='semantic-scope-out-of-scope'
@@ -93,75 +102,121 @@ def test_objective_failure_never_calls_agent(tmp_path,monkeypatch):
                                lambda x:'**SCOPE_RESULT:**\n```json\n'+x+'\n```',lambda x:'### SCOPE_RESULT:\n'+x])
 def test_scope_json_accepts_formatting_not_semantic_changes(wrap):
     a,b=archive(BASE),archive(GREEN)
-    _,packets=scope.scope_plan(a,b); packet=packets[0]; sha=scope.digest(scope.encoded(packet))
+    _,packets=scope.scope_plan(a,b)
+    packet=packets[0]
+    sha=scope.digest(scope.encoded(packet))
     value=json.loads(packet_response(packet,scope.packet_paths(packet)).split(': ',1)[1])
     assert scope.structured_verdict(wrap(json.dumps(value,indent=2)),sha,scope.packet_paths(packet),packet)[0]=='PASS'
 
 
 @pytest.mark.parametrize('mutation',['wrong_digest','missing_path','duplicate_path','invented_quote','placeholder','duplicate_key','negative_verdict','negative_decision','quoted_duplicate','extra_object','trailing','wrong_side'])
 def test_invalid_or_conflicting_scope_proof_blocks(mutation):
-    _,packets=scope.scope_plan(archive(BASE),archive(GREEN));packet=packets[0];sha=scope.digest(scope.encoded(packet));paths=scope.packet_paths(packet)
-    value=json.loads(packet_response(packet,paths).split(': ',1)[1]);prefix='';suffix=''
-    if mutation=='wrong_digest': value['evidence_sha256']='0'*64
-    elif mutation=='missing_path': value['findings'].pop()
-    elif mutation=='duplicate_path': value['findings'].append(copy.deepcopy(value['findings'][0]))
-    elif mutation=='invented_quote': value['findings'][0]['before_quote']='invented code not in source'
-    elif mutation=='placeholder': value['findings'][0]['proof']='concrete original/candidate comparison'
-    elif mutation=='wrong_side': value['findings'][-1]['before_quote']='invented baseline for new file'
-    elif mutation=='negative_verdict': prefix='VERDICT: FAIL\n'
-    elif mutation=='negative_decision': prefix='Decision: REJECT\n'
-    elif mutation=='quoted_duplicate': prefix='> SCOPE_RESULT: {"verdict":"FAIL"}\n'
-    elif mutation=='extra_object': suffix='\n{}'
-    elif mutation=='trailing': suffix='\nAdditional analysis'
+    _,packets=scope.scope_plan(archive(BASE),archive(GREEN))
+    packet=packets[0]
+    sha=scope.digest(scope.encoded(packet))
+    paths=scope.packet_paths(packet)
+    value=json.loads(packet_response(packet,paths).split(': ',1)[1])
+    prefix=''
+    suffix=''
+    if mutation=='wrong_digest':
+        value['evidence_sha256']='0'*64
+    elif mutation=='missing_path':
+        value['findings'].pop()
+    elif mutation=='duplicate_path':
+        value['findings'].append(copy.deepcopy(value['findings'][0]))
+    elif mutation=='invented_quote':
+        value['findings'][0]['before_quote']='invented code not in source'
+    elif mutation=='placeholder':
+        value['findings'][0]['proof']='concrete original/candidate comparison'
+    elif mutation=='wrong_side':
+        value['findings'][-1]['before_quote']='invented baseline for new file'
+    elif mutation=='negative_verdict':
+        prefix='VERDICT: FAIL\n'
+    elif mutation=='negative_decision':
+        prefix='Decision: REJECT\n'
+    elif mutation=='quoted_duplicate':
+        prefix='> SCOPE_RESULT: {"verdict":"FAIL"}\n'
+    elif mutation=='extra_object':
+        suffix='\n{}'
+    elif mutation=='trailing':
+        suffix='\nAdditional analysis'
     text=prefix+'SCOPE_RESULT: '+json.dumps(value)+suffix
-    if mutation=='duplicate_key': text=text.replace('"verdict": "PASS"','"verdict": "FAIL", "verdict": "PASS"')
+    if mutation=='duplicate_key':
+        text=text.replace('"verdict": "PASS"','"verdict": "FAIL", "verdict": "PASS"')
     assert scope.structured_verdict(text,sha,paths,packet)[0]!='PASS'
 
 
 @pytest.mark.parametrize('case',['success','missing_segment','stale_segment','missing_synthesis','bad_synthesis','wrong_contract','wrong_count','wrong_model','invented_segment_quote'])
 def test_complete_scope_proof_recomputed_at_commit(tmp_path,monkeypatch,case):
-    a,b,_,_=large_change();s=service(tmp_path,scope_review=True);s.task='V2_SCOPE_POLICY: ADDITIVE_ONLY\nAdd new route.'
+    a,b,_,_=large_change()
+    s=service(tmp_path,scope_review=True)
+    s.task='V2_SCOPE_POLICY: ADDITIVE_ONLY\nAdd new route.'
     (tmp_path/'baseline.tar').write_bytes(a)
     monkeypatch.setattr(s,'call_row',lambda raw,kind,prompt,**k:native_row(kind,prompt))
-    report={};assert s.review_scope(b,report) is None
-    proof=copy.deepcopy(report['semantic_scope']);rows=copy.deepcopy(s.rows)
+    report={}
+    assert s.review_scope(b,report) is None
+    proof=copy.deepcopy(report['semantic_scope'])
+    rows=copy.deepcopy(s.rows)
     assert len(proof['segment_sha256'])>1
     assert proof['synthesis_sha256']
-    if case=='missing_segment': rows.pop(0)
-    elif case=='stale_segment': rows[0]['candidate_sha256']='0'*64
-    elif case=='missing_synthesis': rows=[r for r in rows if r['kind']!='scope_synthesis']
-    elif case=='bad_synthesis': rows[-2]['text']='VERDICT: PASS'
-    elif case=='wrong_contract': proof['contract_sha256']='0'*64
-    elif case=='wrong_count': proof['requests']+=1
-    elif case=='wrong_model': rows[0]['model']='opencode/different'
+    if case=='missing_segment':
+        rows.pop(0)
+    elif case=='stale_segment':
+        rows[0]['candidate_sha256']='0'*64
+    elif case=='missing_synthesis':
+        rows=[r for r in rows if r['kind']!='scope_synthesis']
+    elif case=='bad_synthesis':
+        rows[-2]['text']='VERDICT: PASS'
+    elif case=='wrong_contract':
+        proof['contract_sha256']='0'*64
+    elif case=='wrong_count':
+        proof['requests']+=1
+    elif case=='wrong_model':
+        rows[0]['model']='opencode/different'
     elif case=='invented_segment_quote':
-        obj=json.loads(rows[0]['text'].split(': ',1)[1]);obj['findings'][0]['before_quote']='does not appear in the code';rows[0]['text']='SCOPE_RESULT: '+json.dumps(obj)
+        obj=json.loads(rows[0]['text'].split(': ',1)[1])
+        obj['findings'][0]['before_quote']='does not appear in the code'
+        rows[0]['text']='SCOPE_RESULT: '+json.dumps(obj)
     assert scope.verify_scope(a,b,proof,rows)==(case=='success')
 
 
 @pytest.mark.parametrize('outcome',['format','explicit_failure','malformed','contradiction','unavailable'])
 def test_scope_format_retry_is_bounded_and_cannot_override_negative(tmp_path,monkeypatch,outcome):
-    s=service(tmp_path,scope_review=True);s.task='Add route.';a,b=archive(BASE),archive(GREEN)
-    (tmp_path/'baseline.tar').write_bytes(a);calls=[]
+    s=service(tmp_path,scope_review=True)
+    s.task='Add route.'
+    a,b=archive(BASE),archive(GREEN)
+    (tmp_path/'baseline.tar').write_bytes(a)
+    calls=[]
     def call(raw,kind,prompt,**kwargs):
-        calls.append(prompt);row=native_row(kind,prompt)
+        calls.append(prompt)
+        row=native_row(kind,prompt)
         if len(calls)==1:
-            if outcome=='format': row['text']='Decision: APPROVE. No critical issues.'
-            elif outcome=='explicit_failure': row['text']='Decision: REJECT'
-            elif outcome=='malformed': row['text']='SCOPE_RESULT: {"verdict":"FAIL"'
-            elif outcome=='contradiction': row['text']='VERDICT: FAIL\n'+row['text']
-            elif outcome=='unavailable': row['status']='UNAVAILABLE'
+            if outcome=='format':
+                row['text']='Decision: APPROVE. No critical issues.'
+            elif outcome=='explicit_failure':
+                row['text']='Decision: REJECT'
+            elif outcome=='malformed':
+                row['text']='SCOPE_RESULT: {"verdict":"FAIL"'
+            elif outcome=='contradiction':
+                row['text']='VERDICT: FAIL\n'+row['text']
+            elif outcome=='unavailable':
+                row['status']='UNAVAILABLE'
         return row
-    monkeypatch.setattr(s,'call_row',call);report={};result=s.review_scope(b,report)
+    monkeypatch.setattr(s,'call_row',call)
+    report={}
+    result=s.review_scope(b,report)
     if outcome=='format':
         assert result is None and len(calls)==2 and 'FORMAT RETRY' in calls[-1]
         assert scope.verify_scope(a,b,report['semantic_scope'],s.rows)
         assert sum(r['kind']=='scope_format_retry' for r in s.rows)==1
-    else: assert result['blocked'] and len(calls)==1
+    else:
+        assert result['blocked'] and len(calls)==1
 
 
 def test_bound_explicit_fail_stays_fail_even_when_quote_missing():
-    _,packets=scope.scope_plan(archive(BASE),archive(GREEN));packet=packets[0];sha=scope.digest(scope.encoded(packet))
+    _,packets=scope.scope_plan(archive(BASE),archive(GREEN))
+    packet=packets[0]
+    sha=scope.digest(scope.encoded(packet))
     text='SCOPE_RESULT: '+json.dumps({'verdict':'FAIL','evidence_sha256':sha,'findings':[]})
     assert scope.structured_verdict(text,sha,scope.packet_paths(packet),packet)[0]=='FAIL'
 
@@ -170,22 +225,33 @@ def test_bound_explicit_fail_stays_fail_even_when_quote_missing():
 def test_acceptance_protocol_keeps_exact_ids_and_proofs(kind):
     c=[acceptance.Criterion(158,1,'route'),acceptance.Criterion(158,2,'tests')]
     obj={'criteres':[{'id':x.cid,'statut':'met','preuve':'verified against source'} for x in c]}
-    if kind=='duplicate_id': obj['criteres'].append(copy.deepcopy(obj['criteres'][0]))
-    elif kind=='unknown_id': obj['criteres'][0]['id']='158.99'
-    elif kind=='missing': obj['criteres'].pop()
+    if kind=='duplicate_id':
+        obj['criteres'].append(copy.deepcopy(obj['criteres'][0]))
+    elif kind=='unknown_id':
+        obj['criteres'][0]['id']='158.99'
+    elif kind=='missing':
+        obj['criteres'].pop()
     text=json.dumps(obj,indent=2)
-    if kind=='fenced': text='```json\n'+text+'\n```'
-    elif kind=='bold': text='**VERDICT_CRITERES:** '+text
-    elif kind=='multiline': text='VERDICT_CRITERES:\n'+text
-    elif kind=='duplicate_key': text=text.replace('"statut": "met"','"statut": "unmet", "statut": "met"')
-    elif kind=='negative': text='VERDICT: FAIL\nVERDICT_CRITERES: '+text
-    elif kind=='trailing': text+='\n{}'
+    if kind=='fenced':
+        text='```json\n'+text+'\n```'
+    elif kind=='bold':
+        text='**VERDICT_CRITERES:** '+text
+    elif kind=='multiline':
+        text='VERDICT_CRITERES:\n'+text
+    elif kind=='duplicate_key':
+        text=text.replace('"statut": "met"','"statut": "unmet", "statut": "met"')
+    elif kind=='negative':
+        text='VERDICT: FAIL\nVERDICT_CRITERES: '+text
+    elif kind=='trailing':
+        text+='\n{}'
     parsed=protocol.acceptance_verdict(text,c)
     assert (parsed is not None)==(kind in ('standalone','multiline','fenced','bold'))
 
 
 def test_acceptance_retries_format_only_once(tmp_path,monkeypatch):
-    s=service(tmp_path);c=[acceptance.Criterion(158,1,'route')];calls=[]
+    s=service(tmp_path)
+    c=[acceptance.Criterion(158,1,'route')]
+    calls=[]
     def call(raw,kind,prompt,**kw):
         calls.append(prompt)
         return 'Decision: APPROVE' if len(calls)==1 else '{"criteres":[{"id":"158.1","statut":"met","preuve":"source line"}]}'
@@ -204,15 +270,20 @@ def test_plan_marker_markdown_and_decision_priority(text,expected):
 @pytest.mark.parametrize('kind',['format','negative','hard','advisory','missing_twice'])
 def test_general_review_format_retry_preserves_negative_findings(tmp_path,monkeypatch,kind):
     from opencode_pipeline import v2_phase_services as svc
-    s=service(tmp_path,review_gate=True,review_fixes=0);calls=[]
+    s=service(tmp_path,review_gate=True,review_fixes=0)
+    calls=[]
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'diff')
     def call(raw,role,prompt,**kw):
         calls.append(prompt)
         text='Decision: APPROVE'
-        if kind=='negative': text='VERDICT: FAIL'
-        if kind=='hard': text='[HIGH] [IN_SCOPE] [BLOCKING] actual finding'
-        if kind=='advisory': text='[MEDIUM] [IN_SCOPE] [ADVISORY] actual finding'
-        if kind=='format' and len(calls)>1: text='VERDICT: PASS'
+        if kind=='negative':
+            text='VERDICT: FAIL'
+        if kind=='hard':
+            text='[HIGH] [IN_SCOPE] [BLOCKING] actual finding'
+        if kind=='advisory':
+            text='[MEDIUM] [IN_SCOPE] [ADVISORY] actual finding'
+        if kind=='format' and len(calls)>1:
+            text='VERDICT: PASS'
         return {'kind':role,'status':'COMPLETED','text':text}
     monkeypatch.setattr(s,'call_row',call)
     result=s.after_tests(tmp_path,b'archive',{},None)
@@ -236,7 +307,8 @@ def test_actions_final_gate_summary_handles_real_scope_aggregate(tmp_path,monkey
     s.task=('V2_SCOPE_POLICY: ADDITIVE_ONLY\n' if policy=='ADDITIVE_ONLY' else '')+'Add route.'
     (tmp_path/'baseline.tar').write_bytes(archive(BASE))
     monkeypatch.setattr(s,'call_row',lambda raw,kind,prompt,**k:native_row(kind,prompt))
-    report={}; assert s.review_scope(archive(GREEN),report) is None
+    report={}
+    assert s.review_scope(archive(GREEN),report) is None
     assert report['semantic_scope']['policy']==policy
     assert final_gate_statuses(s.rows)=={'scope_review':'PASS'}
     s.rows[-1]['verdict']='UNVERIFIABLE'

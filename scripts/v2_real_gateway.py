@@ -8,9 +8,9 @@ from pathlib import Path
 from wsgiref.simple_server import make_server
 
 from opencode_pipeline.v2_budget import Budget, Limits
+from opencode_pipeline.v2_direct_provider import transport
 from opencode_pipeline.v2_ledger import Ledger
 from opencode_pipeline.v2_real_provider import build_gateway
-from opencode_pipeline.v2_direct_provider import transport
 from scripts.v2_r10_gateway import Quiet
 
 ROOT = Path('/tmp/r10-gateway')

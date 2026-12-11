@@ -5,33 +5,58 @@ No qualification is manufactured here. No target code is executed on the host.
 """
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from opencode_pipeline.config import _parse_repos
 from opencode_pipeline import statuses
-from scripts.v2_issue_lifecycle import labels as status_labels, transition, recover, history, provenance, cooldown, recent_rate_limits, token_user, RATE_MARKER
-from opencode_pipeline.v2_failure_detail import safe_diagnostics
+from opencode_pipeline.config import RepoConfig, _parse_repos
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
-from opencode_pipeline.v2_confinement import DIGEST, classify_name
-from opencode_pipeline.v2_test_profiles import select_profile, plan, protected_edit, validate_profile_scope
-from opencode_pipeline.v2_progress import snapshot as progress_snapshot
-from opencode_pipeline.v2_new_files import validate_new_paths
 from opencode_pipeline.v2_auto_scope import derive as derive_scope
+from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
+from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
+from opencode_pipeline.v2_new_files import validate_new_paths
+from opencode_pipeline.v2_progress import snapshot as progress_snapshot
 from opencode_pipeline.v2_real_git import git, inventory
-from opencode_pipeline.v2_real_publish import GitLab, branch_commit, branch_path, issue_snapshot, project_path
+from opencode_pipeline.v2_real_publish import (
+    GitLab,
+    branch_commit,
+    branch_path,
+    issue_snapshot,
+    project_path,
+)
+from opencode_pipeline.v2_test_profiles import (
+    plan,
+    protected_edit,
+    select_profile,
+    validate_profile_scope,
+)
+from opencode_pipeline.v2_test_sandbox import valid_test_timeout
+from scripts.v2_issue_lifecycle import (
+    RATE_MARKER,
+    cooldown,
+    history,
+    provenance,
+    recent_rate_limits,
+    recover,
+    token_user,
+    transition,
+)
+from scripts.v2_issue_lifecycle import labels as status_labels
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / 'docs/v2/actions-qualified'
@@ -83,7 +108,8 @@ def select_issue(row: dict, cfg: dict, iid: int, *, resume: bool = False) -> tup
     permitted = (st.todo, st.error, st.in_progress) if resume else (st.todo,)
     require(len(actual) == 1 and actual[0] in permitted, 'issue-status-todo-required')
     task = issue_to_task(row | {'labels': [x for x in row['labels'] if not st.is_status(x)] + [statuses.TODO]})
-    require(task is not None, 'issue-status-todo-required')
+    if task is None:
+        raise ValueError('issue-status-todo-required')
     names = csv(task['Repo'])
     require(len(names) == 1 and names[0] in cfg['repos'], 'issue-single-configured-repo-required')
     repo = cfg['repos'][names[0]]
@@ -111,7 +137,7 @@ def allowed_paths(env: dict[str, str], name: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(paths))
 
 
-def test_profile(env: dict[str, str], repo) -> str:
+def test_profile(env: dict[str, str], repo: RepoConfig) -> str:
     overrides = json.loads(env.get('V2_TEST_PROFILES') or '{}')
     require(isinstance(overrides, dict) and all(isinstance(k, str) and isinstance(v, str)
                                                 for k, v in overrides.items()), 'invalid-v2-test-profiles')
@@ -181,7 +207,7 @@ def clone_pinned(source: Path, temp: Path, cfg: dict, project: str, target: str,
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == commit, 'target-moved-during-clone')
 
 
-def paged_rows(api: GitLab, path: str, params: dict):
+def paged_rows(api: GitLab, path: str, params: dict) -> Iterator[dict[str, Any]]:
     """Traverse GitLab pages instead of rejecting an ordinary full page."""
     page = 1
     previous = None
@@ -318,7 +344,8 @@ def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
             select_issue(row, cfg, row['iid'])
             notes=history(api,cfg,row['iid'],paged_rows)
             provenance(api,cfg,row['iid'],paged_rows,notes)
-            if cooldown(api,cfg,notes): continue
+            if cooldown(api,cfg,notes):
+                continue
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f'INFO V2 | Issue #{row["iid"] if type(row.get("iid")) is int else "?"} ignorée | {reason_code(exc)}',flush=True)
             continue
@@ -326,7 +353,7 @@ def eligible_issues(api: GitLab, cfg: dict) -> list[int]:
     return sorted(set(eligible))
 
 
-def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str, *, source=None) -> str:
+def published_feedback(api: GitLab, cfg: dict, iid: int, before: dict, url: str, *, source: str | None = None) -> str:
     path = project_path(cfg['tasks']) + '/issues/' + str(iid)
     st = status_labels(cfg)
     try:
@@ -372,7 +399,7 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
 def review_options(env: dict, model: str) -> dict:
     # Reuse V1 variable names and their precedence. Explicit disable remains valid.
     enabled = env.get('ECC_ENABLED', 'true') != 'false'
-    from opencode_pipeline.v2_ecc_commands import names, agent_models
+    from opencode_pipeline.v2_ecc_commands import agent_models, names
     requested_commands = [s.strip() for s in env.get('ECC_NATIVE_COMMANDS','').split(',')]
     extras = (sorted(names()) if 'all' in requested_commands else list(dict.fromkeys(s for s in requested_commands if s in names()))) if enabled else []
     models = agent_models(env.get('ECC_AGENT_MODELS','')) if enabled else {}
@@ -412,11 +439,11 @@ def review_options(env: dict, model: str) -> dict:
             'calls': env.get('V2_REVIEW_CALLS') or '20', 'seconds': env.get('V2_REVIEW_SECONDS') or '180'}
 
 
-def run_with_progress(args: list, monitor: Path, timeout: int):
+def run_with_progress(args: list, monitor: Path, timeout: int) -> subprocess.CompletedProcess[bytes]:
     # Poll the trusted, redacted phase journal while the child runs. Keep its
     # final stdout machine-readable; never forward arbitrary stderr.
     seen = 0
-    def show():
+    def show() -> None:
         nonlocal seen
         try:
             state = progress_snapshot(monitor)
@@ -467,7 +494,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
     from opencode_pipeline.v2_test_sandbox import scan_output
     rows = []
     notes = []
-    def safe(text):
+    def safe(text: str) -> str:
         # Check original AND normalized bytes, before either output sink.
         cleaned = clean_text(text)
         try:
@@ -476,19 +503,20 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         except Exception:
             return '[contenu non publié : contrôle de confidentialité]'
         return cleaned
-    def log(label, text):
+    def log(label: str, text: str) -> None:
         for line in text.splitlines():
             line = line.replace('##[', '＃＃[').replace('::', '∷')
             for offset in range(0,max(1,len(line)),900):
                 print(f'V2 | {label} | {line[offset:offset+900]}', flush=True)
     from opencode_pipeline.v2_live_evidence import STAGES
-    def stage_order(path):
+    def stage_order(path: Path) -> tuple[int, str]:
         try:
             marker=path.parent/'stage.json'
             row=json.loads(marker.read_text()) if not marker.is_symlink() and marker.stat().st_size<=1024 else {}
             if row.get('stage') in STAGES and type(row.get('order')) is int:
                 return row['order'], row['stage']
-        except (OSError,ValueError,TypeError): pass
+        except (OSError,ValueError,TypeError):
+            pass
         return 10**9, 'stage-unavailable'
     for path in sorted(out.glob('*/agent-log.txt'),key=stage_order):
         if path.is_file() and not path.is_symlink() and path.stat().st_size <= 8*1024**2:
@@ -520,8 +548,8 @@ def report_file_inventory(result: dict, report: dict, scanner: Path, forbidden: 
     report['file_inventory_status']='UNAVAILABLE'
     if isinstance(actual_inventory,dict):
         try:
-            from opencode_pipeline.v2_test_sandbox import scan_output
             from opencode_pipeline.v2_confinement import classify_name
+            from opencode_pipeline.v2_test_sandbox import scan_output
             keys=('added','modified','removed','added_tests')
             require(set(actual_inventory)==set(keys) and all(isinstance(actual_inventory[k],list) and all(
                 isinstance(p,str) and classify_name(p)=='keep' for p in actual_inventory[k]) and
@@ -551,13 +579,15 @@ def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
 
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
+    if not flag(env['SONDE_INPUT']) and not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false')):
+        require(valid_test_timeout(int(env.get('V2_TEST_TIMEOUT', '120'))), 'invalid-test-timeout')
     api = GitLab(cfg['base'], token)
     p = project_path(cfg['tasks'])
     checkpoint_requested = flag(env.get('CHECKPOINT_INPUT','false'))
     resume_run = env.get('RESUME_RUN_ID_INPUT','').strip()
     resume_checkpoint = None
     if checkpoint_requested or resume_run:
-        from scripts.v2_checkpoint_transport import keys, decrypt
+        from scripts.v2_checkpoint_transport import decrypt, keys
         keys(env.get('V2_CHECKPOINT_KEY',''))
         require(bool(env.get('ISSUE_INPUT','').strip()) and not flag(env['SONDE_INPUT']) and not flag(env['DRY_RUN_INPUT'])
                 and not flag(env.get('QUALIFY_ONLY_INPUT','false')) and not flag(env.get('BATCH_INPUT','false'))
@@ -575,7 +605,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     if publishing and not requested:
         try:
             recovered = recover(api,cfg,paged_rows,select_issue,minutes=int(env.get('LOCK_STALE_MINUTES') or '120'))
-            if recovered: report['recovered_issues'] = recovered
+            if recovered:
+                report['recovered_issues'] = recovered
         except Exception as exc:
             report['recovery_warning'] = type(exc).__name__
     if requested:
@@ -651,7 +682,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         paths, new = tuple(p for p in files if not protected_edit(p)), ()
         report['scope_mode'] = 'publication_recovery'
     elif not paths and not new:
-        paths, new = derive_scope(files, profile, iid, issue_to_task(row | {'labels':[statuses.TODO]+[x for x in row['labels'] if not st.is_status(x)]})['Prompt'])
+        scope_task = issue_to_task(row | {'labels':[statuses.TODO]+[x for x in row['labels'] if not st.is_status(x)]})
+        if scope_task is None:
+            raise ValueError('issue-status-todo-required')
+        paths, new = derive_scope(files, profile, iid, scope_task['Prompt'])
         report['scope_mode'] = 'automatic'
     else:
         report['scope_mode'] = 'explicit'
@@ -718,6 +752,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         def stage(name: str) -> None:
             report['preparation_phase'] = name
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
+        prepared: dict[str, Any] | None
         if unqualified:
             prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit,
                                          files=files, qualification=False, **({'native_providers':tuple(native_key_files)} if native_key_files else {}))
@@ -736,9 +771,9 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 # The cache is optional and cannot prevent a normal preparation.
                 cache_dir = cache_id = None
                 print(json.dumps({'v2_qualification_cache': 'unavailable-rebuild'}), flush=True)
-            prepared = cache.restore(cache_dir, cache_id, resources) if cache_dir else None
+            prepared = cache.restore(cache_dir, cache_id, resources) if cache_dir and cache_id is not None else None
             cache_hit = prepared is not None
-            if cache_hit:
+            if prepared is not None:
                 stage('reuse-qualified-resources')
             else:
                 prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit, files=files)
@@ -773,7 +808,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         import_proof(evidence, evidence_sha, lock, proof_dir)
         if automatic:
             restore_images(lock, refs, provider, local=True)
-            if cache_dir and not cache_hit:
+            if cache_dir and cache_id is not None and not cache_hit:
                 # Only after the genuine lock, ECC evidence and image identities
                 # have all been rechecked. Saving is optional, never an IA gate.
                 try:
@@ -797,7 +832,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
     claimed = False
-    notes = []
+    notes: list[str] = []
     try:
         command(compose + ['up', '-d', '--no-build'], timeout=90, env=compose_env)
         # Recheck the selected issue (including labels), before the real adapter's
@@ -826,10 +861,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             args += ['--runtime-unqualified']
         else:
             args += ['--ecc-joint-evidence', str(evidence), '--ecc-evidence-sha256', evidence_sha]
-        for path in (*paths, *new):
-            args += ['--allow', path]
-        for path in new:
-            args += ['--new-file', path]
+        for allowed_path in (*paths, *new):
+            args += ['--allow', allowed_path]
+        for new_path in new:
+            args += ['--new-file', new_path]
         for author in cfg['authors']:
             args += ['--allowed-author', author]
         args += ['--expected-issue-sha256',hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()]
@@ -893,7 +928,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             for k in ('requests','successful'):
                 if type(scope.get(k)) is int and scope[k]>=0:
                     report['semantic_scope'][k]=scope[k]
-            from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA, MAX_SCOPE_SEGMENTS
+            from opencode_pipeline.v2_semantic_scope import (
+                MAX_SCOPE_SEGMENTS,
+                SCOPE_SCHEMA,
+            )
             segments=scope.get('segment_sha256')
             if scope.get('schema')==SCOPE_SCHEMA:
                 # Retain the version even if auxiliary proof is invalid, so
@@ -1003,10 +1041,13 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                     note = 'OpenCode V2 : exécution non publiée ; consulter le journal GitHub Actions. Statut : '+destination
                     if isinstance(report.get('reason'),str) and re.fullmatch(r'[a-z][a-z0-9-]{2,100}',report['reason']):
                         note += '\nMotif contrôleur : '+report['reason']
-                    if retry: note = RATE_MARKER+'\nLimite de débit HTTP 429. Nouvelle tentative automatique après '+str(cfg['backoff_seconds'])+' secondes.'
-                    try: api.request(p+'/issues/'+str(iid)+'/notes',{'body':note})
-                    except Exception: report['issue_failure_note'] = 'FAILED_OR_UNCERTAIN'
-            except Exception as exc:
+                    if retry:
+                        note = RATE_MARKER+'\nLimite de débit HTTP 429. Nouvelle tentative automatique après '+str(cfg['backoff_seconds'])+' secondes.'
+                    try:
+                        api.request(p+'/issues/'+str(iid)+'/notes',{'body':note})
+                    except Exception:
+                        report['issue_failure_note'] = 'FAILED_OR_UNCERTAIN'
+            except Exception:
                 report['issue_failure_feedback'] = 'FAILED_OR_UNCERTAIN'
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,

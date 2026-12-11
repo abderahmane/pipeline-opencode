@@ -4,16 +4,17 @@ Use the installed CLI as an API client; the agent image needs no extra runtime.
 The controller receives only a bounded final assistant response from that session.
 """
 from __future__ import annotations
+
 import json
-import shlex
 import secrets
+import shlex
 
 RESULT = '/tmp/r1221-command-messages.json'
 
 
 def launcher(prompt: str, agent: str, model: str, command: str) -> str:
     provider, _, identifier = model.partition('/')
-    def arg(value):
+    def arg(value: dict[str, object]) -> str:
         return shlex.quote(json.dumps(value, ensure_ascii=False))
     return r'''(
 set -eu

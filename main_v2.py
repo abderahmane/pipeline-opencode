@@ -15,6 +15,7 @@ def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha:
     if not authorize_synthetic or type(native_ecc_hooks) is not bool:
         raise ValueError('synthetic-authorization-required')
     os.environ['OPENCODE_RUNTIME'] = 'v2'
+    from opencode_pipeline.git_ops import CmdResult
     from opencode_pipeline.v2_docker import Docker, bounded, host_env
     from opencode_pipeline.v2_image_lock import load_lock
     from opencode_pipeline.v2_pipeline_bridge import V1FallbackForbidden, drive
@@ -57,7 +58,7 @@ def pilot(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha:
     git('commit', '-m', 'synthetic baseline')
     before = git('rev-parse', 'HEAD').decode().strip()
 
-    def tests(repo: Path = worktree, repo_type: str | None = None, timeout: int = 60):
+    def tests(repo: Path = worktree, repo_type: str | None = None, timeout: int = 60) -> CmdResult:
         rid = secrets.token_hex(12)
         with RunJournal(out / rid, rid) as journal:
             return run_tests_v2(repo, 'r10-synthetic', timeout, docker=docker, images=lock['images'],

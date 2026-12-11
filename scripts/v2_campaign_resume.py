@@ -12,7 +12,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from benchmarks.qualification_readiness import content_manifest
 
@@ -122,7 +122,7 @@ class Checkpoints:
                 or data.get('files') != inventory(attempt) or not isinstance(data.get('result'), dict)
                 or data['result'].get('status') not in STATUSES):
             raise ValueError('checkpoint-invalid')
-        return data['result']
+        return cast(dict[str, Any], data['result'])
 
     def select(self, label: str) -> tuple[dict[str, Any] | None, Path | None]:
         attempts = self.attempts(label)

@@ -7,7 +7,7 @@ import pytest
 
 from opencode_pipeline import v2_direct_provider as dp
 from opencode_pipeline.v2_docker import DockerError
-from opencode_pipeline.v2_real_runtime import direct_proxy, RealGatewayRun
+from opencode_pipeline.v2_real_runtime import RealGatewayRun, direct_proxy
 from scripts import v2_real_gateway
 
 IMAGE = 'sha256:' + 'a' * 64
@@ -132,13 +132,20 @@ def test_direct_network_fail_closed(failure):
     d = FakeDocker()
     inside = d.rows[('network', 'inspect', 'inside')]
     proxy = d.rows[('inspect', dp.PROXY_NAME)]
-    if failure == 'external': inside['Internal'] = False
-    if failure == 'ipv6': inside['EnableIPv6'] = True
-    if failure == 'extra': inside['Containers']['other'] = {}
-    if failure == 'image': proxy['Image'] = 'wrong'
-    if failure == 'ports': proxy['HostConfig']['PortBindings'] = {'3128/tcp': [{}]}
-    if failure == 'wrong_ip': proxy['NetworkSettings']['Networks']['inside']['IPAddress'] = '10.214.0.11'
-    if failure == 'extra_egress': d.rows[('network', 'inspect', 'outside')]['Containers']['other'] = {}
+    if failure == 'external':
+        inside['Internal'] = False
+    if failure == 'ipv6':
+        inside['EnableIPv6'] = True
+    if failure == 'extra':
+        inside['Containers']['other'] = {}
+    if failure == 'image':
+        proxy['Image'] = 'wrong'
+    if failure == 'ports':
+        proxy['HostConfig']['PortBindings'] = {'3128/tcp': [{}]}
+    if failure == 'wrong_ip':
+        proxy['NetworkSettings']['Networks']['inside']['IPAddress'] = '10.214.0.11'
+    if failure == 'extra_egress':
+        d.rows[('network', 'inspect', 'outside')]['Containers']['other'] = {}
     with pytest.raises(DockerError, match='real-direct'):
         direct_proxy(d, 'inside', IMAGE)
 

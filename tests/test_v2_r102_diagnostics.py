@@ -89,6 +89,7 @@ def test_changed_source_invalidates_cell_cache(tmp_path, monkeypatch):
 
 def test_failed_agent_stream_captured_before_removal():
     from threading import Event
+
     from opencode_pipeline.v2_direct_sessions import agent_snapshot
 
     release = Event()
@@ -119,16 +120,20 @@ def test_failed_agent_stream_captured_before_removal():
 
 
 def test_catalog_and_inference_http_diagnostics_are_distinct(tmp_path):
-    from opencode_pipeline.v2_failure_detail import CatalogHTTPError, gateway_rows_diagnostic, safe_diagnostics
     from opencode_pipeline.v2_budget import Budget, Limits, Routes
+    from opencode_pipeline.v2_failure_detail import (
+        CatalogHTTPError,
+        gateway_rows_diagnostic,
+        safe_diagnostics,
+    )
     from opencode_pipeline.v2_gateway import Gateway
     from opencode_pipeline.v2_ledger import Ledger
-    from tests.test_v2_gateway import request, Response, TOKEN
+    from tests.test_v2_gateway import TOKEN, Response, request
     for n, refusal in enumerate((CatalogHTTPError(403), Response(429), ValueError('untrusted private-api-secret'))):
         run = f'case{n}'
         ledger = Ledger(tmp_path/f'{run}-ledger', run, 'tdd')
         budget = Budget(tmp_path/f'{run}-budget', run, Limits(2, 60, 1))
-        def post(*args):
+        def post(*args, refusal=refusal):
             if isinstance(refusal, Exception):
                 raise refusal
             return refusal, lambda: None

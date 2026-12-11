@@ -1,7 +1,10 @@
 import hashlib
 import json
+
 import pytest
-from opencode_pipeline import v2_tdd as tdd, v2_phase_services as svc
+
+from opencode_pipeline import v2_phase_services as svc
+from opencode_pipeline import v2_tdd as tdd
 from opencode_pipeline.v2_live_evidence import generation_evidence
 from scripts import v2_actions as actions
 
@@ -47,7 +50,10 @@ def test_medium_review_pass_is_advisory_without_scope(tmp_path,monkeypatch):
 
 
 def test_native_hook_evidence_does_not_invent_proof(tmp_path):
-    folder=tmp_path/('a'*24);folder.mkdir();candidate=folder/'candidate.tar';candidate.write_bytes(b'archive')
+    folder=tmp_path/('a'*24)
+    folder.mkdir()
+    candidate=folder/'candidate.tar'
+    candidate.write_bytes(b'archive')
     row=generation_evidence(candidate,tmp_path,'development',1,'opencode/big-pickle',True)
     assert row['hooks']=='UNAVAILABLE'
     proof={'export_sha256':hashlib.sha256(b'archive').hexdigest(),'provider_transport':'native-opencode','session':{'http':{'requests':3,'successful':3}},'ecc_native_hooks':{'status':'OBSERVED','calls':{'edit':2,'write':1},'events_sha256':'a'*64,'source_sha256':'b'*64}}

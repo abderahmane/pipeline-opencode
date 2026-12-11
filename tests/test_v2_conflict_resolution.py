@@ -3,13 +3,15 @@ import subprocess
 
 import pytest
 
-from opencode_pipeline import v2_resume as resume, v2_real_git as real
+from opencode_pipeline import v2_real_git as real
+from opencode_pipeline import v2_resume as resume
 from tests.test_v2_p0_p1_completion import commit, diverged
 
 
 def resolution(tmp_path, *, extra=False, markers=False, stale=False, protected=False):
     if protected:
-        repo = tmp_path/'git'; repo.mkdir()
+        repo = tmp_path/'git'
+        repo.mkdir()
         real.git(repo, 'init', '-b', 'main')
         commit(repo, 'test_app.py', 'value = 1\n')
         real.git(repo, 'checkout', '-b', 'feature')

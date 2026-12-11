@@ -1,7 +1,11 @@
 """Regression for LIVE #157: scoped review, process evidence and safe diagnostics."""
 import json
+
 import pytest
-from opencode_pipeline import v2_review_policy as policy, v2_phase_services as svc, acceptance
+
+from opencode_pipeline import acceptance
+from opencode_pipeline import v2_phase_services as svc
+from opencode_pipeline import v2_review_policy as policy
 from opencode_pipeline.v2_new_files import archive_entries
 from opencode_pipeline.v2_output_guard import Entry
 from tests.test_v2_live_anomalies import service
@@ -62,7 +66,8 @@ def test_medium_scoped_fix_then_residual_advice_is_not_blocking(tmp_path,monkeyp
     s=service(tmp_path)
     base,green=snapshots()
     (tmp_path/'baseline.tar').write_bytes(archive(base))
-    revised=tmp_path/'candidate.tar';revised.write_bytes(archive(green|{'test/extra.test.js':'extra\n'}))
+    revised=tmp_path/'candidate.tar'
+    revised.write_bytes(archive(green|{'test/extra.test.js':'extra\n'}))
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'diff')
     monkeypatch.setattr(s,'call_row',lambda *a,**k:{'kind':'review','status':'COMPLETED','text':'[MEDIUM] [IN_SCOPE] [ADVISORY] src/app.js:3\nAdd supplementary test\nVERDICT: PASS'})
     result=s.after_tests(tmp_path,archive(green),{},lambda *a:revised)
@@ -74,8 +79,10 @@ def test_medium_scoped_fix_then_residual_advice_is_not_blocking(tmp_path,monkeyp
 @pytest.mark.parametrize('blocking',[False,True])
 def test_scope_expansion_is_refused_without_publishing_bad_candidate(tmp_path,monkeypatch,blocking):
     s=service(tmp_path)
-    base,green=snapshots();(tmp_path/'baseline.tar').write_bytes(archive(base))
-    revised=tmp_path/'candidate.tar';revised.write_bytes(archive(green|{'src/app.js':green['src/app.js'].replace('patch() { return 404','patch() { return 400')}))
+    base,green=snapshots()
+    (tmp_path/'baseline.tar').write_bytes(archive(base))
+    revised=tmp_path/'candidate.tar'
+    revised.write_bytes(archive(green|{'src/app.js':green['src/app.js'].replace('patch() { return 404','patch() { return 400')}))
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'diff')
     finding='[HIGH] [IN_SCOPE] [BLOCKING] src/app.js:3\nVERDICT: FAIL' if blocking else '[MEDIUM] [IN_SCOPE] [ADVISORY] src/app.js:3\nVERDICT: PASS'
     monkeypatch.setattr(s,'call_row',lambda *a,**k:{'kind':'review','status':'COMPLETED','text':finding})
@@ -149,8 +156,8 @@ def test_missing_enabled_agentshield_blocks(tmp_path,monkeypatch):
 
 
 def test_report_long_lines_are_split_without_losing_tail(tmp_path,monkeypatch,capsys):
-    from scripts import v2_actions
     from opencode_pipeline import v2_test_sandbox
+    from scripts import v2_actions
     monkeypatch.setattr(v2_test_sandbox,'scan_output',lambda *a,**k:None)
     text='x'*3500+'FINAL_TAIL'
     v2_actions.operation_reports({'review_reports':[{'kind':'review','status':'COMPLETED','text':text}]},tmp_path,tmp_path/'scanner',())

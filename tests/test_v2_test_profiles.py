@@ -1,7 +1,5 @@
 """Test profile selection and confinement wiring, no Docker/network."""
 import json
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -101,8 +99,10 @@ def test_notification_never_sends_task_or_secret(monkeypatch):
     monkeypatch.setattr(notify.os, 'environ', env)
     calls = []
     class Client:
-        def __init__(self, *a, **kw): pass
-        def send_message(self, chat_id, text, **kw): calls.append(text)
+        def __init__(self, *a, **kw):
+            pass
+        def send_message(self, chat_id, text, **kw):
+            calls.append(text)
     monkeypatch.setattr(notify, 'TelegramClient', Client)
     monkeypatch.setattr(notify, 'NotificationFanout', Client)
     assert notify.main() == 0
@@ -116,7 +116,8 @@ def test_docs_cannot_edit_code():
 
 
 def test_unittest_new_file_must_be_discovered(tmp_path):
-    import subprocess, sys
+    import subprocess
+    import sys
     tests = tmp_path / 'tests'
     tests.mkdir()
     (tests/'test_original.py').write_text('import unittest\nclass Original(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n')
@@ -127,3 +128,18 @@ def test_unittest_new_file_must_be_discovered(tmp_path):
     assert subprocess.run(args, capture_output=True).returncode == 125
     added.write_text('import unittest\nclass New(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n')
     assert subprocess.run(args, capture_output=True).returncode == 0
+
+
+@pytest.mark.parametrize('timeout, valid', [(1, True), (300, True), (0, False),
+                                           (301, False), (True, False), (1.5, False)])
+def test_timeout_boundary(timeout, valid):
+    assert sandbox.valid_test_timeout(timeout) is valid
+
+
+@pytest.mark.parametrize('timeout', [0, 301, 480, True])
+def test_sandbox_refuses_timeout_before_io(tmp_path, monkeypatch, timeout):
+    monkeypatch.setattr(sandbox, 'pack_tree', lambda *a, **kw: pytest.fail('unexpected filesystem access'))
+    result = sandbox.run_tests_v2(tmp_path/'absent', 'node', timeout, docker=object(),
+                                  images={}, seccomp=tmp_path/'seccomp', scanner=tmp_path/'scanner',
+                                  scanner_sha='a'*64, journal=None)
+    assert result.exit_code == 125 and result.stderr == 'invalid-test-timeout'

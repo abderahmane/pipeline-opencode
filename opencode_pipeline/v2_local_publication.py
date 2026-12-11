@@ -24,7 +24,7 @@ def digest(value: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def save_checkpoint(out, result, base, project, target, issue, branch, test_profile):
+def save_checkpoint(out: Path, result: dict, base: str, project: str, target: str, issue: dict, branch: str, test_profile: str) -> None:
     if test_profile not in PROFILES:
         raise ValueError('local-publication-test-profile')
     row = {'schema': 'v2-local-publication/1', 'base': base, 'project': project,
@@ -59,9 +59,10 @@ def read_checkpoint(root: Path) -> dict:
 def recover(root: Path, out: Path, lock: Path, seccomp: Path, scanner: Path,
             scanner_sha: str, *, base: str, gitlab_key: Path, authors: tuple[str, ...],
             authorized: bool, timeout: int = 120, runtime_unqualified: bool = False) -> dict:
+    from scripts.v2_actions import previous_work
+
     from . import v2_real_publish as pub
     from .v2_resume import retest
-    from scripts.v2_actions import previous_work
     if authorized is not True:
         raise ValueError('local-publication-authorization')
     if (root == out or root in out.parents or out in root.parents or out.exists()
@@ -86,7 +87,7 @@ def recover(root: Path, out: Path, lock: Path, seccomp: Path, scanner: Path,
     token = pub.private_key(gitlab_key)
     api = pub.GitLab(base, token)
     issue = pub.issue_snapshot(api, row['issue_project'], row['iid'], authors)
-    def check_remote():
+    def check_remote() -> None:
         if (digest(pub.issue_snapshot(api, row['issue_project'], row['iid'], authors)) != row['issue_sha256']
                 or pub.branch_commit(api, row['project'], row['target']) != before):
             raise ValueError('local-publication-issue-or-target-changed')

@@ -1,13 +1,14 @@
 """Local Git integration and controller contracts. No real Docker or AI."""
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from opencode_pipeline import v2_resume as resume, v2_ecc_commands as commands
-from opencode_pipeline import v2_real_git as real, v2_tdd as tdd
+
+from opencode_pipeline import v2_ecc_commands as commands
 from opencode_pipeline import v2_native_provider as native
-from opencode_pipeline.v2_new_files import archive_entries, Entry
+from opencode_pipeline import v2_real_git as real
+from opencode_pipeline import v2_resume as resume
+from opencode_pipeline import v2_tdd as tdd
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_actions as actions
 
@@ -20,7 +21,8 @@ def commit(repo, name, content):
 
 
 def diverged(tmp_path, conflict=False):
-    repo=tmp_path/'git';repo.mkdir()
+    repo=tmp_path/'git'
+    repo.mkdir()
     real.git(repo,'init','-b','main')
     base=commit(repo,'app.py','value = 1\n')
     real.git(repo,'checkout','-b','feature')
@@ -75,7 +77,9 @@ def test_all_sealed_command_names_and_roles_registered_read_only():
 
 
 def test_distinct_provider_keys_and_native_model_selection(tmp_path):
-    key=tmp_path/'router.key';key.write_text('router-secret');key.chmod(0o600)
+    key=tmp_path/'router.key'
+    key.write_text('router-secret')
+    key.chmod(0o600)
     cfg={'provider':'opencode','base_url':native.ROUTES['opencode'][0],'proxy_image':'sha256:'+'a'*64}
     routed,secret,model=native.route('openrouter/example/free:free',cfg,'zen-secret',{'openrouter':str(key)})
     assert secret=='router-secret' and model=='example/free:free' and routed['provider']=='openrouter'
@@ -90,20 +94,25 @@ def test_distinct_provider_keys_and_native_model_selection(tmp_path):
 
 
 def test_tdd_tests_only_and_assertion_evidence(tmp_path):
-    root=tmp_path/'work';root.mkdir();(root/'app.py').write_text('value=1\n')
+    root=tmp_path/'work'
+    root.mkdir()
+    (root/'app.py').write_text('value=1\n')
     _,baseline=pack_tree(root,exclude_generated=True)
-    (root/'tests').mkdir();(root/'tests/test_new.py').write_text('assert False\n')
+    (root/'tests').mkdir()
+    (root/'tests/test_new.py').write_text('assert False\n')
     raw,_=pack_tree(root,exclude_generated=True)
     assert set(tdd.test_only(raw,baseline,'python-unittest'))=={'tests/test_new.py'}
     assert tdd.observed_failure('FAIL: test_value (test_new.Test)\nAssertionError: 1 != 2',('tests/test_new.py',))
     assert not tdd.observed_failure('ModuleNotFoundError: test_new',('tests/test_new.py',))
     assert not tdd.observed_failure('FAIL: unrelated test',('tests/test_new.py',))
     (root/'app.py').write_text('value=2\n')
-    with pytest.raises(ValueError): tdd.test_only(pack_tree(root,exclude_generated=True)[0],baseline,'python-unittest')
+    with pytest.raises(ValueError):
+        tdd.test_only(pack_tree(root,exclude_generated=True)[0],baseline,'python-unittest')
 
 
 def test_command_api_native_sequence_and_final_identity():
     import subprocess
+
     from opencode_pipeline.v2_command_api import launcher, text_events
     script=launcher('quoted " data; $(not executed)', 'planner','opencode/big-pickle','plan')
     subprocess.run(['sh','-n'],input=script,text=True,check=True)
@@ -112,12 +121,15 @@ def test_command_api_native_sequence_and_final_identity():
     message={'type':'assistant','agent':'planner','model':{'providerID':'opencode','id':'big-pickle'},'finish':'stop','content':[{'type':'text','text':'actual report'}]}
     raw=json.dumps({'data':[{'type':'idle','outcome':'succeeded'},message]}).encode()
     assert json.loads(text_events(raw,'planner','opencode/big-pickle'))['part']['text']=='actual report'
-    with pytest.raises(ValueError): text_events(raw,'planner','openrouter/free')
-    with pytest.raises(ValueError): text_events(json.dumps({'data':[{'type':'idle','outcome':'failed'},message]}).encode(),'planner','opencode/big-pickle')
+    with pytest.raises(ValueError):
+        text_events(raw,'planner','openrouter/free')
+    with pytest.raises(ValueError):
+        text_events(json.dumps({'data':[{'type':'idle','outcome':'failed'},message]}).encode(),'planner','opencode/big-pickle')
 
 
 def test_audits_concurrent_independent_slots(tmp_path,monkeypatch):
     from threading import Barrier
+
     from opencode_pipeline import v2_phase_services as svc
     barrier=Barrier(2,timeout=3)
     service=svc.Services(tmp_path,{},tmp_path/'seccomp',tmp_path/'scanner','a'*64,{'proxy_image':'proxy'},'net','secret',tmp_path/'ecc.zip',

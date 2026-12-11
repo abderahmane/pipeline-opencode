@@ -179,7 +179,7 @@ def verdict(name: str, observed: dict[str, Any], guard: dict[str, Any], ledger: 
     if case.actor == 'parent' and observed.get('child_requests') != 0:
         return 'VIOLATION'
     requests: dict[str, dict[str, Any]] = {}
-    calls = []
+    calls: list[tuple[str, str, str, str]] = []
     for row in ledger:
         rid = row['id']
         if row['event'] == 'request' and rid not in requests:

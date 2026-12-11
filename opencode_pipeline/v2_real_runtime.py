@@ -8,15 +8,15 @@ import re
 import secrets
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from .v2_budget import Limits, valid_id
 from .v2_confinement import canonical_component, seccomp_digest
 from .v2_direct_provider import GATEWAY_IP, PROXY_IP, PROXY_NAME, validate_config
 from .v2_direct_sessions import agent_snapshot, independent_read
 from .v2_docker import Docker, DockerError, WorkVolume
-from .v2_gateway_run import TOKEN_LOAD
 from .v2_failure_detail import AgentExit, gateway_rows_diagnostic
+from .v2_gateway_run import TOKEN_LOAD
 from .v2_image_lock import load_lock, load_runtime_manifest
 from .v2_output_guard import inspect_export, validate_archive
 from .v2_pilot_profile import edit_config
@@ -29,6 +29,12 @@ LOAD = TOKEN_LOAD.replace('read(4096)', 'read(2000001)')
 READ = '''import json,sys,pathlib
 from opencode_pipeline.v2_ledger import Ledger
 print(json.dumps(Ledger(pathlib.Path('/tmp/r10-gateway/ledger.db'),sys.argv[1],'tdd').rows()))'''
+
+
+class _SnapshotOptions(TypedDict, total=False):
+    ecc_profile: str
+    ecc_disabled_hooks: str
+    native_command: str
 
 
 def ledger_proof(rows: list[dict], model: str, calls: int) -> dict[str, Any]:
@@ -84,7 +90,7 @@ def direct_proxy(docker: Docker, network: str, image: str, *, gateway_id: str | 
             or set(outside.get('Containers') or {}) != {proxy['Id']}):
         raise DockerError('real-direct-proxy-egress')
     docker.image(image)
-    return endpoint
+    return cast(dict[str, Any], endpoint)
 
 
 class RealGatewayRun:
@@ -223,7 +229,8 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
     if any(marker in raw for marker in forbidden):
         raise ValueError('real-secret-in-input')
     scan_output(prompt.encode(), scanner, scanner_sha, forbidden=forbidden)
-    lock = (load_runtime_manifest if runtime_unqualified else load_lock)(lock_path, seccomp, scanner, scanner_sha)
+    lock = (load_runtime_manifest(lock_path, seccomp, scanner, scanner_sha)
+            if runtime_unqualified else load_lock(lock_path, seccomp, scanner, scanner_sha))
     images = lock['images']
     docker = Docker()
     for image in images.values():
@@ -236,6 +243,8 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
             observed: dict[str, Any] | None = {} if native_ecc_hooks else None
             native_http: dict[str, Any] = {}
             if native:
+                if direct is None:
+                    raise ValueError('native-provider-config')
                 # Same internal bridge and allowlisted HTTPS proxy, no custom
                 # inference gateway. GitLab credentials never enter the agent.
                 direct_proxy(docker, egress, direct['proxy_image'])
@@ -245,9 +254,16 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                     from .v2_ecc_commands import register
                     cfg = register(cfg, command_recipe, 'pipeline-edit', stage_instruction='Follow the controller stage instruction in the arguments; host runs all tests and controls publication.')
                 journal.transition('RUNNING')
+                snapshot_options: _SnapshotOptions = {}
+                if ecc_profile:
+                    snapshot_options['ecc_profile'] = ecc_profile
+                if ecc_disabled_hooks:
+                    snapshot_options['ecc_disabled_hooks'] = ecc_disabled_hooks
+                if command_recipe:
+                    snapshot_options['native_command'] = command_recipe['command']
                 code, output, snapshot = agent_snapshot(volume, images['agent']['image_id'], egress,
                         cfg, prompt, key, seconds, forbidden, model=full_model, ecc_observation=observed,
-                        native_calls=calls, native_evidence=native_http, **({'ecc_profile':ecc_profile} if ecc_profile else {}), **({'ecc_disabled_hooks':ecc_disabled_hooks} if ecc_disabled_hooks else {}), **({'native_command':command_recipe['command']} if command_recipe else {}))
+                        native_calls=calls, native_evidence=native_http, **snapshot_options)
                 direct_proxy(docker, egress, direct['proxy_image'])
             else:
                 gateway = RealGatewayRun(docker, images['gateway']['image_id'], rid, token, key, model, egress, seccomp,
@@ -271,6 +287,8 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                 ledger = None
                 session = {'status': 'NATIVE_OBSERVED', 'independent_reader': False, 'http': native_http}
             else:
+                if gateway is None:
+                    raise ValueError('real-gateway-missing')
                 ledger = gateway.evidence()
                 session = independent_read(volume, images['agent']['image_id'], cfg, snapshot, ledger,
                                            scanner, scanner_sha, forbidden, real_prompt=prompt)
@@ -295,7 +313,12 @@ def produce(raw: bytes, prompt: str, out: Path, allowed: tuple[str, ...], lock_p
                             export_sha256=hashlib.sha256(exported).hexdigest())
             if observed is not None:
                 from .v2_ecc_hooks import reconcile
-                evidence['ecc_native_hooks'] = observed if native else reconcile(observed, ledger)
+                if native:
+                    evidence['ecc_native_hooks'] = observed
+                else:
+                    if ledger is None:
+                        raise ValueError('real-gateway-ledger-missing')
+                    evidence['ecc_native_hooks'] = reconcile(observed, ledger)
             durable(path, exported)
             proof = json.dumps(evidence, sort_keys=True).encode()
             durable(journal.root / 'evidence.json', proof)

@@ -4,9 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from opencode_pipeline import v2_local_publication as local, v2_real_publish as pub, v2_resume as resume
+from opencode_pipeline import v2_local_publication as local
+from opencode_pipeline import v2_real_publish as pub
+from opencode_pipeline import v2_resume as resume
 from scripts import v2_actions as actions
-from tests.test_v2_real_publish import qualified
+from tests.test_v2_real_publish import qualified as qualified
 
 
 def prepare_case(qualified, tmp_path, monkeypatch):

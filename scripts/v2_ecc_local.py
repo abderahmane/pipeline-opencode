@@ -37,8 +37,12 @@ from opencode_pipeline.v2_real_git import (
 )
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_test_sandbox import scan_output
-from scripts.ecc_v2_port.ollama_compat import settings as generation_settings
-from scripts.v2_ecc_joint_mac import COMMANDS, IMAGE
+from scripts import v2_ecc_joint_mac
+from scripts.ecc_v2_port import ollama_compat
+
+COMMANDS = v2_ecc_joint_mac.COMMANDS
+IMAGE = v2_ecc_joint_mac.IMAGE
+generation_settings = ollama_compat.settings
 
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit per-attempt ceiling for slow local CPU inference.
@@ -224,8 +228,8 @@ def producer(raw: bytes, task: str, diagnostics: str, out: Path, allowed: tuple[
         (package / '__init__.py').touch()
         for file in ('v2_output_guard.py', 'v2_worktree_guard.py', 'v2_confinement.py'):
             shutil.copyfile(ROOT / 'opencode_pipeline' / file, package / file)
-        for file in context.rglob('*'):
-            file.chmod(0o755 if file.is_dir() else 0o444)
+        for entry in context.rglob('*'):
+            entry.chmod(0o755 if entry.is_dir() else 0o444)
         try:
             docker.command('create', '--name', name, '--pull', 'never', '--network', network,
                 '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',

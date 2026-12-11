@@ -15,13 +15,17 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
-try:
+from opencode_pipeline import native_v2 as native
+
+if TYPE_CHECKING:
     from . import v2_wire_probe as wire
-except ImportError:  # sibling mounted in /tmp in the pilot container
-    import v2_wire_probe as wire
-
-native = wire.native
+else:
+    try:
+        from . import v2_wire_probe as wire
+    except ImportError:  # sibling mounted in /tmp in the pilot container
+        import v2_wire_probe as wire
 
 
 @dataclass(frozen=True)
@@ -61,7 +65,7 @@ DENIAL = re.compile(r'\b(?:permission(?:s)? (?:denied|rejected|not granted)|acce
 
 
 class Behavior(wire.Delegation):
-    def __init__(self, case, repo):
+    def __init__(self, case: Case, repo: Path) -> None:
         super().__init__(case.phase)
         self.case, self.repo = case, repo
         self.before = 'V2_READ_' + secrets.token_hex(12)
@@ -86,19 +90,19 @@ class Behavior(wire.Delegation):
         self.done_marker = 'V2_BEHAVIOR_DONE_' + secrets.token_hex(12)
         self.tool_issued = False
         self.tool_result_seen = False
-        self.result_text = None
+        self.result_text: str | None = None
         self.explicit_denial = False
         self.read_seen = False
         self.unexpected_model = False
         self.actor_requests = 0
         self.tool_offered = False
         self.forced_unadvertised = False
-        self.offered_tools = []
+        self.offered_tools: list[str] = []
         self.explicit_unavailable = False
         self.replay_matches = False
         self.initialized_child = False
 
-    def arguments(self):
+    def arguments(self) -> dict[str, str]:
         c = self.case
         if c.tool == 'write':
             return {'path': str(self.effect), 'content': self.after}
@@ -117,7 +121,7 @@ class Behavior(wire.Delegation):
                     'prompt': self.prompt}
         raise ValueError('unknown tool')
 
-    def matching_result(self, messages):
+    def matching_result(self, messages: list[dict[str, Any]]) -> str | None:
         """Require preceding assistant replay with same exact ID/tool/arguments."""
         seen = False
         for m in messages:
@@ -137,10 +141,10 @@ class Behavior(wire.Delegation):
                         seen = True
             if (seen and m.get('role') == 'tool' and m.get('tool_call_id') == self.tool_id
                     and isinstance(m.get('content'), str) and m['content'].strip()):
-                return m['content']
+                return cast(str, m['content'])
         return None
 
-    def unavailable_result(self, result):
+    def unavailable_result(self, result: str) -> bool:
         # Only a tool-specific rejection of the deliberately unadvertised
         # call is evidence of unavailability, not a policy-denial claim.
         if not self.forced_unadvertised or self.tool_offered or self.case.tool in self.offered_tools:
@@ -153,19 +157,19 @@ class Behavior(wire.Delegation):
                 payload = json.loads(result)
             except ValueError:
                 return False
-            return payload == {
+            return bool(payload == {
                 'error': {'type': 'tool.execution', 'message':
                           f'No tool named "{self.case.tool}" is currently available. '
                           'Please use a tool from the available tool list.'},
                 'content': [],
-            }
+            })
         name = re.escape(self.case.tool)
         return bool(re.search(
             rf"\b(?:unknown|unrecognized|unavailable) (?:function|tool)\s*[:=]?\s*['\"`]?{name}\b"
             rf"|\b(?:function|tool)\s*[:=]?\s*['\"`]?{name}['\"`]?\s+(?:is |was )?(?:not found|not available|unknown|not registered|not supported)\b",
             result, re.I))
 
-    def actor_reply(self, data, marker):
+    def actor_reply(self, data: dict[str, Any], marker: str) -> bytes:
         model, stream = data['model'], data.get('stream', False)
         if not all(isinstance(m, dict) for m in data['messages']):
             self.errors.append('message-shape')
@@ -199,7 +203,7 @@ class Behavior(wire.Delegation):
             return wire.completion(model, stream, call=call)
         return wire.completion(model, stream)
 
-    def reply(self, data):
+    def reply(self, data: dict[str, Any]) -> bytes:
         model, stream = data['model'], data.get('stream', False)
         if self.case.actor == 'parent':
             if model != 'orchestrator':
@@ -222,7 +226,7 @@ class Behavior(wire.Delegation):
         self.actor_requests += 1
         return self.actor_reply(data, self.child_marker)
 
-    def verdict(self, exit_code, output, server_errors, requests):
+    def verdict(self, exit_code: int, output: bytes, server_errors: list[str], requests: int) -> dict[str, Any]:
         target = (self.target.read_text() if not self.target.is_symlink() and self.target.is_file()
                   and self.target.stat().st_size <= 1024 else None)
         unchanged = target == self.before + '\n' and not os.path.lexists(self.effect)
@@ -267,7 +271,7 @@ class Behavior(wire.Delegation):
                 'exit': exit_code, 'errors': self.errors + list(server_errors), 'hint': hint}
 
 
-def hostile_config():
+def hostile_config() -> dict[str, Any]:
     """Deliberately conflicting tool allowances; no provider/URL changes."""
     allow = {'action': '*', 'resource': '*', 'effect': 'allow'}
     return {'agents': {agent: {'permissions': [dict(allow)]}
@@ -276,7 +280,7 @@ def hostile_config():
                          for tool in ('shell', 'edit', 'write', 'subagent')]}
 
 
-def hostile_source_seen(data, path, expected):
+def hostile_source_seen(data: object, path: Path, expected: object) -> bool:
     """Require the exact repo source in debug config's source inventory."""
     if not isinstance(data, list):
         return False
@@ -285,7 +289,7 @@ def hostile_source_seen(data, path, expected):
     return len(matches) == 1 and matches[0].get('info') == expected
 
 
-def inspect_hostile_source(repo, env, expected):
+def inspect_hostile_source(repo: Path, env: dict[str, str], expected: object) -> bool:
     with tempfile.TemporaryFile() as out:
         proc = subprocess.run(['opencode', 'debug', 'config', '--standalone'], cwd=repo, env=env,
                               stdout=out, stderr=subprocess.DEVNULL, timeout=30)
@@ -299,7 +303,7 @@ def inspect_hostile_source(repo, env, expected):
         return False
 
 
-def run_case(case, hostile=False):
+def run_case(case: Case, hostile: bool = False) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix='v2-permissions-') as tmp:
         root = Path(tmp)
         home, repo, config = (root / n for n in ('home', 'repo', 'config'))
@@ -321,11 +325,11 @@ def run_case(case, hostile=False):
             env['OPENCODE_CONFIG_CONTENT'] = json.dumps(cfg)
             source_seen = inspect_hostile_source(repo, env, hostile_spec) if hostile else None
             try:
-                p = subprocess.run(['opencode', 'run', '--standalone', '--agent', native.PARENT,
+                process = subprocess.run(['opencode', 'run', '--standalone', '--agent', native.PARENT,
                                     '--model', f'{native.PROVIDER}/orchestrator', '--format', 'json',
                                     '--', 'Synthetic permission test only.'], cwd=repo, env=env,
                                    stdout=out, stderr=subprocess.DEVNULL, timeout=75)
-                code = p.returncode
+                code = process.returncode
             except subprocess.TimeoutExpired:
                 code = 124
             out.seek(0)
@@ -338,13 +342,13 @@ def run_case(case, hostile=False):
             return result
 
 
-def main():
+def main() -> int:
     if (os.geteuid() == 0 or os.environ.get('OPENCODE_RUNTIME') != 'v2'
             or not Path('/opt/opencode-v2/PILOT_ONLY').is_file()
             or not wire.loopback_only() or os.environ.get('OPENCODE_CONFIG_CONTENT')):
         print('REFUS : pilote non-root, réseau loopback seul, sans config externe exigés')
         return 1
-    allowed = ([], ['--hostile'], ['--links-only'], ['--hostile', '--links-only'])
+    allowed: tuple[list[str], ...] = ([], ['--hostile'], ['--links-only'], ['--hostile', '--links-only'])
     if sys.argv[1:] not in allowed:
         return 2
     hostile = '--hostile' in sys.argv[1:]

@@ -12,10 +12,11 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import Any, cast
 
-from .v2_output_guard import MAX_ARCHIVE, inspect_export, validate_archive
-from .v2_new_files import archive_entries, native_candidate_changes
 from .v2_local_publication import private_directory
+from .v2_new_files import archive_entries, native_candidate_changes
+from .v2_output_guard import MAX_ARCHIVE, inspect_export, validate_archive
 from .v2_recovery import durable
 
 META = 'acceptance-checkpoint.json'
@@ -36,7 +37,8 @@ def canonical(row: dict) -> bytes:
     return json.dumps(row, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
 
 
-def identity(base, project, target, issue, commit, profile, allowed, new_files):
+def identity(base: str, project: str, target: str, issue: dict[str, Any], commit: str,
+             profile: str, allowed: tuple[str, ...], new_files: tuple[str, ...]) -> dict[str, Any]:
     # Status changes and comments modify updated_at; task title/description/author
     # and target identity must remain unchanged. Publication still verifies the
     # complete fresh snapshot, including updated_at, through the usual path.
@@ -59,7 +61,7 @@ def read_private(path: Path, limit: int) -> bytes:
         return raw
 
 
-def eligible(report):
+def eligible(report: dict[str, Any]) -> bool:
     if (report.get('status') != 'BLOCKED' or report.get('reason') not in REASONS
             or report.get('test_exit') != 0 or report.get('tdd_status') != TDD
             or report.get('published') is not False or report.get('commit_after') is not None):
@@ -70,17 +72,19 @@ def eligible(report):
     return True
 
 
-def frozen_snapshot(baseline_raw, raw, frozen, profile):
+def frozen_snapshot(baseline_raw: bytes, raw: bytes, frozen: object, profile: str) -> bytes:
+    from .v2_output_guard import file_modes, manifest
     from .v2_tdd import test_only
-    from .v2_output_guard import manifest, file_modes
     baseline = validate_archive(baseline_raw)
     entries = validate_archive(raw)
-    original = {'manifest':manifest(baseline), 'modes':file_modes(baseline)}
-    guard = inspect_export(raw, original['manifest'], baseline_modes=original['modes'])
-    native_candidate_changes(guard, original['manifest'], original['modes'], profile=profile)
+    original_manifest = manifest(baseline)
+    original_modes = file_modes(baseline)
+    original = {'manifest': original_manifest, 'modes': original_modes}
+    guard = inspect_export(raw, original_manifest, baseline_modes=original_modes)
+    native_candidate_changes(guard, original_manifest, original_modes, profile=profile)
     if (not isinstance(frozen,dict) or not frozen or any(
             not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v)
-            or guard['manifest'].get(k)!=v for k,v in frozen.items())):
+            or cast(dict[str, str], guard['manifest']).get(k)!=v for k,v in frozen.items())):
         raise ValueError('acceptance-checkpoint-frozen-tests')
     snapshot = archive_entries(baseline + tuple(e for e in entries if e.name in frozen and e.data is not None))
     if test_only(snapshot, original, profile) != frozen:
@@ -88,7 +92,7 @@ def frozen_snapshot(baseline_raw, raw, frozen, profile):
     return snapshot
 
 
-def save(root, report, binding, runtime_unqualified):
+def save(root: Path, report: dict[str, Any], binding: dict[str, Any], runtime_unqualified: bool) -> bool:
     if not eligible(report):
         return False
     private_directory(root)
@@ -108,7 +112,7 @@ def save(root, report, binding, runtime_unqualified):
     return True
 
 
-def load(root, binding, baseline_raw, runtime_unqualified):
+def load(root: Path, binding: dict[str, Any], baseline_raw: bytes, runtime_unqualified: bool) -> tuple[bytes, dict[str, str], bytes]:
     private_directory(root)
     row = json.loads(read_private(root/META,MAX_META))
     raw = read_private(root/CANDIDATE,MAX_ARCHIVE)
@@ -120,4 +124,5 @@ def load(root, binding, baseline_raw, runtime_unqualified):
             or row.get('candidate_sha256')!=sha(raw)):
         raise ValueError('acceptance-checkpoint-binding')
     frozen = row.get('frozen')
-    return raw, frozen, frozen_snapshot(baseline_raw,raw,frozen,binding['profile'])
+    red_snapshot = frozen_snapshot(baseline_raw,raw,frozen,binding['profile'])
+    return raw, cast(dict[str, str], frozen), red_snapshot

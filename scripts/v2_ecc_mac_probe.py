@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any, cast
 
 AGENT = 'sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5'
 BINARY_SHA = '9e0cb0e096666f955c3f72d1b517fd2cb5cca65c2876e1012492d955fc974a7b'
@@ -78,7 +79,7 @@ printf '\nObservations only; loading, hooks, tools and memory not qualified.\n'
 '''
 
 
-def run(args: list[str], **kwargs):
+def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     return subprocess.run(['docker', *args], check=True, **kwargs)
 
 
@@ -87,7 +88,7 @@ def image_id(ref: str) -> str:
     value = result.stdout.strip()
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', value):
         raise ValueError('Unexpected image identifier')
-    return value
+    return cast(str, value)
 
 
 def probe_args(image: str, name: str, mode: str, binary: Path | None) -> list[str]:

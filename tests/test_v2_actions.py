@@ -72,8 +72,10 @@ class FakeAPI:
     def __init__(self, *_):
         pass
     def request(self, path, **kwargs):
-        if path=='user': return {'username':'operator'}
-        if '/notes?' in path or '/resource_label_events?' in path: return []
+        if path=='user':
+            return {'username':'operator'}
+        if '/notes?' in path or '/resource_label_events?' in path:
+            return []
         if '/issues?' in path:
             return [ROW]
         if '/issues/' in path:
@@ -133,8 +135,8 @@ def test_previous_mr_blocks_replay():
 
 
 def test_live_invokes_real_ecc_cli_with_private_keys(monkeypatch, tmp_path):
-    from scripts.ecc_v2_port import real_guidance
     from scripts import v2_ecc_evidence
+    from scripts.ecc_v2_port import real_guidance
     dry_setup(monkeypatch)
     res = tmp_path / 'resources'
     res.mkdir()
@@ -143,7 +145,8 @@ def test_live_invokes_real_ecc_cli_with_private_keys(monkeypatch, tmp_path):
     issue_api = FeedbackAPI()
     class API(FakeAPI):
         def request(self,path,body=None,**kwargs):
-            if '/issues/' in path: return issue_api.request(path,body,**kwargs)
+            if '/issues/' in path:
+                return issue_api.request(path,body,**kwargs)
             return super().request(path,**kwargs)
     monkeypatch.setattr(a,'GitLab',API)
     provider = {'provider': 'opencode', 'base_url': 'https://opencode.ai/inference/openai/v1', 'proxy_image': 'sha256:' + 'a' * 64}
@@ -229,7 +232,8 @@ class FeedbackAPI(FakeAPI):
             self.row['description'] = 'changed'
     def request(self, path, body=None, **kwargs):
         if body is None:
-            if '/notes?' in path or '/resource_label_events?' in path: return []
+            if '/notes?' in path or '/resource_label_events?' in path:
+                return []
             return self.row.copy()
         self.calls.append((path, body, kwargs))
         if self.fail:
@@ -267,7 +271,8 @@ def test_issue_10_node_test_creation_no_manual_scope(monkeypatch, tmp_path):
                  'description': '## Prompt\nAjouter un test unitaire à une fonction pure existante.'}
     class API(FakeAPI):
         def request(self, path, **kwargs):
-            if '/notes?' in path or '/resource_label_events?' in path: return []
+            if '/notes?' in path or '/resource_label_events?' in path:
+                return []
             return row if '/issues/' in path else super().request(path, **kwargs)
     monkeypatch.setattr(a, 'GitLab', API)
     monkeypatch.setattr(a, 'clone_pinned', lambda *_: None)
@@ -337,8 +342,10 @@ def test_pagination_admits_more_than_one_hundred_issues():
     from urllib.parse import parse_qs, urlsplit
     class API:
         def request(self, path):
-            if path=='user': return {'username':'operator'}
-            if '/notes?' in path or '/resource_label_events?' in path: return []
+            if path=='user':
+                return {'username':'operator'}
+            if '/notes?' in path or '/resource_label_events?' in path:
+                return []
             page = int(parse_qs(urlsplit(path).query)['page'][0])
             return [ROW | {'iid': n} for n in (range(1,101) if page == 1 else (101,102))]
     assert a.eligible_issues(API(), a.settings(BASE)) == list(range(1,103))
@@ -376,7 +383,8 @@ def test_unstructured_issue_uses_body_for_automatic_new_path(monkeypatch, tmp_pa
     row = ROW | {'description': 'Create `src/helper.py`'}
     class API(FakeAPI):
         def request(self, path, **kwargs):
-            if '/notes?' in path or '/resource_label_events?' in path: return []
+            if '/notes?' in path or '/resource_label_events?' in path:
+                return []
             return row if '/issues/' in path else super().request(path, **kwargs)
     dry_setup(monkeypatch)
     monkeypatch.setattr(a, 'GitLab', API)
@@ -392,7 +400,8 @@ def test_automatic_issue_selects_oldest_admissible(monkeypatch, tmp_path, issue_
             if '/issues?' in path:
                 return [ROW | {'iid': 15}, ROW | {'iid': 7}, ROW | {'iid': 1, 'author': {'username': 'other'}},
                         ROW | {'iid': 2, 'labels': ['status::done', 'repo::app']}]
-            if '/notes?' in path or '/resource_label_events?' in path: return []
+            if '/notes?' in path or '/resource_label_events?' in path:
+                return []
             if '/issues/' in path:
                 assert path.endswith('/7')
                 return ROW | {'iid': 7}
@@ -490,7 +499,7 @@ def test_workflow_entrypoint_reads_existing_secret_without_inheriting_it(monkeyp
     ('true', False, True), ('false', True, False),
 ])
 def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path, feedback, publish, child_pass):
-    from scripts import v2_actions_prepare, v2_ecc_evidence, v2_actions_cache
+    from scripts import v2_actions_cache, v2_actions_prepare, v2_ecc_evidence
     from scripts.ecc_v2_port import real_guidance
     dry_setup(monkeypatch)
     issue_api = FeedbackAPI()
@@ -507,7 +516,8 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
     def prepare(resources, profile, provider_name, url, stage, **kw):
         assert kw['qualification'] is False
         resources.mkdir()
-        proxy = resources/'build-contexts/proxy'; proxy.mkdir(parents=True)
+        proxy = resources/'build-contexts/proxy'
+        proxy.mkdir(parents=True)
         (proxy/'allowlist.txt').write_text('opencode.ai\n')
         stage('runtime-resources-prepared')
         return {'lock': 'a'*64, 'qualification': 'NOT_PERFORMED'}
@@ -571,9 +581,9 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
 
 
 def test_reports_after_status_transition(monkeypatch, tmp_path):
+    from opencode_pipeline import v2_test_sandbox
     from scripts import v2_actions_prepare
     from scripts.ecc_v2_port import real_guidance
-    from opencode_pipeline import v2_test_sandbox
     dry_setup(monkeypatch)
     issue_api = FeedbackAPI()
     class API(FakeAPI):
@@ -585,7 +595,8 @@ def test_reports_after_status_transition(monkeypatch, tmp_path):
     provider = {'provider':'opencode','base_url':'https://opencode.ai/inference/openai/v1','proxy_image':'sha256:'+'a'*64}
     def prepare(resources, profile, provider_name, url, stage, **kw):
         resources.mkdir()
-        proxy = resources/'build-contexts/proxy'; proxy.mkdir(parents=True)
+        proxy = resources/'build-contexts/proxy'
+        proxy.mkdir(parents=True)
         (proxy/'allowlist.txt').write_text('opencode.ai\n')
         return {'lock':'a'*64,'qualification':'NOT_PERFORMED'}
     monkeypatch.setattr(v2_actions_prepare,'prepare',prepare)
@@ -595,7 +606,8 @@ def test_reports_after_status_transition(monkeypatch, tmp_path):
     monkeypatch.setattr(a,'command',lambda *args,**kw:'linux/x86_64/2' if kw.get('capture') else '')
     monkeypatch.setattr(v2_test_sandbox,'scan_output',lambda *a,**k:None)
     def execute(args,**kwargs):
-        if args[0]=='docker':return subprocess.CompletedProcess(args,0)
+        if args[0]=='docker':
+            return subprocess.CompletedProcess(args,0)
         assert json.loads(args[args.index('--review-options')+1])['review']
         result={'status':'PASS','published':True,'test_exit':0,
                 'publication':{'mr_url':'https://gitlab.com/example/app/-/merge_requests/1'},
@@ -612,3 +624,10 @@ def test_reports_after_status_transition(monkeypatch, tmp_path):
     assert 'actual tests' in issue_api.calls[3][1]['body']
     assert 'actual review' in issue_api.calls[4][1]['body']
     assert 'UNAVAILABLE' in issue_api.calls[5][1]['body']
+
+
+@pytest.mark.parametrize('timeout', ['0', '301', '480'])
+def test_live_invalid_test_timeout_rejected_before_forge(tmp_path, monkeypatch, timeout):
+    monkeypatch.setattr(a, 'GitLab', lambda *args: pytest.fail('unexpected forge access'))
+    with pytest.raises(ValueError, match='invalid-test-timeout'):
+        a.run(BASE | {'DRY_RUN_INPUT': 'false', 'V2_TEST_TIMEOUT': timeout}, tmp_path, {}, 'token', 'key')

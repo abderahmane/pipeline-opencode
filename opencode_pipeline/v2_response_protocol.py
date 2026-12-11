@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
+from typing import Any
 
 from . import acceptance
 
 MAX_RESPONSE = 128 * 1024
 
 
-def canonical_json(value):
+def canonical_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
-def unique_object(pairs):
-    result = {}
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError('duplicate-json-key')
@@ -22,11 +24,11 @@ def unique_object(pairs):
     return result
 
 
-def marker_pattern(marker):
+def marker_pattern(marker: str) -> re.Pattern[str]:
     return re.compile(r'(?im)^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?' + re.escape(marker) + r'(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?')
 
 
-def structured(text, marker):
+def structured(text: str, marker: str) -> dict[str, Any] | None:
     """One exact marker and JSON object, or an isolated JSON object.
 
     Markdown/fences and multiline JSON are formatting only. Duplicate keys,
@@ -65,7 +67,7 @@ def structured(text, marker):
     return value
 
 
-def explicit_negative(text):
+def explicit_negative(text: str) -> bool:
     """Recognize an explicit negative conclusion even under another label."""
     from .ecc import _parse_verdict
     return (_parse_verdict(text)=='FAIL' or bool(re.search(
@@ -73,7 +75,7 @@ def explicit_negative(text):
         r'(?:FAIL|REJECT(?:ED)?|BLOCK(?:ED)?|UNVERIFIABLE)\b',text)))
 
 
-def may_retry_format(text, marker):
+def may_retry_format(text: str, marker: str) -> bool:
     """Retry only absent contract, never reinterpret negative or conflicting output."""
     if not isinstance(text, str) or not text.strip() or len(text.encode()) > MAX_RESPONSE:
         return False
@@ -89,12 +91,12 @@ def may_retry_format(text, marker):
                          r'not\s+(?:met|approved|satisfied|verified)|waiting\s+for\s+confirmation|decision_required|operator\s+approval)\b', text)
 
 
-def acceptance_verdict(text, criteria):
+def acceptance_verdict(text: str, criteria: Sequence[acceptance.Criterion]) -> list[acceptance.Judgement] | None:
     data = structured(text, 'VERDICT_CRITERES')
     if not data or set(data) != {'criteres'} or not isinstance(data['criteres'], list):
         return None
     expected = {c.cid for c in criteria}
-    found = {}
+    found: dict[str, tuple[str, str]] = {}
     for item in data['criteres']:
         if not isinstance(item, dict) or set(item) != {'id','statut','preuve'}:
             return None
@@ -114,7 +116,7 @@ def acceptance_verdict(text, criteria):
     return [acceptance.Judgement(c, *found[c.cid]) for c in criteria]
 
 
-def plan_status(text):
+def plan_status(text: str) -> str:
     """Tolerate isolated Markdown wrappers, not an ambiguous go decision."""
     if not isinstance(text,str) or len(text.encode())>MAX_RESPONSE:
         return 'UNVERIFIABLE'

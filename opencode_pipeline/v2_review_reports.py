@@ -11,21 +11,21 @@ import json
 import re
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
-from .v2_docker import Docker, WorkVolume
-from .v2_direct_sessions import agent_snapshot
-from .v2_native_provider import config, selected
 from .v2_direct_provider import load_config
+from .v2_direct_sessions import agent_snapshot
+from .v2_docker import Docker, WorkVolume
+from .v2_failure_detail import failure_detail, safe_diagnostics
 from .v2_image_lock import load_runtime_manifest
+from .v2_native_provider import config, selected
+from .v2_output_guard import manifest, validate_archive
+from .v2_progress import ProgressCallback, emit
 from .v2_real_git import git
 from .v2_real_runtime import direct_proxy
 from .v2_run_state import RunJournal
-from .v2_test_sandbox import scan_output, failed
+from .v2_test_sandbox import failed, scan_output
 from .v2_worktree_guard import pack_tree
-from .v2_output_guard import validate_archive, manifest
-from .v2_progress import emit
-from .v2_failure_detail import failure_detail, safe_diagnostics
 
 TITLES = {'review_format_retry':'Relecture ECC — réponse non structurée', 'security_format_retry':'Sécurité ECC — réponse non structurée', 'scope_segment':'Périmètre — segment', 'scope_synthesis':'Périmètre — synthèse', 'scope_format_retry':'Périmètre — réponse non structurée', 'scope_review':'Contrôle différentiel du périmètre fonctionnel', 'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
@@ -33,6 +33,11 @@ TITLES = {'review_format_retry':'Relecture ECC — réponse non structurée', 's
           'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+
+
+class _ReviewSnapshotOptions(TypedDict, total=False):
+    parallel_slot: int
+    native_command: str
 
 
 def clean_text(text: str) -> str:
@@ -122,8 +127,13 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
             volume = WorkVolume(docker, journal, images['helper']['image_id'], seccomp, raw)
             journal.transition('RUNNING')
             evidence: dict[str, Any] = {}
+            snapshot_options: _ReviewSnapshotOptions = {}
+            if parallel_slot:
+                snapshot_options['parallel_slot'] = parallel_slot
+            if command:
+                snapshot_options['native_command'] = command
             code, output, _ = agent_snapshot(volume, images['agent']['image_id'], egress, cfg, prompt, key,
-                        seconds, forbidden, agent=role, model=model, role='auditor', native_calls=calls, native_evidence=evidence, **({'parallel_slot':parallel_slot} if parallel_slot else {}), **({'native_command':command} if command else {}))
+                        seconds, forbidden, agent=role, model=model, role='auditor', native_calls=calls, native_evidence=evidence, **snapshot_options)
             journal.transition('EXITED')
             if parallel_slot is None:
                 direct_proxy(docker, egress, direct['proxy_image'])
@@ -147,7 +157,13 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
 def shield_one(raw: bytes, repo: Path, out: Path, images: dict, seccomp: Path,
                scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], timeout: int) -> dict:
     from scripts.v2_ecc_local import LINUX_IMAGE
-    from .agentshield import parse_report, drop_lockfile_false_positives, _count, format_findings
+
+    from .agentshield import (
+        _count,
+        drop_lockfile_false_positives,
+        format_findings,
+        parse_report,
+    )
     docker = Docker()
     docker.image(LINUX_IMAGE)
     rid = secrets.token_hex(12)
@@ -187,10 +203,10 @@ def shield_one(raw: bytes, repo: Path, out: Path, images: dict, seccomp: Path,
 
 def reviews(source: Path, out: Path, result: dict, lock: Path, seccomp: Path, scanner: Path,
             scanner_sha: str, *, provider_config: Path | None, ecc_source: Path, model: str,
-            egress: str, key: str, gitlab_token: str, options: dict, progress=None) -> list[dict]:
+            egress: str, key: str, gitlab_token: str, options: dict, progress: ProgressCallback | None = None) -> list[dict]:
     """Review failures are advisory; never discard a tested candidate for them."""
     from scripts.ecc_v2_port.real_guidance import guidance
-    rows = []
+    rows: list[dict[str, Any]] = []
     forbidden = (key.encode(), gitlab_token.encode())
     for kind in ('review','security','shield'):
         if options.get(kind) is not True:
@@ -209,7 +225,10 @@ def reviews(source: Path, out: Path, result: dict, lock: Path, seccomp: Path, sc
                 direct = load_config(provider_config, source, out) if provider_config else None
                 chosen = options.get(kind+'_model') or model
                 if not selected(direct, runtime_unqualified=True) or not chosen.startswith('opencode/'):
-                    rows.append({'kind':kind,'status':'UNAVAILABLE','reason':'configured-review-provider-not-supported'}); continue
+                    rows.append({'kind':kind,'status':'UNAVAILABLE','reason':'configured-review-provider-not-supported'})
+                    continue
+                if direct is None:
+                    raise ValueError('native-provider-config')
                 recipe = guidance(ecc_source, AGENTS[kind][0])
                 diff = git(repo, 'diff', '--no-ext-diff', result['commit_before'], result['commit_after'], limit=8*1024**2)
                 # Include the exact diff up to the bounded prompt; the full

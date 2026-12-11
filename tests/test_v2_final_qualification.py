@@ -1,6 +1,5 @@
 """Verify the qualification controller's fail-closed reporting; no Docker/IA."""
 import json
-from pathlib import Path
 
 import pytest
 

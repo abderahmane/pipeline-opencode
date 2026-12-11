@@ -10,8 +10,11 @@ import http.client
 import ipaddress
 import json
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socket import socket
+from typing import Any
 
 DEFAULT_OUTPUT = 512
 DEFAULT_FREQUENCY = 0.8
@@ -23,7 +26,7 @@ MAX_LINE = 1024**2
 TOKEN = 'local-no-secret'
 
 
-def settings(mode='ollama', output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUENCY):
+def settings(mode: str = 'ollama', output: int = DEFAULT_OUTPUT, frequency: float = DEFAULT_FREQUENCY) -> dict[str, Any]:
     if (mode not in ('ollama', 'openai-compatible') or type(output) is not int
             or not 64 <= output <= 4096 or type(frequency) not in (int, float)
             or not 0 <= frequency <= 2):
@@ -31,7 +34,7 @@ def settings(mode='ollama', output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUENCY):
     return {'mode': mode, 'output': output, 'frequency': frequency}
 
 
-def rewrite(raw, model, output, frequency):
+def rewrite(raw: bytes, model: str, output: int, frequency: float) -> tuple[bytes, bool, int]:
     if len(raw) > MAX_REQUEST_BYTES:
         raise ValueError('provider-input-size')
     body = json.loads(raw)
@@ -58,13 +61,13 @@ def rewrite(raw, model, output, frequency):
 
 
 class Completion:
-    def __init__(self, cap):
+    def __init__(self, cap: int) -> None:
         self.cap = cap
         self.finished = False
         self.done = False
         self.usage_seen = False
 
-    def frame(self, obj):
+    def frame(self, obj: object) -> None:
         if not isinstance(obj, dict) or 'error' in obj:
             raise ValueError('provider-frame')
         choices = obj.get('choices')
@@ -92,7 +95,7 @@ class Completion:
                 raise ValueError('provider-context-exhausted')
             self.usage_seen = True
 
-    def line(self, line):
+    def line(self, line: bytes) -> None:
         line = line.strip()
         if not line or line.startswith(b':'):
             return
@@ -104,31 +107,31 @@ class Completion:
         else:
             self.frame(json.loads(data))
 
-    def verify(self, stream):
+    def verify(self, stream: bool) -> None:
         if not self.finished or not self.usage_seen or (stream and not self.done):
             raise ValueError('provider-incomplete-stream')
 
 
 class Witness:
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Condition()
         self.serial = threading.Lock()
         self.failed = False
         self.active = 0
         self.completed = 0
 
-    def begin(self):
+    def begin(self) -> None:
         with self.lock:
             self.active += 1
 
-    def end(self, ok, generation):
+    def end(self, ok: bool, generation: bool) -> None:
         with self.lock:
             self.active -= 1
             self.failed |= not ok
             self.completed += int(ok and generation)
             self.lock.notify_all()
 
-    def verify(self):
+    def verify(self) -> None:
         with self.lock:
             self.lock.wait_for(lambda: self.failed or not self.active, timeout=2)
             if self.failed or self.active or not self.completed:
@@ -140,11 +143,11 @@ class Server(ThreadingHTTPServer):
     block_on_close = False
     request_queue_size = 4
 
-    def __init__(self, address, handler):
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
         self.slots = threading.BoundedSemaphore(4)
         super().__init__(address, handler)
 
-    def process_request(self, request, client_address):
+    def process_request(self, request: socket | tuple[bytes, socket], client_address: Any) -> None:
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
@@ -154,19 +157,20 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
             raise
 
-    def process_request_thread(self, request, client_address):
+    def process_request_thread(self, request: socket | tuple[bytes, socket], client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
             self.slots.release()
 
-    def handle_error(self, request, client_address):
+    def handle_error(self, request: socket | tuple[bytes, socket], client_address: Any) -> None:
         # Never emit raw requests, paths or exception details.
         pass
 
 
 @contextmanager
-def proxy(address, port, model, output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUENCY, *, fixture=False):
+def proxy(address: str, port: int, model: str, output: int = DEFAULT_OUTPUT,
+          frequency: float = DEFAULT_FREQUENCY, *, fixture: bool = False) -> Iterator[tuple[int, Witness]]:
     settings('ollama', output, frequency)
     ip = ipaddress.IPv4Address(address)
     if (type(port) is not int or not 1 <= port <= 65535
@@ -178,18 +182,18 @@ def proxy(address, port, model, output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUEN
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.0'
 
-        def setup(self):
+        def setup(self) -> None:
             super().setup()
             self.connection.settimeout(15)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
-        def send_error(self, code, message=None, explain=None):
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
             # Generic response; no echo of data or arbitrary request paths.
             super().send_error(code, 'Local compatibility request refused')
 
-        def forward(self, generation):
+        def forward(self, generation: bool) -> None:
             witness.begin()
             ok = started = False
             conn = None
@@ -276,10 +280,10 @@ def proxy(address, port, model, output=DEFAULT_OUTPUT, frequency=DEFAULT_FREQUEN
                 witness.end(ok, generation)
                 self.close_connection = True
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             self.forward(True)
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             self.forward(False)
 
     with Server(('127.0.0.1', 0), Handler) as server:

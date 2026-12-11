@@ -5,13 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from opencode_pipeline import v2_phase_services as svc, v2_real_git as real
-from opencode_pipeline.v2_semantic_scope import file_inventory
+from opencode_pipeline import v2_phase_services as svc
+from opencode_pipeline import v2_real_git as real
 from opencode_pipeline import v2_semantic_scope as scope
-from opencode_pipeline.v2_output_guard import validate_archive, manifest, file_modes
-from tests.test_v2_review_policy import archive
+from opencode_pipeline.v2_output_guard import file_modes, manifest, validate_archive
+from opencode_pipeline.v2_semantic_scope import file_inventory
 from tests.test_v2_live_anomalies import service
-from tests.test_v2_real_git import setup, candidate
+from tests.test_v2_real_git import candidate, setup
+from tests.test_v2_review_policy import archive
 
 BASE={'src/app.js':'function patch(id) { return Number(id); }\n','test/old.test.js':'test old\n'}
 GREEN=BASE|{'src/app.js':BASE['src/app.js']+'function remove(id) { return Number(id); }\n','test/delete.test.js':'test new\n'}
@@ -73,7 +74,8 @@ def test_incomplete_evidence_never_passes(change):
 def test_scope_gate_runs_after_green_even_when_general_review_passes(tmp_path,monkeypatch,answer,expected):
     s=service(tmp_path,scope_review=True,review_fixes=0)
     s.task='Add DELETE only, preserve PATCH.'
-    base=archive(BASE); raw=archive(BAD if expected else GREEN)
+    base=archive(BASE)
+    raw=archive(BAD if expected else GREEN)
     (tmp_path/'baseline.tar').write_bytes(base)
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'ordinary diff')
     def call(raw,kind,prompt,**kw):
@@ -82,8 +84,11 @@ def test_scope_gate_runs_after_green_even_when_general_review_passes(tmp_path,mo
             assert '"before"' in prompt and '"after"' in prompt and 'Add DELETE only' in prompt
             row=native_row(kind,prompt,answer) if answer in ('PASS','FAIL') else native_row(kind,prompt)
             if answer=='MISSING_PATH':
-                obj=json.loads(row['text'].split(': ',1)[1]); obj['findings']=obj['findings'][1:]; row['text']='SCOPE_RESULT: '+json.dumps(obj)
-            elif answer not in ('PASS','FAIL'): row['text']=answer
+                obj=json.loads(row['text'].split(': ',1)[1])
+                obj['findings']=obj['findings'][1:]
+                row['text']='SCOPE_RESULT: '+json.dumps(obj)
+            elif answer not in ('PASS','FAIL'):
+                row['text']=answer
             return row
         return {'kind':kind,'status':'COMPLETED','text':'VERDICT: PASS'}
     monkeypatch.setattr(s,'call_row',call)
@@ -103,14 +108,17 @@ def test_real_git_requires_bound_scope_proof_before_commit(tmp_path,monkeypatch,
     monkeypatch.setattr(real,'run_tests_v2',lambda *a,**kw:SimpleNamespace(exit_code=0))
     contract={'task':'change value','criteria':[]}
     def after(repo,raw,report):
-        if proof_mode=='missing': return {}
+        if proof_mode=='missing':
+            return {}
         base=(out/'baseline.tar').read_bytes()
         objective,packets=scope.scope_plan(base,raw)
         binding=scope.plan_binding(base,raw,objective,packets,scope.digest(scope.encoded(contract)))
-        if proof_mode=='stale': binding['candidate_sha256']='a'*64
+        if proof_mode=='stale':
+            binding['candidate_sha256']='a'*64
         session={'model':'opencode/big-pickle','requests':3,'successful':3}
         report['semantic_scope']={'status':'PASS',**binding,**session,'synthesis_sha256':None}
-        packet=packets[0]; sha=scope.digest(scope.encoded(packet))
+        packet=packets[0]
+        sha=scope.digest(scope.encoded(packet))
         text=packet_response(packet,scope.packet_paths(packet),proof='original value changed within task')
         segment={'kind':'scope_segment','status':'COMPLETED','verdict':'PASS','packet_sha256':sha,'text':text,**binding,**session}
         aggregate={'kind':'scope_review','status':'COMPLETED','verdict':'PASS',**binding,**session,'synthesis_sha256':None}
@@ -125,7 +133,7 @@ def test_real_git_requires_bound_scope_proof_before_commit(tmp_path,monkeypatch,
 
 
 def test_new_scope_inconclusive_checkpoint_only_not_real_scope_violation():
-    from opencode_pipeline.v2_acceptance_resume import eligible, TDD
+    from opencode_pipeline.v2_acceptance_resume import TDD, eligible
     common={'status':'BLOCKED','test_exit':0,'tdd_status':TDD,'published':False,'commit_after':None}
     assert eligible(common|{'reason':'semantic-scope-inconclusive'})
     assert not eligible(common|{'reason':'semantic-scope-out-of-scope'})
@@ -139,8 +147,8 @@ def test_file_inventory_distinguishes_mode_and_additions():
 
 
 def test_actions_separate_planned_from_actual_paths_and_scan(tmp_path,monkeypatch):
-    from scripts.v2_actions import report_file_inventory
     from opencode_pipeline import v2_test_sandbox
+    from scripts.v2_actions import report_file_inventory
     seen=[]
     monkeypatch.setattr(v2_test_sandbox,'scan_output',lambda raw,*a,**k:seen.append(raw))
     report={'new_files':['test/issue_157.test.js']}
@@ -154,14 +162,18 @@ def test_actions_separate_planned_from_actual_paths_and_scan(tmp_path,monkeypatc
 
 @pytest.mark.parametrize('case',['secret','wrong-test-list','unsafe-path','absent'])
 def test_actions_dont_publish_unverified_inventory(tmp_path,monkeypatch,case):
-    from scripts.v2_actions import report_file_inventory
     from opencode_pipeline import v2_test_sandbox
+    from scripts.v2_actions import report_file_inventory
     def scan(*a,**k):
-        if case=='secret': raise ValueError('secret')
+        if case=='secret':
+            raise ValueError('secret')
     monkeypatch.setattr(v2_test_sandbox,'scan_output',scan)
     inv={'added':['tests/test_feature.py'],'modified':['app.py'],'removed':[],'added_tests':['tests/test_feature.py']}
-    if case=='wrong-test-list': inv['added_tests']=[]
-    if case=='unsafe-path': inv['added']=['../secret'];inv['added_tests']=[]
+    if case=='wrong-test-list':
+        inv['added_tests']=[]
+    if case=='unsafe-path':
+        inv['added']=['../secret']
+        inv['added_tests']=[]
     report={}
     report_file_inventory({} if case=='absent' else {'file_inventory':inv},report,tmp_path/'scanner',())
     assert report['file_inventory_status']=='UNAVAILABLE' and 'actual_file_inventory' not in report

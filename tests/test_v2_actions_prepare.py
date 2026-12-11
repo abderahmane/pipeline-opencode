@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from opencode_pipeline.v2_image_lock import review_scan, sha
-from scripts import v2_actions_prepare as prep
 from scripts import v2_actions_node_deps as npm
+from scripts import v2_actions_prepare as prep
 from scripts.v2_ecc_evidence import import_proof
 from tests.test_v2_ecc_evidence import package
 
@@ -36,19 +36,24 @@ def test_inherited_review_only_identical_layer_findings():
 
 def test_joint_package_roundtrip_fixture(tmp_path):
     lock, files = package(tmp_path)
-    proof = tmp_path/'package-source'; proof.mkdir()
+    proof = tmp_path/'package-source'
+    proof.mkdir()
     summary = json.loads(files['03-check/pipeline-check.json'])
     for name in ('pipeline-check.json', 'report.json'):
         (proof/name).write_bytes(files['03-check/'+name])
     for phase, row in zip(('dev','fix'),summary['stages'],strict=True):
-        d=proof/row['run']; d.mkdir()
+        d=proof/row['run']
+        d.mkdir()
         for name in ('evidence.json','checkpoint.json','run-state.json','verified-export.tar'):
             (d/name).write_bytes(files['04-stages/'+phase+'/'+name])
         (proof/('probe-'+phase+'.json')).write_bytes(files['05-probes/probe-'+phase+'.json'])
     (proof/'probe.json').write_bytes(files['05-probes/probe.json'])
-    lockfile=tmp_path/'lock.json'; lockfile.write_text(json.dumps(lock))
-    z=tmp_path/'out.zip'; pin=prep.pack_joint(proof,lockfile,z,summary)
-    dest=tmp_path/'checked'; dest.mkdir(mode=0o700)
+    lockfile=tmp_path/'lock.json'
+    lockfile.write_text(json.dumps(lock))
+    z=tmp_path/'out.zip'
+    pin=prep.pack_joint(proof,lockfile,z,summary)
+    dest=tmp_path/'checked'
+    dest.mkdir(mode=0o700)
     assert import_proof(z,pin,lock,dest).is_file()
     assert sha(z)==pin
     with pytest.raises(ValueError, match='fresh-ecc'):
@@ -73,7 +78,8 @@ def test_npm_lock_selection():
 
 @pytest.mark.parametrize('field,value', [('resolved','https://other.example/a.tgz'),('integrity','sha1-abc'),('link',True)])
 def test_npm_reject_unpinned_inputs(field,value):
-    package,lock,_=locked();lock['packages']['node_modules/example'][field]=value
+    package,lock,_=locked()
+    lock['packages']['node_modules/example'][field]=value
     with pytest.raises(ValueError):
         npm.packages(package,lock)
 
@@ -232,7 +238,7 @@ def test_opaque_key_store_remains_blocking_in_public_package_layer():
 
 
 def test_runtime_preparation_does_not_qualify_or_generate_proof(monkeypatch, tmp_path):
-    from opencode_pipeline.v2_image_lock import load_runtime_manifest, load_lock
+    from opencode_pipeline.v2_image_lock import load_lock, load_runtime_manifest
     scanner_sha = json.loads((prep.OLD / 'agent-image.lock.json').read_text())['scanner_sha256']
     class FakeDocker:
         def command(self, *args, **kwargs):
@@ -297,7 +303,6 @@ def test_partial_scan_not_misreported_as_layer_ancestry(monkeypatch, tmp_path, r
 
 
 def just_diff_case():
-    from opencode_pipeline.v2_image_lock import digest
     base_layer = 'sha256:' + 'a'*64
     layer = 'sha256:' + 'b'*64
     files = [
@@ -362,7 +367,8 @@ def test_just_diff_config_inherited_and_ambiguous_matches_remain_blocking():
     entries, result = resolve_just_diff(base, scan, review)
     assert not entries and result['unresolved'] == 8
     base, scan, review = just_diff_case()
-    other = copy.deepcopy(scan['layers'][-1]); other['diff_id'] = 'sha256:' + 'f'*64
+    other = copy.deepcopy(scan['layers'][-1])
+    other['diff_id'] = 'sha256:' + 'f'*64
     scan['layers'].append(other)
     entries, result = resolve_just_diff(base, scan, review)
     assert not entries and result['unresolved'] == 8

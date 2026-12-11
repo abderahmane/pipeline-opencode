@@ -16,9 +16,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from opencode_pipeline.v2_acceptance_resume import META, CANDIDATE, MAX_META, read_private
-from opencode_pipeline.v2_output_guard import MAX_ARCHIVE
+from opencode_pipeline.v2_acceptance_resume import (
+    CANDIDATE,
+    MAX_META,
+    META,
+    read_private,
+)
 from opencode_pipeline.v2_local_publication import private_directory
+from opencode_pipeline.v2_output_guard import MAX_ARCHIVE
 from opencode_pipeline.v2_recovery import durable
 
 MAGIC = b'OCV2-ACCEPTANCE-1\0'

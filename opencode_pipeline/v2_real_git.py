@@ -15,18 +15,25 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+from .git_ops import CmdResult
 from .v2_apply import apply_verified
 from .v2_confinement import classify_name
 from .v2_docker import Docker, bounded
 from .v2_image_lock import load_lock, load_runtime_manifest
+from .v2_new_files import (
+    EMPTY_SHA,
+    PLACEHOLDER,
+    PLACEHOLDER_SHA,
+    is_test_addition,
+    validate_new_paths,
+)
 from .v2_output_guard import MAX_ARCHIVE, inspect_export, validate_archive
 from .v2_progress import ProgressCallback, emit
 from .v2_recovery import durable
 from .v2_run_state import RunJournal
 from .v2_staging import scan_archive
-from .v2_test_sandbox import run_tests_v2
 from .v2_test_profiles import PROFILES, plan, protected_edit, validate_profile_scope
-from .v2_new_files import validate_new_paths, is_test_addition, PLACEHOLDER, PLACEHOLDER_SHA, EMPTY_SHA
+from .v2_test_sandbox import run_tests_v2, valid_test_timeout
 from .v2_worktree_guard import pack_tree
 
 MAX_DIAGNOSTICS_BYTES = 6 * 1024
@@ -150,7 +157,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
     """
     if native_dynamic and not runtime_unqualified:
         raise ValueError('native-dynamic-runtime-only')
-    if (out.resolve() != out or type(timeout) is not int or timeout <= 0 or not allowed
+    if (out.resolve() != out or not valid_test_timeout(timeout) or not allowed
             or len(set(allowed)) != len(allowed) or type(max_corrections) is not int or max_corrections < 0):
         raise ValueError('real-git-qualification-parameters')
     repo = out / 'candidate'
@@ -231,7 +238,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
                 raise ValueError('real-git-output-scan')
             if attempt == 0:
-                lock = (load_runtime_manifest if runtime_unqualified else load_lock)(lock_path, seccomp, scanner, scanner_sha)
+                lock = (load_runtime_manifest(lock_path, seccomp, scanner, scanner_sha)
+                        if runtime_unqualified else load_lock(lock_path, seccomp, scanner, scanner_sha))
                 docker = Docker()
                 for image in lock['images'].values():
                     docker.image(image['image_id'])
@@ -242,13 +250,15 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             apply_verified(repo, raw, previous)
             _, previous = pack_tree(repo, exclude_generated=True)
             emit(progress, 'TESTS' if attempt == 0 else 'RETEST')
-            def test_attempt(*, original_only: bool = False):
+            def test_attempt(*, original_only: bool = False, docker: Docker = docker,
+                             lock: dict[str, Any] = lock, new_tests: tuple[str, ...] = new_tests,
+                             attempt: int = attempt) -> CmdResult:
                 rid = secrets.token_hex(12)
                 with RunJournal(out / rid, rid) as journal:
                     outcome = run_tests_v2(repo, test_profile, timeout, docker=docker, images=lock['images'],
                                         seccomp=seccomp, scanner=scanner, scanner_sha=scanner_sha, journal=journal,
-                                        **({'omit_new_tests': new_tests} if original_only else
-                                           {'required_new_tests': new_tests} if new_tests else {}))
+                                        omit_new_tests=new_tests if original_only else (),
+                                        required_new_tests=new_tests if not original_only else ())
                 report.setdefault('test_reports', []).append({'kind':'prior_tests' if original_only else 'tests',
                     'status':'PASS' if outcome.exit_code == 0 else 'FAIL', 'exit':outcome.exit_code,
                     'attempt':attempt+1, 'text':getattr(outcome,'stdout','')+'\n'+getattr(outcome,'stderr','')})
@@ -293,7 +303,12 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                         continue
                     message = decision.get('commit_message')
                 if scope_review_required:
-                    from .v2_semantic_scope import verify_scope, digest, encoded, additive_policy
+                    from .v2_semantic_scope import (
+                        additive_policy,
+                        digest,
+                        encoded,
+                        verify_scope,
+                    )
                     scope=report.get('semantic_scope',{})
                     task=(scope_contract or {}).get('task')
                     description=task.get('description','') if isinstance(task,dict) else task or ''

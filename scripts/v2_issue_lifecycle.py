@@ -3,16 +3,21 @@
 No label mutations on dry runs or local-only trials. Compare the authorized
 issue before writing, preserve unrelated labels, never overwrite remote work.
 """
-from datetime import datetime, timezone, timedelta
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+
 from opencode_pipeline import statuses
-from opencode_pipeline.v2_real_publish import issue_snapshot, project_path
+from opencode_pipeline.v2_real_publish import GitLab, issue_snapshot, project_path
+
+PagedRows = Callable[[GitLab, str, dict[str, Any]], Iterable[dict[str, Any]]]
 
 
-def labels(cfg):
-    return cfg.get('statuses', statuses.LABELS)
+def labels(cfg: dict[str, Any]) -> statuses.StatusLabels:
+    return cast(statuses.StatusLabels, cfg.get('statuses', statuses.LABELS))
 
 
-def transition(api, cfg, iid, snapshot, source, destination):
+def transition(api: GitLab, cfg: dict[str, Any], iid: int, snapshot: dict[str, Any], source: str, destination: str) -> dict[str, Any]:
     path = project_path(cfg['tasks']) + '/issues/' + str(iid)
     if issue_snapshot(api, cfg['tasks'], iid, cfg['authors']) != snapshot:
         raise ValueError('issue-changed-before-status-transition')
@@ -29,7 +34,7 @@ def transition(api, cfg, iid, snapshot, source, destination):
     return after
 
 
-def old_enough(row, cutoff):
+def old_enough(row: dict[str, Any], cutoff: datetime) -> bool:
     try:
         stamp = datetime.fromisoformat(row['updated_at'].replace('Z', '+00:00'))
         return stamp.tzinfo is not None and stamp < cutoff
@@ -37,18 +42,18 @@ def old_enough(row, cutoff):
         return False
 
 
-def recover(api, cfg, paged_rows, select_issue, *, minutes=120, exclude=None):
+def recover(api: GitLab, cfg: dict[str, Any], paged_rows: PagedRows, select_issue: Callable[..., tuple[str, str, str]], *, minutes: int = 120, exclude: int | None = None) -> list[int]:
     """V1's orphan policy: expired in-progress -> error, never loop in TODO.
 
     Shared Actions concurrency serializes runs. Only this configured set of
     projects/authors is touched; explicit resume is excluded from recovery.
     """
     st = labels(cfg)
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    cutoff = datetime.now(UTC) - timedelta(minutes=minutes)
     path = project_path(cfg['tasks']) + '/issues'
     recovered = []
     for row in paged_rows(api, path, {'state':'opened','labels':st.in_progress,'updated_before':cutoff.isoformat()}):
-        iid = row.get('iid')
+        iid = cast(int, row.get('iid'))
         if iid == exclude or not old_enough(row, cutoff):
             continue
         try:
@@ -68,22 +73,22 @@ def recover(api, cfg, paged_rows, select_issue, *, minutes=120, exclude=None):
 RATE_MARKER = '<!-- opencode-v2-rate-limit -->'
 
 
-def token_user(api, cfg):
+def token_user(api: GitLab, cfg: dict[str, Any]) -> str:
     if '_token_user' not in cfg:
         try:
             row = api.request('user')
             cfg['_token_user'] = str(row.get('username','')).lower()
         except Exception:
             cfg['_token_user'] = ''
-    return cfg['_token_user']
+    return cast(str, cfg['_token_user'])
 
 
-def history(api,cfg,iid,paged_rows):
+def history(api: GitLab, cfg: dict[str, Any], iid: int, paged_rows: PagedRows) -> list[dict[str, Any]]:
     path=project_path(cfg['tasks'])+'/issues/'+str(iid)
     return list(paged_rows(api,path+'/notes',{'sort':'asc','order_by':'created_at','per_page':10}))
 
 
-def provenance(api,cfg,iid,paged_rows,notes):
+def provenance(api: GitLab, cfg: dict[str, Any], iid: int, paged_rows: PagedRows, notes: list[dict[str, Any]]) -> None:
     """Reuse V1's exact provenance logic, including the token's own label changes."""
     from opencode_pipeline.issue_trust import parse_allowlist, provenance_problem
     if not cfg.get('provenance',True):
@@ -96,15 +101,16 @@ def provenance(api,cfg,iid,paged_rows,notes):
             if (ev.get('label') or {}).get('name')==labels(cfg).todo else ev for ev in events]
     names,ids=parse_allowlist(cfg['authors'])
     me=token_user(api,cfg)
-    if me: names=names | {me}
+    if me:
+        names=names | {me}
     if provenance_problem(events,notes,names,ids):
         raise ValueError('issue-provenance-rejected')
 
 
-def recent_rate_limits(api,cfg,notes,*,now=None):
+def recent_rate_limits(api: GitLab, cfg: dict[str, Any], notes: list[dict[str, Any]], *, now: datetime | None = None) -> list[datetime]:
     from opencode_pipeline.rate_limit import WINDOW_SEC
     me=token_user(api,cfg)
-    now=now or datetime.now(timezone.utc)
+    now=now or datetime.now(UTC)
     stamps=[]
     for note in notes:
         if not me or note.get('system') or (note.get('author') or {}).get('username','').lower()!=me or not str(note.get('body','')).startswith(RATE_MARKER+'\n'):
@@ -118,6 +124,6 @@ def recent_rate_limits(api,cfg,notes,*,now=None):
     return sorted(stamps)
 
 
-def cooldown(api,cfg,notes):
+def cooldown(api: GitLab, cfg: dict[str, Any], notes: list[dict[str, Any]]) -> bool:
     stamps=recent_rate_limits(api,cfg,notes)
-    return bool(stamps and (datetime.now(timezone.utc)-stamps[-1]).total_seconds()<cfg.get('backoff_seconds',600))
+    return bool(stamps and (datetime.now(UTC)-stamps[-1]).total_seconds()<cfg.get('backoff_seconds',600))

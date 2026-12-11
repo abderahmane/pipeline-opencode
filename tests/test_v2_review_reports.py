@@ -1,9 +1,6 @@
-from pathlib import Path
 import json
 import subprocess
-from types import SimpleNamespace
 
-import pytest
 from opencode_pipeline import v2_review_reports as reviews
 from opencode_pipeline import v2_test_sandbox
 from scripts import v2_actions as actions
@@ -38,7 +35,8 @@ def test_options_use_v1_precedence():
 
 def test_report_logs_notes_and_confidentiality(tmp_path,monkeypatch,capsys):
     def scan(raw,*args,forbidden=()):
-        if any(x and x in raw for x in forbidden): raise ValueError('secret')
+        if any(x and x in raw for x in forbidden):
+            raise ValueError('secret')
     monkeypatch.setattr(v2_test_sandbox,'scan_output',scan)
     rows,notes=actions.operation_reports({'test_reports':[{'kind':'tests','status':'PASS','exit':0,'text':'PASS 13 tests\n::warning::fake\n##[error]fake'}],
          'review_reports':[{'kind':'review','status':'COMPLETED','text':'private-key'}, {'kind':'security','status':'UNAVAILABLE','reason':'TimeoutExpired'}, {'kind':'shield','status':'DISABLED'}]},tmp_path,tmp_path/'scanner',(b'private-key',))
@@ -56,7 +54,8 @@ def test_notes_independent_failures_no_retry():
     class Api:
         def request(self,path,body):
             calls.append(body['body'])
-            if body['body']=='a':raise RuntimeError('uncertain')
+            if body['body']=='a':
+                raise RuntimeError('uncertain')
     assert actions.send_report_notes(Api(),'p/issues/1',['a','b'])=={'posted':1,'expected':2}
     assert calls==['a','b']
 
@@ -65,7 +64,10 @@ def test_phase_log_while_child_runs(tmp_path,monkeypatch,capsys):
     from opencode_pipeline.v2_progress import Progress
     monitor=tmp_path/'monitor'
     def run(args,**kwargs):
-        p=Progress(monitor);p('DEVELOPMENT');p('ECC_REVIEW');p('DRAFT_PASS')
+        p=Progress(monitor)
+        p('DEVELOPMENT')
+        p('ECC_REVIEW')
+        p('DRAFT_PASS')
         return subprocess.CompletedProcess(args,0,b'{"status":"PASS"}')
     monkeypatch.setattr(actions.subprocess,'run',run)
     assert actions.run_with_progress(['child'],monitor,10).returncode==0
@@ -75,9 +77,13 @@ def test_phase_log_while_child_runs(tmp_path,monkeypatch,capsys):
 
 def test_reviews_are_advisory_and_use_exact_candidate(tmp_path,monkeypatch):
     import hashlib
+
     from scripts.ecc_v2_port import real_guidance
-    root=tmp_path/'out';root.mkdir();(root/'candidate').mkdir()
-    raw=b'archive'; calls=[]
+    root=tmp_path/'out'
+    root.mkdir()
+    (root/'candidate').mkdir()
+    raw=b'archive'
+    calls=[]
     monkeypatch.setattr(reviews,'pack_tree',lambda *a,**k:(raw,{}))
     monkeypatch.setattr(reviews,'load_runtime_manifest',lambda *a:{'images':{}})
     monkeypatch.setattr(reviews,'load_config',lambda *a:{'provider':'opencode','base_url':'https://opencode.ai/inference/openai/v1'})
@@ -85,7 +91,8 @@ def test_reviews_are_advisory_and_use_exact_candidate(tmp_path,monkeypatch):
     monkeypatch.setattr(real_guidance,'guidance',lambda _,command:{'agent':{'code-review':'code-reviewer','security':'security-reviewer'}[command],'template':'Review $ARGUMENTS','agent_guidance':'original'})
     def one(*a,**kw):
         calls.append((kw['kind'],kw['model'],kw['recipe']['agent']))
-        if kw['kind']=='review':raise TimeoutError('private')
+        if kw['kind']=='review':
+            raise TimeoutError('private')
         return {'kind':'security','status':'COMPLETED','text':'actual review'}
     monkeypatch.setattr(reviews,'review_one',one)
     monkeypatch.setattr(reviews,'shield_one',lambda *a,**k:{'kind':'shield','status':'COMPLETED','text':'actual scan'})

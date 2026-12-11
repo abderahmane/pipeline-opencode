@@ -12,13 +12,15 @@ from types import SimpleNamespace
 import pytest
 
 from opencode_pipeline import v2_acceptance_resume as resume
-from opencode_pipeline import v2_real_git as real, v2_real_flow as flow, v2_tdd as tdd
 from opencode_pipeline import v2_phase_services as svc
+from opencode_pipeline import v2_real_flow as flow
+from opencode_pipeline import v2_real_git as real
 from opencode_pipeline import v2_staging
+from opencode_pipeline import v2_tdd as tdd
+from opencode_pipeline.v2_issue_criteria import criteria
 from opencode_pipeline.v2_new_files import archive_entries
 from opencode_pipeline.v2_output_guard import Entry, validate_archive
 from opencode_pipeline.v2_recovery import durable
-from opencode_pipeline.v2_issue_criteria import criteria
 from scripts import v2_checkpoint_transport as transport
 from tests.test_v2_real_git import setup
 
@@ -72,7 +74,8 @@ def blocked(tmp_path, monkeypatch):
 def checkpoint(tmp_path):
     # Fast data-only fixture for binding, permissions and crypto adversarial
     # cases. The two end-to-end tests above use the real Git/test workflow.
-    old=tmp_path/'old';old.mkdir(mode=0o700)
+    old=tmp_path/'old'
+    old.mkdir(mode=0o700)
     test=b'import unittest\nfrom app import value\nclass Feature(unittest.TestCase):\n def test_new_value(self): self.assertEqual(value, 2)\n'
     frozen={'tests/test_feature.py':hashlib.sha256(test).hexdigest()}
     baseline=archive_entries((Entry('app.py',0o644,b'value = 1\n'),Entry('tests/test_app.py',0o644,b'pass\n')))
@@ -80,7 +83,8 @@ def checkpoint(tmp_path):
     issue={'project':'team/tasks','iid':7,'author':'trusted','title':'Feature','description':"## Description\nImplement value 2\n## **Critères d'acceptation**\n- value 2",'updated_at':'first'}
     oid='a'*40
     bind=resume.identity('https://gitlab.example','team/code','main',issue,oid,'python-unittest',('app.py',),())
-    durable(old/'baseline.tar',baseline);durable(old/resume.CANDIDATE,raw)
+    durable(old/'baseline.tar',baseline)
+    durable(old/resume.CANDIDATE,raw)
     report={'status':'BLOCKED','reason':'acceptance-scope-decision-required','test_exit':0,'tdd_status':resume.TDD,'published':False,'commit_after':None,
             'attempts':[{'exit':0,'export_sha256':resume.sha(raw)}],'tdd_frozen_tests':frozen}
     assert resume.save(old,report,bind,True)
@@ -88,7 +92,8 @@ def checkpoint(tmp_path):
 
 
 def start_resume(tmp_path, monkeypatch, case, *, gate='pass', binding=None, omit_criteria=False, **changes):
-    key=tmp_path/'provider.key';durable(key,b'fixture-key')
+    key=tmp_path/'provider.key'
+    durable(key,b'fixture-key')
     monkeypatch.setattr(flow,'load_config',lambda *a:{'provider':'opencode','base_url':'https://opencode.ai/zen/v1','proxy_image':'fixture'})
     monkeypatch.setattr(flow,'produce',lambda *a,**k:pytest.fail('development or correction must never run'))
     monkeypatch.setattr(svc.Services,'preplan',lambda *a:pytest.fail('planner must never run'))
@@ -141,7 +146,8 @@ def test_resume_fails_closed_and_can_checkpoint_again(blocked,tmp_path,monkeypat
 
 @pytest.mark.parametrize('gate',['review','security','shield','review_gate','acceptance','tdd'])
 def test_resume_cannot_disable_gate(checkpoint,tmp_path,monkeypatch,gate):
-    checkpoint.source=tmp_path/'source';checkpoint.source.mkdir()
+    checkpoint.source=tmp_path/'source'
+    checkpoint.source.mkdir()
     monkeypatch.setattr(flow,'load_runtime_manifest',lambda *a:{'images':{}})
     monkeypatch.setattr(flow,'Docker',lambda:SimpleNamespace())
     with pytest.raises(ValueError,match='acceptance-resume-gates-required-' + gate.replace('_', '-') + '$'):
@@ -150,7 +156,8 @@ def test_resume_cannot_disable_gate(checkpoint,tmp_path,monkeypatch,gate):
 
 @pytest.mark.parametrize('options,reason', [({'omit_criteria':True},'criteria'), ({'design':True},'design')])
 def test_resume_missing_criteria_or_design_requirement_refused(checkpoint,tmp_path,monkeypatch,options,reason):
-    checkpoint.source=tmp_path/'source';checkpoint.source.mkdir()
+    checkpoint.source=tmp_path/'source'
+    checkpoint.source.mkdir()
     monkeypatch.setattr(flow,'load_runtime_manifest',lambda *a:{'images':{}})
     monkeypatch.setattr(flow,'Docker',lambda:SimpleNamespace())
     with pytest.raises(ValueError,match='acceptance-resume-gates-required-' + reason + '$'):
@@ -212,7 +219,8 @@ def test_real_encrypted_artifact_roundtrip_authentication(checkpoint,tmp_path,mo
     imported=tmp_path/'imported'
     transport.decrypt(path,imported,secret)
     assert resume.load(imported,checkpoint.bind,checkpoint.baseline,True)[0]==checkpoint.raw
-    def not_decrypt(*a,**kw): pytest.fail('authentication must precede decryption')
+    def not_decrypt(*a,**kw):
+        pytest.fail('authentication must precede decryption')
     monkeypatch.setattr(transport,'gpg',not_decrypt)
     with pytest.raises(ValueError,match='authentication'):
         transport.decrypt(path,tmp_path/'badkey','18'*32)

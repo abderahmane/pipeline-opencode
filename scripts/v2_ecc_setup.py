@@ -8,13 +8,16 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from opencode_pipeline import v2_image_lock
 from opencode_pipeline.v2_confinement import seccomp_digest
 from opencode_pipeline.v2_docker import Docker
-from opencode_pipeline.v2_image_lock import digest, load_lock, policy_key, sha
+from opencode_pipeline.v2_image_lock import digest, load_lock, sha
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_ecc_local as local
+
+policy_key = v2_image_lock.policy_key
 
 ROOT = Path(__file__).resolve().parents[1]
 QUALIFIED = ROOT / 'docs/v2/r114-qualified'
@@ -40,7 +43,7 @@ def read_historical_lock(path: Path, seccomp: Path) -> dict[str, Any]:
         report = path.parent / (role + '-image.json')
         if sha(report) != expected['report_sha256']:
             raise ValueError('image-evidence-changed')
-    return row
+    return cast(dict[str, Any], row)
 
 
 def read_lock(path: Path, seccomp: Path) -> dict[str, Any]:

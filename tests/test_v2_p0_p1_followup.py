@@ -7,12 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from opencode_pipeline import v2_real_flow as flow, v2_real_git as real, v2_tdd as tdd
-from opencode_pipeline.v2_worktree_guard import pack_tree
+from opencode_pipeline import v2_real_flow as flow
+from opencode_pipeline import v2_real_git as real
+from opencode_pipeline import v2_tdd as tdd
 from opencode_pipeline.v2_command_api import text_events
 from opencode_pipeline.v2_ecc_commands import names
+from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_actions as actions
 from tests.test_v2_real_git import setup
+from tests.test_v2_real_publish import qualified as qualified
 
 
 def test_publication_recovery_requires_independent_opt_in_for_rework():
@@ -55,7 +58,9 @@ def test_native_command_rejects_malformed_messages(bad):
 def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,expected,status,calls):
     source,oid,_=setup(tmp_path,monkeypatch)
     out=tmp_path/'native-tdd'
-    key=tmp_path/'key';key.write_text('local-test-credential');key.chmod(0o600)
+    key=tmp_path/'key'
+    key.write_text('local-test-credential')
+    key.chmod(0o600)
     cfg={'provider':'opencode','base_url':'https://opencode.ai/inference/openai/v1','proxy_image':'dummy'}
     monkeypatch.setattr(flow,'load_config',lambda *a:cfg)
     for module in (flow,real):
@@ -78,18 +83,27 @@ def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,exp
     monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_output',lambda *a,**k:None)
     produced=[]
     def producer(raw,prompt,dest,allowed,*args,**kwargs):
-        n=len(produced);produced.append(kwargs.get('command_recipe',{}).get('command'))
-        folder=tmp_path/f'fixture-{n}';folder.mkdir()
+        n=len(produced)
+        produced.append(kwargs.get('command_recipe',{}).get('command'))
+        folder=tmp_path/f'fixture-{n}'
+        folder.mkdir()
         shutil.copytree(source,folder,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
         test='import unittest\nfrom app import value\nclass TestRed(unittest.TestCase):\n def test_value(self): self.assertEqual(value, 2)\n'
-        if variant in ('red_not_observed','red_not_observed_optional','characterization'):test=test.replace('value, 2','value, 1')
-        if variant=='changed_red' and n>0:test=test.replace('value, 2','value, 2+0')
+        if variant in ('red_not_observed','red_not_observed_optional','characterization'):
+            test=test.replace('value, 2','value, 1')
+        if variant=='changed_red' and n>0:
+            test=test.replace('value, 2','value, 2+0')
         (folder/'tests/test_red.py').write_text(test)
-        if n>0:(folder/'app.py').write_text('value = 2\n')
+        if n>0:
+            (folder/'app.py').write_text('value = 2\n')
         if n==2:
-            if variant=='refactor_unavailable':raise RuntimeError('fixture failure')
-            if variant=='refactor':(folder/'app.py').write_text('value = 1 + 1\n')
-        path=dest/f'candidate-{n}.tar';path.write_bytes(pack_tree(folder,exclude_generated=True)[0]);return path
+            if variant=='refactor_unavailable':
+                raise RuntimeError('fixture failure')
+            if variant=='refactor':
+                (folder/'app.py').write_text('value = 1 + 1\n')
+        path=dest/f'candidate-{n}.tar'
+        path.write_bytes(pack_tree(folder,exclude_generated=True)[0])
+        return path
     monkeypatch.setattr(flow,'produce',producer)
     phases=[]
     result=flow.run(source,oid,out,'change value',('app.py',),tmp_path/'lock',tmp_path/'seccomp',tmp_path/'scanner','a'*64,key_file=key,model='opencode/big-pickle',egress='net',authorized=True,max_corrections=0,provider_config=tmp_path/'provider.json',runtime_unqualified=True,progress=phases.append,ecc_source=tmp_path/'ecc.zip',issue={'iid':10,'project':'example/app'},phase_options={'tdd':True,'tdd_required':variant!='red_not_observed_optional','tdd_mode':'characterization' if variant.startswith('characterization') else 'red-green','tdd_refactor':True,'calls':2,'seconds':30})
@@ -118,14 +132,15 @@ def test_native_tdd_real_git_and_local_unittest(tmp_path,monkeypatch,variant,exp
         assert records[-1][2]==0
 
 
-from tests.test_v2_real_publish import qualified
 
 
 @pytest.mark.parametrize('existing_mr',[False,True])
 def test_resume_publication_no_model_no_duplicate_push(qualified,tmp_path,monkeypatch,existing_mr):
-    from opencode_pipeline import v2_real_publish as pub, v2_resume as resume
+    from opencode_pipeline import v2_real_publish as pub
+    from opencode_pipeline import v2_resume as resume
     _,old,result,forge=qualified
-    after=result['commit_after'];before=result['commit_before']
+    after=result['commit_after']
+    before=result['commit_before']
     forge.refs[forge.branch]=after
     if existing_mr:
         forge.mr=dict(iid=5,source_branch=forge.branch,target_branch='main',sha=after,state='opened',draft=True,web_url=forge.base+'/team/code/-/merge_requests/5')
@@ -139,7 +154,9 @@ def test_resume_publication_no_model_no_duplicate_push(qualified,tmp_path,monkey
         r=subprocess.run([sys.executable,'-B','-m','unittest','discover','-s','tests'],cwd=repo,capture_output=True,text=True,timeout=10)
         return SimpleNamespace(exit_code=r.returncode,stdout=r.stdout,stderr=r.stderr)
     monkeypatch.setattr(resume,'run_tests_v2',local_test)
-    gitkey=tmp_path/'git-key';gitkey.write_text('local-test-credential');gitkey.chmod(0o600)
+    gitkey=tmp_path/'git-key'
+    gitkey.write_text('local-test-credential')
+    gitkey.chmod(0o600)
     out=tmp_path/'resumed'
     row=pub.issue_run(old/'candidate',after,out,('app.py',),tmp_path/'lock',tmp_path/'seccomp',tmp_path/'scanner','a'*64,base=forge.base,project='team/code',target='main',issue_project='team/tasks',iid=7,authors=('trusted',),gitlab_key=gitkey,publish=True,authorized=True,key_file=tmp_path/'no-provider-key',model='opencode/big-pickle',egress='net',runtime_unqualified=True,resume_work={'branch':forge.branch,'head':after,'mr_iid':5 if existing_mr else None,'target_commit':before,'local_commit':after,'recover_publication':True})
     assert row['status']=='PASS' and row['published'] and row['provider_called'] is False

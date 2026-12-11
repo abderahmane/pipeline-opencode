@@ -157,3 +157,12 @@ def test_native_dynamic_preserves_existing_tests(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='native-candidate-scope'):
         real.qualify(out, archive, ('app.py',), out/'lock', out/'seccomp', out/'scanner', 'a'*64,
                      runtime_unqualified=True, native_dynamic=True)
+
+
+@pytest.mark.parametrize('timeout', [0, -1, 301, 480, True, 1.5, '120'])
+def test_qualification_rejects_timeout_before_io(tmp_path, timeout):
+    with pytest.raises(ValueError, match='real-git-qualification-parameters'):
+        real.qualify(tmp_path/'absent', tmp_path/'candidate.tar', ('app.py',),
+                     tmp_path/'lock', tmp_path/'seccomp', tmp_path/'scanner', 'a'*64,
+                     timeout=timeout)
+    assert not (tmp_path/'absent').exists()

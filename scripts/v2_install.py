@@ -21,7 +21,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from opencode_pipeline.v2_docker import Docker, DockerError, host_env
 from opencode_pipeline.v2_staging import scanner_identity
@@ -124,7 +124,7 @@ def image_id(docker: Docker, ref: str) -> str:
     if (not IMAGE_ID.fullmatch(image) or row.get('Os') != 'linux' or row.get('Architecture') != 'amd64'):
         raise ValueError('image-platform-or-identity')
     docker.image(image)
-    return image
+    return cast(str, image)
 
 
 def expected_images() -> dict[str, str]:
@@ -346,15 +346,17 @@ def main() -> int:
     try:
         docker = Docker()
         host(docker)
+        proof: dict[str, Any] | None
         if args.action == 'build':
             commit = clean_commit()
             if args.registry_map is not None:
                 image = restore(docker, registry_map(args.registry_map))
             else:
-                image = None if args.from_source else reusable(docker, commit)
-                if image is None:
+                cached_image = None if args.from_source else reusable(docker, commit)
+                if cached_image is None:
                     with tempfile.TemporaryDirectory(prefix='opencode-r120-') as tmp:
-                        image = build_image(docker, commit, Path(tmp))
+                        cached_image = build_image(docker, commit, Path(tmp))
+                image = cached_image
             verify_installed(docker, image)
             proof = smoke(docker, image)
             if clean_commit() != commit:

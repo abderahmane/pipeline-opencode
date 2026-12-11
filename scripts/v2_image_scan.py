@@ -16,7 +16,7 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_contract import parse_json
@@ -82,7 +82,11 @@ def normal_name(name: str) -> str:
     return name
 
 
-def copy_bounded(src: BinaryIO, dest: BinaryIO, limit: int) -> tuple[int, str]:
+class _Readable(Protocol):
+    def read(self, size: int, /) -> bytes: ...
+
+
+def copy_bounded(src: _Readable, dest: BinaryIO, limit: int) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
     while chunk := src.read(CHUNK):

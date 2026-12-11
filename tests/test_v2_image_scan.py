@@ -121,19 +121,23 @@ def test_diagnostics_scan_all_layers_and_never_return_secret(tmp_path, scanner, 
 
 def test_qualified_layer_reuse_keeps_content_address_check(tmp_path, scanner):
     first = [('base.txt', b'old-reviewed-bytes')]
-    p = tmp_path/'base.tar'; identity = make_image(p, [first])
+    p = tmp_path/'base.tar'
+    identity = make_image(p, [first])
     base = v2_image_scan.image_scan(p, identity, *scanner[:2], diagnostics=True)
     assert base['diagnostics_complete']
     scanner[2].clear()
-    p = tmp_path/'derived.tar'; identity = make_image(p, [first, [('new.txt', b'new-package')]], compress=True)
+    p = tmp_path/'derived.tar'
+    identity = make_image(p, [first, [('new.txt', b'new-package')]], compress=True)
     report = v2_image_scan.image_scan(p, identity, *scanner[:2], diagnostics=True, qualified_base=base)
     assert report['status'] == 'PASS' and report['reused_layer_count'] == 1
     assert report['layers'][0] == base['layers'][0]
     assert b'old-reviewed-bytes' not in scanner[2] and b'new-package' in scanner[2]
-    p = tmp_path/'corrupt.tar'; identity = make_image(p, [first, [('new.txt', b'new-package')]], corrupt=True)
+    p = tmp_path/'corrupt.tar'
+    identity = make_image(p, [first, [('new.txt', b'new-package')]], corrupt=True)
     rejected = v2_image_scan.image_scan(p, identity, *scanner[:2], diagnostics=True, qualified_base=base)
     assert rejected['status'] == 'INCONCLUSIVE' and 'error' in rejected
-    p = tmp_path/'changed.tar'; identity = make_image(p, [[('base.txt', b'changed')]])
+    p = tmp_path/'changed.tar'
+    identity = make_image(p, [[('base.txt', b'changed')]])
     rejected = v2_image_scan.image_scan(p, identity, *scanner[:2], diagnostics=True, qualified_base=base)
     assert rejected['status'] == 'INCONCLUSIVE' and 'error' in rejected
 

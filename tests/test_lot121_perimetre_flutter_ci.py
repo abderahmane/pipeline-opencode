@@ -131,7 +131,7 @@ def test_perimetre_et_images():
     assert "COMPOSE_FILES: -f docker-compose.egress.yml -f docker-compose.agent.yml -f docker-compose.flutter.yml" in FLUTTER
     assert "FLUTTER_VERSION: ${{ vars.FLUTTER_VERSION || '' }}" in FLUTTER
     assert "FLUTTER_SHA256_AMD64: ${{ vars.FLUTTER_SHA256_AMD64 || '' }}" in FLUTTER
-    assert "make build\n          make build-agent-flutter" in FLUTTER
+    assert "make build RUNTIME=v1\n          make build-agent-flutter" in FLUTTER
 
 
 def test_aucun_appel_compose_hors_mode_agent():

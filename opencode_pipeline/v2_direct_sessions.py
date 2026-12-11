@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urlencode
 
 from .v2_docker import DockerError, WorkVolume
@@ -165,10 +165,14 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
             'scope': 'copied-agent-store-and-trusted-gateway-ledger', 'qualified': False}
 
 
+class _NativeCreate(TypedDict, total=False):
+    native_ip: bool | int
+
+
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
                    timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
-    from .v2_ecc_commands import roles, names
+    from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
     if native and (not permitted or model.partition('/')[0] not in ('opencode','openrouter') or native_evidence is None):
         raise ValueError('agent-profile-not-allowed')
@@ -184,8 +188,9 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             raise ValueError('ecc-hook-agent-profile')
         cfg = configure(cfg, **({'native': True} if native else {}))
         launcher = 'set -eu\n' + stage() + launcher
-    if native:
+    if native_calls is not None:
         import shlex
+
         from . import v2_native_provider as provider
         # Register ECC first, then the native guard; keep both trusted packages.
         cfg = provider.configure(cfg)
@@ -198,11 +203,12 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
         if launcher.count(entry) != 1:
             raise ValueError('ecc-native-command-launcher-mismatch')
         launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command), 1)
-    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([native_command] if native_command else [])], stdin=True, **({'native_ip': parallel_slot or True} if native else {}))
+    create_options: _NativeCreate = {'native_ip': parallel_slot or True} if native else {}
+    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([native_command] if native_command else [])], stdin=True, **create_options)
     docker = volume.docker
     deadline = time.monotonic() + timeout
-    def collect_native(require_success: bool = False):
-        if not native:
+    def collect_native(require_success: bool = False) -> dict[str, Any]:
+        if native_calls is None:
             return {}
         try:
             raw = docker.command('exec', name, 'cat', provider.EVENTS, limit=2*1024**2, timeout=10)
@@ -253,11 +259,13 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             # export/test guard, not the synthetic gateway/session reconciliation.
             if native:
                 try:
+                    if native_evidence is None:
+                        raise ValueError('native-guard-evidence')
                     native_evidence.update(collect_native(require_success=True))
                 except Exception:
                     exc = AgentExit('native-guard-evidence', 0)
                     exc.gateway_diagnostic = collect_native()
-                    raise exc
+                    raise exc from None
                 first = b''
             else:
                 first = docker.command('exec', name, '/bin/sh', '-c', 'cd /home/agent; tar -cf - data state', limit=MAX_ARCHIVE, timeout=30)

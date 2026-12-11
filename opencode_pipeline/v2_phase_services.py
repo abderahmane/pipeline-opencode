@@ -5,21 +5,32 @@ Only real reports are emitted; every admitted correction is retested.
 """
 from __future__ import annotations
 
-import re
 import hashlib
-import time
 import json
-from . import acceptance, design_review, ecc
-from .v2_progress import emit
-from .v2_real_git import git
-from .v2_worktree_guard import pack_tree
-from .v2_review_reports import review_one, shield_one, same_files
-from .v2_test_sandbox import scan_output
-from .v2_semantic_scope import PRESERVE_BEHAVIOR
-from . import v2_semantic_scope as scope
-from .v2_response_protocol import acceptance_verdict, may_retry_format, plan_status
-from .v2_review_policy import REVIEW_PROTOCOL, classify, check_correction_scope, controller_criterion, agents_delta_criterion, AGENTS_DELTA_PROTOCOL, summary_criterion, build_summary_fr
+import re
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, cast
 
+from . import acceptance, design_review, ecc
+from . import v2_semantic_scope as scope
+from .v2_progress import ProgressCallback, emit
+from .v2_real_git import git
+from .v2_response_protocol import acceptance_verdict, may_retry_format, plan_status
+from .v2_review_policy import (
+    AGENTS_DELTA_PROTOCOL,
+    REVIEW_PROTOCOL,
+    agents_delta_criterion,
+    build_summary_fr,
+    check_correction_scope,
+    classify,
+    controller_criterion,
+    summary_criterion,
+)
+from .v2_review_reports import review_one, same_files, shield_one
+from .v2_semantic_scope import PRESERVE_BEHAVIOR
+from .v2_test_sandbox import scan_output
 
 PLAN_PROTOCOL = ('The controller already has authorization for autonomous execution within the issue. '
     'Do not ask routine confirmation. Return DECISION_REQUIRED on a separate line only if a real '
@@ -36,20 +47,22 @@ def actionable_findings(text: str, kind: str) -> bool:
 
 
 class Services:
-    def __init__(self, out, images, seccomp, scanner, scanner_sha, direct, egress,
-                 key, ecc_source, options, progress, issue, model):
+    def __init__(self, out: Path, images: dict, seccomp: Path, scanner: Path, scanner_sha: str,
+                 direct: dict[str, str], egress: str, key: str, ecc_source: Path,
+                 options: dict[str, Any], progress: ProgressCallback | None, issue: dict, model: str) -> None:
         self.out, self.images, self.seccomp = out, images, seccomp
         self.scanner, self.scanner_sha, self.direct, self.egress = scanner, scanner_sha, direct, egress
         self.key, self.source, self.options, self.progress, self.issue, self.model = key, ecc_source, options, progress, issue, model
-        self.rows = []
-        self.baseline_acceptance = None
+        self.rows: list[dict[str, Any]] = []
+        self.baseline_acceptance: tuple[str, list[acceptance.Judgement]] | None = None
         self.task = ''
         self.decision_required = False
         self.criteria = [acceptance.Criterion(issue['iid'], i, text) for i, text in enumerate(issue.get('criteria', []), 1)]
         self.remaining_review = max(0, int(options.get('review_fixes',0)))
         self.remaining_acceptance = max(0,int(options.get('acceptance_fixes',0)))
 
-    def call_row(self, raw, kind, prompt, *, command='code-review', model=None, parallel_slot=None):
+    def call_row(self, raw: bytes, kind: str, prompt: str, *, command: str = 'code-review',
+                 model: str | None = None, parallel_slot: int | None = None) -> dict[str, Any]:
         from scripts.ecc_v2_port.real_guidance import guidance
         chosen = model or self.model
         started = time.monotonic_ns()
@@ -69,18 +82,20 @@ class Services:
             row.update(audit_slot=parallel_slot, started_ns=started, ended_ns=time.monotonic_ns())
         return row
 
-    def call(self, raw, kind, prompt, **kwargs):
+    def call(self, raw: bytes, kind: str, prompt: str, **kwargs: Any) -> str:
         row = self.call_row(raw,kind,prompt,**kwargs)
         self.rows.append(row)
-        return row.get('text','') if row.get('status')=='COMPLETED' else ''
+        # review_one emits text as str on COMPLETED; unavailable rows have no text.
+        return cast(str, row.get('text','')) if row.get('status')=='COMPLETED' else ''
 
-    def scope_contract(self):
+    def scope_contract(self) -> dict[str, Any]:
         description = self.issue.get('description')
         task = ({'title':self.issue['title'],'description':description}
                 if isinstance(self.issue.get('title'),str) and isinstance(description,str) else self.task)
         return {'task':task,'criteria':[c.text for c in self.criteria]}
 
-    def acceptance_call(self, raw, kind, prompt, criteria):
+    def acceptance_call(self, raw: bytes, kind: str, prompt: str,
+                        criteria: Sequence[acceptance.Criterion]) -> list[acceptance.Judgement] | None:
         kwargs={'model':self.options.get('acceptance_model')}
         text=self.call(raw,kind,prompt,**kwargs)
         parsed=acceptance_verdict(text,criteria)
@@ -91,7 +106,7 @@ class Services:
             parsed=acceptance_verdict(text,criteria)
         return parsed
 
-    def review_scope(self, raw, report):
+    def review_scope(self, raw: bytes, report: dict[str, Any]) -> dict[str, Any] | None:
         emit(self.progress,'SEMANTIC_SCOPE')
         report['scope_review_required']=True
         try:
@@ -118,8 +133,11 @@ class Services:
                 'The verdict is PASS, FAIL or UNVERIFIABLE. Include one concrete before/after proof (12-1000 characters) '
                 'for every listed path, including new tests. Echo the packet SHA256 exactly. Do not invent evidence.\n')
         retry_left=True
-        accepted=[]; proofs=[]; synthesis_sha=None
-        def audit(kind,packet,paths,extra):
+        accepted: list[dict[str, Any]] = []
+        proofs: list[dict[str, Any]] = []
+        synthesis_sha: str | None = None
+        def audit(kind: str, packet: dict[str, Any], paths: list[str],
+                  extra: str) -> tuple[str, list[dict[str, Any]], str]:
             nonlocal retry_left
             sha=scope.digest(scope.encoded(packet))
             segment=packet if kind=='scope_segment' else None
@@ -137,13 +155,16 @@ class Services:
                 row=self.call_row(raw,kind,prompt+'\nFORMAT RETRY: independently evaluate the same packet. End with the exact SCOPE_RESULT JSON contract. A generic approval is not sufficient.',model=self.options.get('review_model'))
                 value,findings=scope.structured_verdict(row.get('text',''),sha,paths,segment) if scope.valid_session(row) else ('UNVERIFIABLE',[])
             row.update(binding,packet_sha256=sha,verdict=value)
-            self.rows.append(row); accepted.append(row)
-            if value=='PASS' and any(r.get('model')!=row.get('model') for r in accepted): value='UNVERIFIABLE'
+            self.rows.append(row)
+            accepted.append(row)
+            if value=='PASS' and any(r.get('model')!=row.get('model') for r in accepted):
+                value='UNVERIFIABLE'
             return value,findings,sha
         value='PASS'
         for packet in packets:
             value,findings,sha=audit('scope_segment',packet,scope.packet_paths(packet),'Review this complete evidence packet. '+('A separate synthesis will check cross-packet interactions.' if len(packets)>1 else 'This is the entire changed-file evidence.'))
-            if value!='PASS': break
+            if value!='PASS':
+                break
             proofs.append({'packet_sha256':sha,'findings':findings})
         if value=='PASS' and len(packets)>1:
             try:
@@ -163,7 +184,7 @@ class Services:
             return {'blocked':'semantic-scope-out-of-scope' if value=='FAIL' else 'semantic-scope-inconclusive','reports':list(self.rows)}
         return None
 
-    def preplan(self, raw, task):
+    def preplan(self, raw: bytes, task: str) -> str:
         self.task = task
         criteria = '\n'.join('- ' + c.text for c in self.criteria)
         task = task + ('\nAcceptance criteria (reconcile with baseline and allowed scope):\n' + criteria if criteria else '')
@@ -192,7 +213,7 @@ class Services:
             self.decision_required = True
             return ''
         for cycle in range(1+max(0,int(self.options.get('design_cycles',1)))):
-            findings = []
+            findings: list[tuple[str, design_review.Finding]] = []
             emit(self.progress,'DESIGN_REVIEW')
             for reviewer in ('design','requirements','security'):
                 command = 'security' if reviewer=='security' else 'code-review'
@@ -216,7 +237,8 @@ class Services:
             plan = revised
         return design_review.plan_block(plan)
 
-    def after_tests(self, repo, raw, report, generate):
+    def after_tests(self, repo: Path, raw: bytes, report: dict[str, Any],
+                    generate: Callable[[bytes, str], Path]) -> dict[str, Any]:
         """Called only after actual successful tests, before committing any tree."""
         opt = self.options
         diff = git(repo,'diff','--no-ext-diff','HEAD',limit=8*1024**2)[:24000].decode('utf-8','ignore')
@@ -226,28 +248,30 @@ class Services:
         # Unavailable optional reviews remain distinctly reported, never counted as PASS.
         prompts=[]
         specs = [('review','code-review','ECC_REVIEW',ecc.REVIEW_PROMPT),('security','security','ECC_SECURITY',ecc.SECURITY_PROMPT)]
-        def audit(spec, slot=None):
+        def audit(spec: tuple[str, str, str, str], slot: int | None = None) -> dict[str, Any]:
             kind, command, phase, prompt=spec
             if not opt.get(kind):
                 return {'kind':kind,'status':'DISABLED'}
             full_prompt=prompt+REVIEW_PROTOCOL+'\nLes tests ont été exécutés par le contrôleur. Ne les relance pas. '+PRESERVE_BEHAVIOR+'\n'+context
-            kwargs={'command':command,'model':opt.get(kind+'_model'),'parallel_slot':slot}
-            row=self.call_row(raw,kind,full_prompt,**kwargs)
+            model = opt.get(kind+'_model')
+            row=self.call_row(raw,kind,full_prompt,command=command,model=model,parallel_slot=slot)
             text=row.get('text','') if row.get('status')=='COMPLETED' else ''
             if ecc._parse_verdict(text) is None and may_retry_format(text,'VERDICT'):
                 retry=dict(row,kind=kind+'_format_retry')
-                row=self.call_row(raw,kind,full_prompt+'\nFORMAT RETRY: independently review the same snapshot. End with exactly VERDICT: PASS or VERDICT: FAIL. Do not suppress any findings.',**kwargs)
+                row=self.call_row(raw,kind,full_prompt+'\nFORMAT RETRY: independently review the same snapshot. End with exactly VERDICT: PASS or VERDICT: FAIL. Do not suppress any findings.',command=command,model=model,parallel_slot=slot)
                 row['_format_retry']=retry
             return row
         if opt.get('parallel_audits') and opt.get('review') and opt.get('security'):
             from concurrent.futures import ThreadPoolExecutor
+
             from .v2_docker import Docker
             from .v2_real_runtime import direct_proxy
             # The trusted controller exclusively owns the network for the batch.
             # Separate read-only snapshots and fixed auditor IPs, never shared state.
             direct_proxy(Docker(),self.egress,self.direct['proxy_image'])
             for kind,_,phase,_ in specs:
-                if opt.get(kind): emit(self.progress,phase)
+                if opt.get(kind):
+                    emit(self.progress,phase)
             try:
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     futures=[pool.submit(audit,spec,61+i) for i,spec in enumerate(specs)]
@@ -257,11 +281,12 @@ class Services:
         else:
             rows=[]
             for spec in specs:
-                if opt.get(spec[0]): emit(self.progress,spec[2])
+                if opt.get(spec[0]):
+                    emit(self.progress,spec[2])
                 rows.append(audit(spec))
         inconclusive = False
         blocking = False
-        fixable = []
+        fixable: list[str] = []
         unfixable_blocking = False
         for row in rows:
             retry=row.pop('_format_retry',None)
@@ -273,7 +298,8 @@ class Services:
             self.rows.append(row)
             text=row.get('text','') if row.get('status')=='COMPLETED' else ''
             verdict=ecc._parse_verdict(text)
-            if verdict: row['verdict']=verdict
+            if verdict:
+                row['verdict']=verdict
             elif opt.get(kind) and opt.get('review_gate'):
                 inconclusive = True
             policy = classify(text,kind)
@@ -386,7 +412,8 @@ class Services:
             return {'blocked':'ecc-review-findings-unresolved','reports':list(self.rows)}
         if opt.get('scope_review'):
             blocked=self.review_scope(raw,report)
-            if blocked: return blocked
+            if blocked:
+                return blocked
         for command in opt.get('extra_commands', []):
             if any(r.get('command') == command for r in self.rows):
                 continue
@@ -400,6 +427,8 @@ class Services:
             text=self.call(raw,'commit_message',ecc.COMMIT_PROMPT+'\nLe diff réel et les chemins sont fournis ci-dessous. Ne lance pas Git. '+context,model=opt.get('commit_model'))
             message=ecc.parse_commit_message(text)
             if message:
-                try: scan_output(message.encode(),self.scanner,self.scanner_sha,forbidden=(self.key.encode(),))
-                except Exception: message=None
+                try:
+                    scan_output(message.encode(),self.scanner,self.scanner_sha,forbidden=(self.key.encode(),))
+                except Exception:
+                    message=None
         return {'commit_message':message,'reports':list(self.rows)}

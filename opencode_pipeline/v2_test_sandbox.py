@@ -12,12 +12,12 @@ from typing import Any
 
 from .git_ops import CmdResult
 from .v2_docker import Docker, WorkVolume
+from .v2_new_files import without_new_tests
+from .v2_output_guard import manifest, validate_archive
 from .v2_run_state import STATES, RunJournal
 from .v2_staging import scan_archive
+from .v2_test_profiles import LAUNCHER, PROFILES, plan
 from .v2_worktree_guard import pack_tree
-from .v2_test_profiles import PROFILES, LAUNCHER, plan
-from .v2_new_files import without_new_tests
-from .v2_output_guard import validate_archive, manifest
 
 PYTHON_TEST = "import sys,unittest; sys.path[:0]=['/work','/deps']; suite=unittest.defaultTestLoader.discover('/work/tests'); sys.exit(125 if not suite.countTestCases() else int(not unittest.TextTestRunner().run(suite).wasSuccessful()))"
 # Verify discovery of at least one test case in each newly admitted unittest file.
@@ -38,6 +38,7 @@ for case in cases(suite):
 if not set(json.loads(sys.argv[1])) <= found or not suite.countTestCases(): sys.exit(125)
 sys.exit(int(not unittest.TextTestRunner().run(suite).wasSuccessful()))
 """
+MAX_TEST_TIMEOUT = 300
 MAX_LOG = 256 * 1024
 TEST_CODE = "from pathlib import Path; import sys; sys.exit(0 if Path('/work/canary.txt').read_text() == 'green' else 1)"
 
@@ -78,10 +79,17 @@ def jest_required_tests(output: str, paths: tuple[str, ...]) -> bool:
         m = re.match(r'^\s*PASS\s+(\S+)(?:\s|$)',line)
         if m:
             name=m.group(1)
-            if name.startswith('/work/'): name=name[6:]
-            elif name.startswith('./'): name=name[2:]
+            if name.startswith('/work/'):
+                name=name[6:]
+            elif name.startswith('./'):
+                name=name[2:]
             passed.add(name)
     return set(paths) <= passed
+
+
+def valid_test_timeout(timeout: object) -> bool:
+    """Bound every independent test run, including resume and TDD."""
+    return type(timeout) is int and 0 < timeout <= MAX_TEST_TIMEOUT
 
 
 def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker: Docker,
@@ -89,7 +97,9 @@ def run_tests_v2(repo_dir: Path, repo_type: str | None, timeout: int, *, docker:
                  journal: RunJournal, dependencies: WorkVolume | None = None,
                  probe_only: bool = False, planned_new: tuple[str, ...] = (),
                  omit_new_tests: tuple[str, ...] = (), required_new_tests: tuple[str, ...] = ()) -> CmdResult:
-    if repo_type not in PROFILES | {'r10-synthetic'} or type(timeout) is not int or timeout <= 0 or (repo_type == 'r10-synthetic' and dependencies is not None):
+    if not valid_test_timeout(timeout):
+        return CmdResult(125, '', 'invalid-test-timeout')
+    if repo_type not in PROFILES | {'r10-synthetic'} or (repo_type == 'r10-synthetic' and dependencies is not None):
         return CmdResult(125, '', 'unsupported-test-profile')
     try:
         raw, before = pack_tree(repo_dir, exclude_generated=True)

@@ -4,6 +4,7 @@ This is a consistency check, not authentication of arbitrary JSON files, not
 Docker qualification and never a production promotion. No provider/forge IO.
 """
 from __future__ import annotations
+
 import argparse
 import json
 import re
@@ -81,7 +82,8 @@ def main():
         if path.stat().st_size>4*1024**2:
             raise ValueError('summary-too-large')
         row=json.loads(path.read_bytes())
-        if not isinstance(row,dict): raise ValueError('summary-not-object')
+        if not isinstance(row,dict):
+            raise ValueError('summary-not-object')
         return row
     try:
         row=check(load(args.blocked),load(args.resumed),args.engine_tree,multifournisseur=args.require_multifournisseur)

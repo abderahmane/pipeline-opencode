@@ -1,6 +1,6 @@
 """Reproduce checkout-specific metadata while preserving strict Git checks."""
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 

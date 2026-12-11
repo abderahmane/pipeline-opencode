@@ -7,7 +7,9 @@ import json
 import re
 import secrets
 import subprocess
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from socket import socket
 from typing import Any
 
 from opencode_pipeline import ecc_v2, native_v2
@@ -251,7 +253,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
     return result
 
 
-def sandbox_interface_flags(sock, name):
+def sandbox_interface_flags(sock: socket, name: str) -> tuple[int, str]:
     """Read flags from the current network namespace, never assume missing == down."""
     import errno
     import fcntl
@@ -276,7 +278,7 @@ def sandbox_interface_flags(sock, name):
     return flags, 'ioctl+sysfs'
 
 
-def sandbox_network_ok(interfaces, flags, ipv4, ipv6, routes4, routes6):
+def sandbox_network_ok(interfaces: Iterable[str], flags: Mapping[str, int], ipv4: Iterable[str], ipv6: Iterable[str], routes4: Iterable[str], routes6: Iterable[str]) -> bool:
     """Only loopback and inactive built-in Linux tunnel placeholders.
 
     Missing metadata fails closed. An arbitrary interface, active tunnel,
@@ -300,7 +302,7 @@ def sandbox_case(out: Path, docker: Docker, lock: dict[str, Any], seccomp: Path,
     witness = out / 'outside-canary.txt'
     witness.write_text('host-only-' + secrets.token_hex(12))
     expected = sha(witness)
-    code = inspect.getsource(sandbox_interface_flags) + "\n" + inspect.getsource(sandbox_network_ok) + """\nimport errno, fcntl, pathlib, socket, struct, unittest
+    code = "from __future__ import annotations\n" + inspect.getsource(sandbox_interface_flags) + "\n" + inspect.getsource(sandbox_network_ok) + """\nimport errno, fcntl, pathlib, socket, struct, unittest
 class Boundary(unittest.TestCase):
  def test_isolation(self):
   root=pathlib.Path('/work')

@@ -32,7 +32,7 @@ def selected(config: dict[str, str] | None, *, runtime_unqualified: bool) -> boo
                 and urlsplit(config['base_url']).hostname == urlsplit(ROUTES[config['provider']][0]).hostname)
 
 
-def route(model, direct, main_key, key_files):
+def route(model: str, direct: dict[str, str], main_key: str, key_files: dict[str, str]) -> tuple[dict[str, str], str, str]:
     provider, sep, identifier = model.partition('/')
     if not sep or provider not in ROUTES or not valid_id(identifier):
         raise ValueError('native-provider-model')

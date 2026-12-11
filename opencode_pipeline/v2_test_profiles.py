@@ -115,7 +115,7 @@ def plan(profile: str, files: set[str]) -> tuple[tuple[str, ...], ...]:
         return (('python3', '-I', '-c', DOCS_CHECK, *('/work/' + p for p in docs)),)
     if profile == 'ruby':
         need('Gemfile' in files)
-        commands = []
+        commands: list[tuple[str, ...]] = []
         if 'bin/rails' in files:
             commands.append(('bundle', 'exec', 'rails', 'test'))
         if any(p.startswith('spec/') and p.endswith('_spec.rb') for p in files):

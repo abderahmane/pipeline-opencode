@@ -27,6 +27,7 @@ Ce fichier pose les gardes qui rendent la classe de défaut impossible :
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -40,9 +41,19 @@ RACINE = TESTS.parent
 # Import tiers, y compris en profondeur de fonction : le module racine est
 # capturé. Un import « caché » dans un corps de fonction tue la collecte
 # exactement comme un import de tête — la garde le voit pareillement.
-_IMPORT_RE = re.compile(
-    r"^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE
-)
+def _modules_importes(texte: str) -> set[str]:
+    """Inspect real Python imports, including nested and comma-separated ones.
+
+    String literals (embedded JS, fixture code) are not Python imports.
+    """
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(texte)):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split('.')[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.add(node.module.split('.')[0])
+    return modules
+
 
 MANIFESTS = (
     "requirements.txt",
@@ -149,7 +160,7 @@ def test_tout_import_tier_des_tests_est_declare():
     admis = set(sys.stdlib_module_names) | FICHIERS_PROJET | NAMESPACE_LOCAL
     orphelins: list[str] = []
     for chemin in sorted(TESTS.glob("*.py")):
-        for module in _IMPORT_RE.findall(chemin.read_text(encoding="utf-8")):
+        for module in sorted(_modules_importes(chemin.read_text(encoding="utf-8"))):
             if module in admis or module.startswith("test_"):
                 continue
             if ALIAS_IMPORT.get(module, module.lower().replace("-", "_")) not in declares:
@@ -159,6 +170,18 @@ def test_tout_import_tier_des_tests_est_declare():
         "retirer (un hasard d'atelier n'est pas un contrat) : "
         + ", ".join(orphelins)
     )
+
+
+def test_imports_reels_et_fixtures_javascript():
+    source = "\n".join([
+        "import os, dependency_a.submodule",
+        "def nested():",
+        "    from dependency_b.submodule import thing",
+        "    import dependency_c",
+        "javascript = \"import assert from 'node:assert/strict';\"",
+        "from .local import something",
+    ])
+    assert _modules_importes(source) == {"os", "dependency_a", "dependency_b", "dependency_c"}
 
 
 # --- 4. Le lecteur refuse bruyamment le hors sous-ensemble --------------------

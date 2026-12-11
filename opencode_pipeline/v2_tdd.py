@@ -1,23 +1,28 @@
 """Host-observed RED/GREEN loop on a separate disposable checkout."""
 from __future__ import annotations
-import secrets
+
 import re
+import secrets
 from pathlib import Path
+from typing import Any, cast
+
 from .v2_apply import apply_verified
+from .v2_docker import Docker
 from .v2_new_files import is_test_addition, native_candidate_changes
 from .v2_output_guard import inspect_export
+from .v2_progress import ProgressCallback, emit
 from .v2_real_git import prepare
 from .v2_run_state import RunJournal
 from .v2_test_sandbox import run_tests_v2
-from .v2_progress import emit
 
 
-def test_only(raw, baseline, profile):
+def test_only(raw: bytes, baseline: dict[str, Any], profile: str) -> dict[str, str]:
     guard = inspect_export(raw, baseline['manifest'], baseline_modes=baseline['modes'])
     added = native_candidate_changes(guard, baseline['manifest'], baseline['modes'], profile=profile)
-    if not added or set(guard['changed']) != set(added) or not all(is_test_addition(p) for p in added):
+    if not added or set(cast(list[str], guard['changed'])) != set(added) or not all(is_test_addition(p) for p in added):
         raise ValueError('tdd-not-test-only')
-    return {p:guard['manifest'][p] for p in added}
+    manifest = cast(dict[str, str], guard['manifest'])
+    return {p:manifest[p] for p in added}
 
 
 def observed_failure(text: str, paths: tuple[str, ...]) -> bool:
@@ -41,18 +46,21 @@ def observed_failure(text: str, paths: tuple[str, ...]) -> bool:
 
 
 
-def red(source, commit, out, raw, baseline, profile, timeout, docker, images, seccomp, scanner, scanner_sha, progress, *, characterization=False):
+def red(source: Path, commit: str, out: Path, raw: bytes, baseline: dict[str, Any],
+        profile: str, timeout: int, docker: Docker, images: dict[str, Any], seccomp: Path,
+        scanner: Path, scanner_sha: str, progress: ProgressCallback | None, *,
+        characterization: bool = False) -> tuple[dict[str, str], list[dict[str, Any]], str]:
     frozen = test_only(raw, baseline, profile)
     red_out = out/'tdd-red'
     check = prepare(source, commit, red_out, scanner, scanner_sha)
     if check['baseline'] != baseline:
         raise ValueError('tdd-baseline-changed')
-    rows=[]
-    def run(kind, phase, **kwargs):
+    rows: list[dict[str, Any]] = []
+    def run(kind: str, phase: str, *, required_new_tests: tuple[str, ...] = ()) -> int:
         emit(progress,phase)
         rid=secrets.token_hex(12)
         with RunJournal(out/rid,rid) as journal:
-            result=run_tests_v2(red_out/'candidate',profile,timeout,docker=docker,images=images,seccomp=seccomp,scanner=scanner,scanner_sha=scanner_sha,journal=journal,**kwargs)
+            result=run_tests_v2(red_out/'candidate',profile,timeout,docker=docker,images=images,seccomp=seccomp,scanner=scanner,scanner_sha=scanner_sha,journal=journal,required_new_tests=required_new_tests)
         rows.append({'kind':kind,'status':'PASS' if result.exit_code==0 else 'FAIL','exit':result.exit_code,'text':result.stdout+'\n'+result.stderr})
         return result.exit_code
     if run('tdd_baseline','TDD_BASELINE') != 0:

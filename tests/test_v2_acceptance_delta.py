@@ -5,12 +5,13 @@ import re
 
 import pytest
 
-from opencode_pipeline import acceptance, v2_phase_services as svc, v2_review_policy as policy
+from opencode_pipeline import acceptance
+from opencode_pipeline import v2_phase_services as svc
+from opencode_pipeline import v2_review_policy as policy
 from opencode_pipeline.v2_ecc_hooks import observe_native
 from opencode_pipeline.v2_live_evidence import generation_evidence
 from tests.test_v2_live_anomalies import service
 from tests.test_v2_review_policy import archive
-
 
 GENERIC = "Respect des instructions d'AGENTS.md."
 SUMMARY = 'Résumé des résultats en français.'
@@ -136,7 +137,10 @@ def encode_events(rows):
     ([{'event':'setup'},{'event':'before','tool':'edit','id':'a'*64},{'event':'failed','tool':'edit','id':'a'*64}],True,'OBSERVED_INCOMPLETE'),
 ])
 def test_hook_noop_requires_verified_no_edit_events(tmp_path,events,unchanged,expected):
-    folder=tmp_path/('a'*24);folder.mkdir(); candidate=folder/'candidate.tar';candidate.write_bytes(b'archive')
+    folder=tmp_path/('a'*24)
+    folder.mkdir()
+    candidate=folder/'candidate.tar'
+    candidate.write_bytes(b'archive')
     observation=observe_native(encode_events(events))
     proof={'export_sha256':hashlib.sha256(b'archive').hexdigest(),'provider_transport':'native-opencode',
         'session':{'http':{'requests':3,'successful':3}},'ecc_native_hooks':observation}
@@ -145,7 +149,10 @@ def test_hook_noop_requires_verified_no_edit_events(tmp_path,events,unchanged,ex
 
 
 def test_old_or_missing_hook_proof_not_treated_as_noop(tmp_path):
-    folder=tmp_path/('a'*24);folder.mkdir(); candidate=folder/'candidate.tar';candidate.write_bytes(b'archive')
+    folder=tmp_path/('a'*24)
+    folder.mkdir()
+    candidate=folder/'candidate.tar'
+    candidate.write_bytes(b'archive')
     proof={'export_sha256':hashlib.sha256(b'archive').hexdigest(),'provider_transport':'native-opencode',
            'ecc_native_hooks':{'status':'OBSERVED_INCOMPLETE','calls':{}}}
     (folder/'evidence.json').write_text(json.dumps(proof))
@@ -153,8 +160,8 @@ def test_old_or_missing_hook_proof_not_treated_as_noop(tmp_path):
 
 
 def test_french_summary_is_delivered_through_existing_report_sink(tmp_path,monkeypatch,capsys):
-    from scripts import v2_actions as actions
     from opencode_pipeline import v2_test_sandbox
+    from scripts import v2_actions as actions
     monkeypatch.setattr(v2_test_sandbox,'scan_output',lambda *a,**k:None)
     summary=policy.build_summary_fr({},[])
     rows,notes=actions.operation_reports({'review_reports':[{'kind':'summary_fr','status':'COMPLETED','text':summary}]},tmp_path,tmp_path/'scanner',())

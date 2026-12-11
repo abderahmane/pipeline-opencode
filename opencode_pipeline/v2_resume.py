@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from pathlib import Path
+from typing import Any
 
-from .v2_real_git import git, inventory, prepare
-from .v2_worktree_guard import pack_tree
-from .v2_run_state import RunJournal
-from .v2_test_sandbox import run_tests_v2
-from .v2_image_lock import load_runtime_manifest, load_lock
 from .v2_docker import Docker
-from .v2_progress import emit
+from .v2_image_lock import load_lock, load_runtime_manifest
+from .v2_progress import ProgressCallback, emit
+from .v2_real_git import git, inventory, prepare
 from .v2_recovery import durable
-import json
+from .v2_run_state import RunJournal
+from .v2_test_sandbox import run_tests_v2, valid_test_timeout
+from .v2_worktree_guard import pack_tree
 
 
 def integrate(source: Path, head: str, target: str, *, resolution: str | None = None) -> str:
@@ -24,8 +25,8 @@ def integrate(source: Path, head: str, target: str, *, resolution: str | None = 
     automatic merge tree remains authoritative outside the conflicted paths.
     No arbitrary conflict choice, destructive rebase or model call is made.
     """
-    from .v2_real_git import OID, git_status
     from .v2_output_guard import MAX_ARCHIVE
+    from .v2_real_git import OID, git_status
     from .v2_test_profiles import protected_edit
     if not OID.fullmatch(head) or not OID.fullmatch(target) or (resolution is not None and not OID.fullmatch(resolution)):
         raise ValueError('resume-merge-identity')
@@ -79,11 +80,14 @@ def integrate(source: Path, head: str, target: str, *, resolution: str | None = 
     return merged
 
 
-def retest(source, commit, out, lock, seccomp, scanner, scanner_sha, *, target_commit, test_profile, timeout, runtime_unqualified, progress):
+def retest(source: Path, commit: str, out: Path, lock: Path, seccomp: Path, scanner: Path, scanner_sha: str, *, target_commit: str, test_profile: str, timeout: int, runtime_unqualified: bool, progress: ProgressCallback | None) -> dict[str, Any]:
     """Recheck an interrupted push on the exact current tree. No inference."""
+    if not valid_test_timeout(timeout):
+        raise ValueError('invalid-test-timeout')
     emit(progress, 'ADMISSION')
     prepare(source, commit, out, scanner, scanner_sha)
-    images = (load_runtime_manifest if runtime_unqualified else load_lock)(lock, seccomp, scanner, scanner_sha)['images']
+    images = (load_runtime_manifest(lock, seccomp, scanner, scanner_sha)
+              if runtime_unqualified else load_lock(lock, seccomp, scanner, scanner_sha))['images']
     docker = Docker()
     for image in images.values():
         docker.image(image['image_id'])
