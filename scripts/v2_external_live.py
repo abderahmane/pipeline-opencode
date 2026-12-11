@@ -179,6 +179,36 @@ def relay_close(docker: Docker, network: str, name: str) -> None:
     docker.command('network', 'rm', network, timeout=30)
 
 
+# Never publish exception text: it may contain environment values or paths.
+_RUNTIME_CODES = frozenset({
+    'ambient-provider-or-docker-credentials', 'docker-not-local', 'inspect-shape',
+    'image-identity-or-volumes', 'image-platform-or-identity', 'capture-limit',
+    'historical-lock-pin-mismatch', 'historical-lock-evidence-mismatch',
+    'historical-image-evidence-mismatch', 'historical-image-not-qualified', 'historical-registry-invalid',
+    'scanner-identity', 'scanner-untrusted-mode', 'scanner-digest-mismatch',
+    'scanner-report-missing-or-invalid', 'scanner-report-shape', 'scanner-verdict-mismatch',
+    'gateway-ledger-directory', 'gateway-ledger-file', 'external-live-input-scan',
+    'container-residual', 'unsupported-file-mode', 'root-alias',
+} | {'docker-command-failed:' + op for op in ('context', 'pull', 'image', 'create', 'cp', 'inspect', 'rm')}
+  | {prefix + role for prefix in ('historical-registry-image-mismatch-', 'historical-image-mismatch-')
+     for role in ('agent', 'gateway', 'helper', 'test', 'ecc')})
+
+
+def runtime_failure(exc: BaseException) -> str:
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return 'runtime-command-timeout'
+    if isinstance(exc, FileNotFoundError):
+        return 'runtime-file-or-executable-not-found'
+    if isinstance(exc, PermissionError):
+        return 'runtime-permission-denied'
+    if isinstance(exc, OSError):
+        return 'runtime-os-error'
+    if isinstance(exc, subprocess.SubprocessError):
+        return 'runtime-subprocess-error'
+    code = str(exc)
+    return code if code in _RUNTIME_CODES else 'runtime-error-unclassified'
+
+
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False) -> dict[str, Any]:
     if confirmed is not True or sys.platform != 'linux' or out.resolve() != out or out.exists():
         raise ValueError('external-live-authorization-or-host')
@@ -189,25 +219,38 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         'live_admission': False, 'free_proven': False, 'upstream_attempts_proven': False, 'published': False,
         'transport_mode': 'FIXTURE' if fixture else 'LIVE_SYNTHETIC'}
     stage = 'catalog'
+    runtime: dict[str, str] = {}
     send: Transport = fixture_transport(route) if fixture else request
     try:
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         stage = 'pinned-runtime'
+        runtime['runtime_step'] = 'docker-context'
         docker = Docker()
+        runtime['runtime_step'] = 'historical-evidence'
         old, _, refs = prep.historical()
-        images = prep.restore_pinned(docker, refs, old)
+        images = prep.restore_pinned(docker, refs, old, diagnostics=runtime)
+        runtime.clear()
+        runtime.update(runtime_step='scanner-restore-and-verify', runtime_role='ecc')
         seccomp = prep.OLD / 'seccomp.json'
         scanner = out / 'gitleaks'
         prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
+        runtime.clear()
+        runtime['runtime_step'] = 'quota-initialization'
         quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
         rid = secrets.token_hex(12)
         token = secrets.token_urlsafe(48)
         forbidden = (key.encode(), token.encode())
+        runtime['runtime_step'] = 'synthetic-input-pack'
         src = out / 'synthetic'
         src.mkdir(mode=0o700)
-        (src / 'canary.txt').write_text('red')
+        canary = src / 'canary.txt'
+        canary.write_text('red')
+        # pack_tree only admits regular files with Git-compatible modes.
+        # The synthetic public file remains inside a private 0700 directory.
+        canary.chmod(0o644)
         raw, baseline = pack_tree(src, exclude_generated=True)
+        runtime['runtime_step'] = 'synthetic-input-scan'
         if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
             raise ValueError('external-live-input-scan')
         stage = 'native-session'
@@ -273,8 +316,11 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             except BaseException:
                 failed(journal)
                 raise
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         report.update(status='BLOCKED', failed_stage=stage)
+        if stage == 'pinned-runtime':
+            runtime.setdefault('runtime_reason', runtime_failure(exc))
+            report.update(runtime)
     finally:
         # Only the explicit metadata report is uploaded. No raw model output,
         # key, Docker config, session store or private ledger is published.

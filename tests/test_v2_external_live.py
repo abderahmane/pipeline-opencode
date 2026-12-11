@@ -145,3 +145,96 @@ def test_state_archive(tmp_path, name):
     else:
         sidecar.restore_state(encoded, tmp_path)
         assert (tmp_path / name).read_bytes() == b'{}'
+
+
+@pytest.mark.parametrize('gateway', ['freellmapi', 'omniroute'])
+def test_private_umask_public_canary_reaches_native_session(tmp_path, monkeypatch, gateway):
+    # Reproduce the real staging path, with Docker/registry/scanner stubbed.
+    # Before the fix pack_tree rejects the 0600 file under controller umask 077.
+    import os
+    import stat
+
+    from opencode_pipeline.v2_output_guard import validate_archive
+
+    selected = gate.Route(gateway, 'fixture', 'fixture-model',
+                          'fixture-model' if gateway == 'freellmapi' else 'fixture/fixture-model',
+                          gate.PORTS[gateway])
+    out = tmp_path / 'out'
+    monkeypatch.setattr(harness, 'Docker', Mock())
+    monkeypatch.setattr(harness.prep, 'historical', Mock(return_value=({'scanner_sha256': 'a' * 64}, {}, {})))
+    monkeypatch.setattr(harness.prep, 'restore_pinned', Mock(return_value={'ecc': 'ecc-image'}))
+    monkeypatch.setattr(harness.prep, 'copy_scanner', Mock())
+    calls = []
+
+    def scan(raw, scanner, expected):
+        calls.append(raw)
+        assert stat.S_IMODE((out / 'synthetic').stat().st_mode) == 0o700
+        assert stat.S_IMODE((out / 'synthetic' / 'canary.txt').stat().st_mode) == 0o644
+        assert stat.S_IMODE((out / 'fixture-quota' / 'gateway-quota.sqlite3').stat().st_mode) == 0o600
+        assert {e.name: e.data for e in validate_archive(raw)} == {'canary.txt': b'red'}
+        return {'status': 'PASS'}
+
+    monkeypatch.setattr(harness, 'scan_archive', scan)
+    journal = Mock(side_effect=ValueError('test-stop-before-docker-session'))
+    monkeypatch.setattr(harness, 'RunJournal', journal)
+    old = os.umask(0o022)
+    try:
+        report = harness.run(selected, 'synthetic-fixture-only', out, confirmed=True, fixture=True)
+    finally:
+        os.umask(old)
+    assert report['failed_stage'] == 'native-session'
+    assert len(calls) == 1
+    journal.assert_called_once()
+    assert 'runtime_reason' not in report
+    assert report['pilot_only'] and not report['production_ready']
+
+
+@pytest.mark.parametrize('raw,expected', [
+    (b'Error response from daemon: unauthorized: test-secret', 'registry-authentication-denied'),
+    (b'manifest unknown', 'registry-manifest-unavailable'),
+    (b'no matching manifest for linux/amd64', 'registry-platform-unavailable'),
+    (b'toomanyrequests: test-secret', 'registry-rate-limited'),
+    (b'no space left on device', 'docker-storage-exhausted'),
+    (b'digest mismatch', 'registry-integrity-error'),
+    (b'dial tcp: i/o timeout', 'registry-network-error'),
+    (b'arbitrary test-secret', 'registry-pull-failed-unclassified'),
+])
+def test_runtime_pull_reason_is_redacted(raw, expected):
+    assert harness.prep.pinned_pull_reason(raw) == expected
+
+
+def test_runtime_reports_failed_pull_role_without_raw_output(route, tmp_path, monkeypatch):
+    import os
+
+    from opencode_pipeline.v2_docker import DockerError
+
+    docker = Mock()
+    docker.result.return_value = (1, b'unauthorized: test-secret')
+    monkeypatch.setattr(harness, 'Docker', Mock(return_value=docker))
+    monkeypatch.setattr(harness.prep, 'image_id', Mock(side_effect=DockerError('docker-command-failed:image')))
+    old = os.umask(0o022)
+    try:
+        report = harness.run(route, 'synthetic-fixture-only', tmp_path / 'out', confirmed=True, fixture=True)
+    finally:
+        os.umask(old)
+    assert report['failed_stage'] == 'pinned-runtime'
+    assert report['runtime_step'] == 'registry-pull'
+    assert report['runtime_role'] == 'agent'
+    assert report['runtime_reason'] == 'registry-authentication-denied'
+    assert 'test-secret' not in (tmp_path / 'out' / 'summary.json').read_text()
+    assert report['pilot_only'] and not report['live_admission']
+    docker.result.assert_called_once()
+
+
+def test_runtime_unknown_exception_is_redacted(route, tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(harness, 'Docker', Mock(side_effect=ValueError('test-secret')))
+    old = os.umask(0o022)
+    try:
+        report = harness.run(route, 'synthetic-fixture-only', tmp_path / 'out', confirmed=True, fixture=True)
+    finally:
+        os.umask(old)
+    assert report['runtime_step'] == 'docker-context'
+    assert report['runtime_reason'] == 'runtime-error-unclassified'
+    assert 'test-secret' not in (tmp_path / 'out' / 'summary.json').read_text()

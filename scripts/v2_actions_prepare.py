@@ -76,17 +76,56 @@ def historical() -> tuple[dict, dict, dict]:
     return lock, reports, refs
 
 
-def restore_pinned(docker: Docker, refs: dict, old: dict) -> dict[str, str]:
+def pinned_pull_reason(raw: bytes) -> str:
+    """Return fixed public categories, never registry output or credentials."""
+    msg = raw.lower()
+    groups = (
+        ('registry-rate-limited', (b'toomanyrequests', b'too many requests', b'rate limit', b'429 too many')),
+        ('registry-authentication-denied', (b'unauthorized', b'authentication required', b'access denied',
+                                           b'pull access denied', b'denied:', b'401 unauthorized', b'403 forbidden')),
+        ('registry-platform-unavailable', (b'no matching manifest', b'no match for platform',
+                                           b'platform not found')),
+        ('registry-manifest-unavailable', (b'manifest unknown', b'manifest not found', b'name unknown',
+                                           b'not found', b'404 not found')),
+        ('docker-storage-exhausted', (b'no space left on device', b'disk quota exceeded')),
+        ('registry-integrity-error', (b'digest mismatch', b'verification failed', b'unexpected digest',
+                                      b'failed to verify', b'digest did not match')),
+        ('registry-network-error', (b'tls handshake timeout', b'i/o timeout', b'connection refused',
+                                    b'connection reset', b'no such host', b'network is unreachable',
+                                    b'context deadline exceeded', b'certificate signed by unknown authority',
+                                    b'502 bad gateway', b'503 service unavailable', b'504 gateway timeout')),
+    )
+    for reason, markers in groups:
+        if any(marker in msg for marker in markers):
+            return reason
+    return 'registry-pull-failed-unclassified'
+
+
+def restore_pinned(docker: Docker, refs: dict, old: dict, *, diagnostics: dict[str, str] | None = None) -> dict[str, str]:
     expected = {r: row['image_id'] for r, row in old['images'].items()} | {'ecc': LINUX_IMAGE}
     for role, image in expected.items():
+        if diagnostics is not None:
+            diagnostics.update(runtime_role=role, runtime_step='local-image-inspect')
+            diagnostics.pop('runtime_reason', None)
         try:
             present = image_id(docker, image) == image
         except (DockerError, ValueError):
             present = False
         if not present:
-            docker.command('pull', '--platform=linux/amd64', refs[role], timeout=1800, limit=4*1024**2)
+            if diagnostics is None:
+                docker.command('pull', '--platform=linux/amd64', refs[role], timeout=1800, limit=4*1024**2)
+            else:
+                diagnostics['runtime_step'] = 'registry-pull'
+                code, raw = docker.result('pull', '--platform=linux/amd64', refs[role], timeout=1800,
+                                          limit=4*1024**2, merge_stderr=True)
+                if code:
+                    diagnostics['runtime_reason'] = pinned_pull_reason(raw)
+                    raise DockerError('docker-command-failed:pull')
+                diagnostics['runtime_step'] = 'registry-image-identity'
             if image_id(docker, refs[role]) != image or refs[role] not in docker.inspect('image', 'inspect', refs[role]).get('RepoDigests', []):
                 raise ValueError('historical-registry-image-mismatch-' + role)
+        if diagnostics is not None:
+            diagnostics['runtime_step'] = 'local-image-identity'
         if image_id(docker, image) != image:
             raise ValueError('historical-image-mismatch-' + role)
     return expected
