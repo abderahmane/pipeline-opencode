@@ -72,7 +72,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py
+          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py
           --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
@@ -91,6 +91,12 @@ jobs:
       fail-fast: false
       matrix:
         gateway: [freellmapi, omniroute]
+        pilot_role: [developer]
+        include:
+          - gateway: freellmapi
+            pilot_role: auditor
+          - gateway: freellmapi
+            pilot_role: orchestrator
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,15 +108,16 @@ jobs:
       - name: Native OpenCode + ECC, simulated upstream
         env:
           GATEWAY: ${{ matrix.gateway }}
+          PILOT_ROLE: ${{ matrix.pilot_role }}
         run: |
           request_model=fixture-model
           if [ "$GATEWAY" = omniroute ]; then request_model=fixture/fixture-model; fi
           python -m scripts.v2_external_live "$GATEWAY" --provider fixture --model fixture-model \
-            --request-model "$request_model" --fixture --out "$RUNNER_TEMP/gateway-fixture"
+            --request-model "$request_model" --pilot-role "$PILOT_ROLE" --fixture --out "$RUNNER_TEMP/gateway-fixture"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gateway-native-fixture-${{ matrix.gateway }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gateway-native-fixture-${{ matrix.gateway }}-${{ matrix.pilot_role }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-fixture/summary.json
           retention-days: 7
   gateway-native-live:
@@ -150,9 +157,10 @@ jobs:
           V2_GATEWAY_API_KEY: ${{ secrets.V2_GATEWAY_API_KEY }}
           V2_GATEWAY_ENV_FILE: ${{ secrets.V2_GATEWAY_ENV_FILE }}
           V2_GATEWAY_STATE_B64: ${{ secrets.V2_GATEWAY_STATE_B64 }}
+          PILOT_ROLE: ${{ vars.V2_FREELLMAPI_PILOT_ROLE || 'developer' }}
         run: >-
           python -m scripts.v2_gateway_sidecar "$GATEWAY"
-          --confirm-isolated-free-account --out "$RUNNER_TEMP/gateway-live"
+          --confirm-isolated-free-account --pilot-role "$PILOT_ROLE" --out "$RUNNER_TEMP/gateway-live"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

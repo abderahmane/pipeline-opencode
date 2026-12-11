@@ -49,8 +49,8 @@ class StrictWitness(OutputWitness):
 class EditBoundary:
     """Filter advertised tools; validate a complete upstream reply before release."""
 
-    def __init__(self, readable: frozenset[str], editable: frozenset[str]):
-        if (not readable or not editable or not editable <= readable
+    def __init__(self, readable: frozenset[str], editable: frozenset[str], *, read_only: bool = False):
+        if (not readable or (not editable and not read_only) or (read_only and editable) or not editable <= readable
                 or any(classify_name(p) != 'keep' for p in readable)):
             raise ValueError('real-provider-inventory')
         self.readable, self.editable = readable, editable
@@ -95,7 +95,7 @@ class EditBoundary:
                     if not isinstance(tool, dict) or tool.get('type') != 'function' or not isinstance(tool.get('function'), dict):
                         raise ValueError('real-provider-tool-shape')
                     name = tool['function'].get('name')
-                    if name in ('read', 'edit'):
+                    if name == 'read' or (name == 'edit' and self.editable):
                         if name in offered:
                             raise ValueError('real-provider-tool-duplicate')
                         offered.add(name)

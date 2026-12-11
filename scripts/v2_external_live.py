@@ -45,6 +45,11 @@ from opencode_pipeline.v2_external_live import (
     CANARY_PATH,
     native_transport,
 )
+from opencode_pipeline.v2_external_roles import (
+    readonly_gateway,
+    role_config,
+    role_spec,
+)
 from opencode_pipeline.v2_failure_detail import (
     AgentExit,
     agent_output_diagnostic,
@@ -63,7 +68,7 @@ from opencode_pipeline.v2_staging import scan_archive
 from opencode_pipeline.v2_test_sandbox import failed, scan_output
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_actions_prepare as prep
-from scripts.v2_r10_gateway import EditFixture
+from scripts.v2_r10_gateway import EditFixture, completion
 
 PROMPT = ('Synthetic public test. The file /work/canary.txt contains exactly red. '
           'Use the edit tool on that file to replace red with green. Then stop.')
@@ -136,6 +141,35 @@ def fixture_transport(route: Route) -> Transport:
         data['model'] = route.model
         headers = {'x-routed-via': route.identity, 'x-fallback-attempts': '0'}
         return Reply(200, headers, json.dumps(data).encode())
+
+    return send
+
+
+def readonly_fixture_transport(route: Route, role: str) -> Transport:
+    spec = role_spec(role)
+    call = {'id': 'call_' + secrets.token_hex(12), 'type': 'function',
+            'function': {'name': 'read', 'arguments': json.dumps({'path': CANARY_PATH})}}
+    issued = False
+
+    def send(selected: Route, key: str, body: dict[str, Any] | None) -> Reply:
+        nonlocal issued
+        if selected != route or key != 'synthetic-fixture-only':
+            raise ValueError('external-fixture-route')
+        if body is None:
+            return Reply(200, {}, json.dumps({'data': [{'id': route.request_model}]}).encode())
+        if not body.get('tools'):
+            raw = completion(route.model, False, 'Synthetic role qualification')
+        elif {t['function']['name'] for t in body['tools']} != {'read'}:
+            raise ValueError('external-fixture-role-tools')
+        elif not issued:
+            issued = True
+            raw = completion(route.model, False, '', call)
+        elif any(m.get('role') == 'tool' and m.get('tool_call_id') == call['id']
+                 and 'green' in str(m.get('content')) for m in body['messages']):
+            raw = completion(route.model, False, spec.expected)
+        else:
+            raise ValueError('external-fixture-read-not-replayed')
+        return Reply(200, {'x-routed-via': route.identity, 'x-fallback-attempts': '0'}, raw)
 
     return send
 
@@ -308,7 +342,11 @@ def observe_transport(send: Transport, events: list[dict[str, Any]]) -> Transpor
     return observed
 
 
-def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False) -> dict[str, Any]:
+def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
+        pilot_role: str = 'developer') -> dict[str, Any]:
+    spec = role_spec(pilot_role) if pilot_role != 'developer' else None
+    if spec is not None and (route.gateway != 'freellmapi' or (not fixture and not route.qualified_dispatch)):
+        raise ValueError('external-role-route')
     if confirmed is not True or sys.platform != 'linux' or out.resolve() != out or out.exists():
         raise ValueError('external-live-authorization-or-host')
     os.umask(0o077)
@@ -317,16 +355,22 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         'route': route.identity, 'synthetic': True, 'pilot_only': True, 'production_ready': False,
         'live_admission': False, 'free_proven': False, 'upstream_attempts_proven': False, 'published': False,
         'transport_mode': 'FIXTURE' if fixture else 'LIVE_SYNTHETIC'}
+    if spec is not None:
+        report.update(pilot_role=pilot_role, ecc_agent=spec.agent, audit_independence_proven=False,
+                      role_scope='synthetic-read-only-not-ecc-command')
     stage = 'catalog'
     runtime: dict[str, str] = {}
     events: list[dict[str, Any]] = []
     native_step = 'not-started'
     ledger: Ledger | None = None
-    send = observe_transport(fixture_transport(route) if fixture else request, events)
+    source = (readonly_fixture_transport(route, pilot_role) if spec is not None else fixture_transport(route)) if fixture else request
+    send = observe_transport(source, events)
     scoped_canary = not fixture and route.gateway == 'freellmapi'
     prompt = (PROMPT + ' Use the exact absolute path /work/canary.txt in every tool call. '
               'Do not inspect directories or other files. The original text is known; edit it directly.'
               if scoped_canary else PROMPT)
+    if spec is not None:
+        prompt = spec.prompt
     try:
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
@@ -351,7 +395,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         src = out / 'synthetic'
         src.mkdir(mode=0o700)
         canary = src / 'canary.txt'
-        canary.write_text('red')
+        canary.write_text('green' if spec is not None else 'red')
         # pack_tree only admits regular files with Git-compatible modes.
         # The synthetic public file remains inside a private 0700 directory.
         canary.chmod(0o644)
@@ -365,12 +409,17 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
             native_step = 'budget-and-ledger'
             budget = Budget(journal.root / 'budget.db', rid, Limits(NATIVE_DAILY_CALLS, 240, 1))
-            ledger = Ledger(journal.root / 'ledger.db', rid, 'tdd')
+            ledger = Ledger(journal.root / 'ledger.db', rid, 'code-review' if spec is not None else 'tdd')
             native_step = 'trusted-gateway'
-            app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
-                                readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
-                                authorized=True, transport=native_transport(route, quota, confirmed=confirmed, send=send,
-                                                                            synthetic_canary=scoped_canary))
+            transport = native_transport(route, quota, confirmed=confirmed, send=send,
+                                         synthetic_canary=scoped_canary)
+            if spec is None:
+                app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
+                                    readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
+                                    authorized=True, transport=transport)
+            else:
+                app = readonly_gateway(pilot_role, budget, ledger, model=route.request_model,
+                                       token=token, key=key, transport=transport)
             # Unix path stays short enough for AF_UNIX; the private directory is
             # not mounted. Only its socket is exposed to the trusted relay.
             native_step = 'unix-relay-server'
@@ -386,12 +435,18 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                             native_step = 'relay-start'
                             network, relay = relay_start(docker, images['helper'], rid, seccomp, path)
                             try:
-                                cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
+                                cfg = (json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
+                                       if spec is None else role_config(pilot_role))
                                 observed: dict[str, Any] = {}
                                 journal.transition('RUNNING')
                                 native_step = 'opencode-agent'
-                                code, output, snapshot = agent_snapshot(volume, images['agent'], network,
-                                    cfg, prompt, token, 240, forbidden, ecc_observation=observed)
+                                if spec is None:
+                                    code, output, snapshot = agent_snapshot(volume, images['agent'], network,
+                                        cfg, prompt, token, 240, forbidden, ecc_observation=observed)
+                                else:
+                                    code, output, snapshot = agent_snapshot(volume, images['agent'], network,
+                                        cfg, prompt, token, 240, forbidden, agent=spec.agent, role='auditor',
+                                        model='pipeline-budget/' + pilot_role, external_readonly=True)
                                 journal.transition('EXITED')
                                 if code:
                                     exc = AgentExit('external-live-agent-exit', code)
@@ -409,25 +464,30 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 native_step = 'session-reader'
                 rows = {'ledger': ledger.rows()}
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
-                                           old['scanner_sha256'], forbidden, real_prompt=prompt)
+                                           old['scanner_sha256'], forbidden, real_prompt=prompt,
+                                           external_role=pilot_role if spec is not None else None)
                 native_step = 'ecc-reconciliation'
-                hooks = reconcile(observed, rows)
+                hooks = reconcile(observed, rows) if spec is None else {'status': 'NOT_APPLICABLE', 'scope': 'read-only'}
                 journal.transition('EXPORTING')
                 native_step = 'export-guard'
                 exported = volume.export()
                 guard = inspect_export(exported, baseline['manifest'], baseline_modes=baseline['modes'])
-                if (guard.get('ok') is not True or guard.get('changed') != ['canary.txt'] or guard.get('removed')
+                if (guard.get('ok') is not True or guard.get('changed') != (['canary.txt'] if spec is None else []) or guard.get('removed')
                         or {e.name: e.data for e in validate_archive(exported) if e.data is not None} != {'canary.txt': b'green'}
                         or any(v in exported for v in forbidden)
                         or scan_archive(exported, scanner, old['scanner_sha256'])['status'] != 'PASS'):
                     raise ValueError('external-live-export')
                 report.update(status=('FIXTURE_NATIVE_PASS' if fixture else
                                       'SYNTHETIC_NATIVE_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'),
-                              native_session=session, ecc_hooks=hooks, canary_edit='PASS', budget=budget.summary(),
+                              native_session=session, ecc_hooks=hooks, budget=budget.summary(),
                               quota=quota.summary(route),
                               provider_identity=('SIMULATED' if fixture else 'GATEWAY_REPORTED_MATCH'
                                                  if route.gateway == 'freellmapi' else 'UPSTREAM_NOT_PROVEN'),
                               export_sha256=hashlib.sha256(exported).hexdigest())
+                if spec is None:
+                    report['canary_edit'] = 'PASS'
+                else:
+                    report.update(canary_read='PASS', readonly_export='PASS')
                 proof = json.dumps(report, sort_keys=True).encode()
                 durable(journal.root / 'evidence.json', proof)
                 journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())
@@ -468,6 +528,7 @@ def main() -> int:
     parser.add_argument('--request-model', required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
+    parser.add_argument('--pilot-role', choices=('developer', 'auditor', 'orchestrator'), default='developer')
     parser.add_argument('--fixture', action='store_true', help='Offline mock upstream; no real gateway or credentials')
     args = parser.parse_args()
     key = os.environ.pop('V2_GATEWAY_API_KEY', '')
@@ -479,7 +540,7 @@ def main() -> int:
         parser.error('explicit authorization and gateway key required')
     try:
         route = Route(args.gateway, args.provider, args.model, args.request_model, PORTS[args.gateway])
-        report = run(route, key, args.out, confirmed=True, fixture=args.fixture)
+        report = run(route, key, args.out, confirmed=True, fixture=args.fixture, pilot_role=args.pilot_role)
         print(json.dumps(report, sort_keys=True))
         return 0 if report['status'] in ('SYNTHETIC_NATIVE_PASS', 'FIXTURE_NATIVE_PASS') else 2
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):

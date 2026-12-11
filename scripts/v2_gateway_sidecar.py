@@ -137,6 +137,7 @@ def main() -> int:
     parser.add_argument('gateway', choices=sorted(IMAGES))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
+    parser.add_argument('--pilot-role', choices=('developer', 'auditor', 'orchestrator'), default='developer')
     args = parser.parse_args()
     if not args.confirm_isolated_free_account or os.getenv('GITHUB_ACTIONS') != 'true':
         parser.error('protected GitHub LIVE qualification only')
@@ -152,6 +153,8 @@ def main() -> int:
         parser.error('fresh absolute output directory required')
     try:
         bootstrap = args.gateway == 'freellmapi' and not key
+        if args.pilot_role != 'developer' and not bootstrap:
+            raise ValueError('sidecar-role-requires-freellmapi-bootstrap')
         if not config or (args.gateway == 'omniroute' and (not key or not state)) or (bootstrap and state):
             raise ValueError('sidecar-configuration-required')
         image = validate_image(args.gateway, os.environ['V2_GATEWAY_IMAGE'])
@@ -228,7 +231,7 @@ def main() -> int:
                 else:
                     raise ValueError('sidecar-not-ready-or-model-unlisted')
                 stage = 'native-session'
-                result = run(route, key, args.out, confirmed=True)
+                result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role)
                 print(json.dumps(result, sort_keys=True))
                 return 0 if result['status'] == 'SYNTHETIC_NATIVE_PASS' else 2
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):

@@ -96,7 +96,20 @@ def normalize_snapshot(raw: bytes, forbidden: tuple[bytes, ...]) -> bytes:
 
 
 def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, Any]], active: Any,
-                     evidence: dict[str, Any], *, agent: str = 'pipeline-edit', model: str = 'developer', real_prompt: str | None = None) -> dict[str, Any]:
+                     evidence: dict[str, Any], *, agent: str = 'pipeline-edit', model: str = 'developer', real_prompt: str | None = None,
+                     read_only_text: str | None = None) -> dict[str, Any]:
+    if read_only_text is not None:
+        from .v2_external_roles import role_spec
+        spec = role_spec(model)
+        if (agent, real_prompt, read_only_text) != (spec.agent, spec.prompt, spec.expected):
+            raise ValueError('external-role-evidence')
+        request_rows = [r for r in evidence['ledger'] if r.get('event') == 'request']
+        result_rows = [r for r in evidence['ledger'] if r.get('event') == 'result']
+        if (not request_rows or any(r.get('alias') != model for r in request_rows)
+                or len(request_rows) != len(result_rows)
+                or len({r['id'] for r in request_rows}) != len(request_rows)
+                or {r['id'] for r in request_rows} != {r['id'] for r in result_rows}):
+            raise ValueError('external-role-evidence')
     if len(sessions) != 1 or not active_empty(active):
         raise ValueError('direct-session-inventory')
     session = sessions[0]
@@ -125,7 +138,10 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
         texts[digest(''.join(p['text'] for p in row['content'] if p['type'] == 'text'))] += 1
         for part in row['content']:
             if part['type'] == 'tool':
-                calls[(part['id'], part['name'], digest(part['state']['input']))] += 1
+                args = part['state']['input']
+                if read_only_text is not None and (not isinstance(args, dict) or args.get('path') != '/work/canary.txt'):
+                    raise ValueError('external-role-tool-path')
+                calls[(part['id'], part['name'], digest(args))] += 1
     expected_calls: Counter[tuple[str, str, str]] = Counter()
     expected_texts: Counter[str] = Counter()
     for row in evidence['ledger']:
@@ -147,10 +163,14 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
     else:
         # Real runs may read several files and edit several times, but every
         # call must be independently observed, unique, and from the allowed set.
-        if (not calls or not any(k[1] == 'edit' for k in calls)
-                or any(k[1] not in ('read', 'edit') or n != 1 for k, n in calls.items())
+        required = 'read' if read_only_text is not None else 'edit'
+        allowed = ('read',) if read_only_text is not None else ('read', 'edit')
+        if (not calls or not any(k[1] == required for k in calls)
+                or any(k[1] not in allowed or n != 1 for k, n in calls.items())
                 or len({k[0] for k in calls}) != len(calls)):
             raise ValueError('direct-real-tool-inventory')
+        if read_only_text is not None and texts[digest(read_only_text)] != 1:
+            raise ValueError('external-role-result')
         if extra:
             title = digest(session.get('title'))
             if sum(extra.values()) != 1 or extra[title] != 1:
@@ -170,13 +190,21 @@ class _NativeCreate(TypedDict, total=False):
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
     from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
     if native and (not permitted or model.partition('/')[0] not in ('opencode','openrouter') or native_evidence is None):
         raise ValueError('agent-profile-not-allowed')
-    if not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
+    if external_readonly:
+        from .v2_external_roles import role_config, role_spec
+        alias = model.removeprefix('pipeline-budget/')
+        spec = role_spec(alias)
+        if (native or role != 'auditor' or model != 'pipeline-budget/' + alias
+                or agent != spec.agent or prompt != spec.prompt or cfg != role_config(alias)
+                or ecc_observation is not None or native_command is not None):
+            raise ValueError('agent-profile-not-allowed')
+    elif not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
     if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
         raise ValueError('agent-container-role')
@@ -307,7 +335,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 
 
 def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, evidence: dict[str, Any],
-                     scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None) -> dict[str, Any]:
+                     scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None,
+                     external_role: str | None = None) -> dict[str, Any]:
+    if external_role is not None and (native_phase is not None or parent_only):
+        raise ValueError('external-role-reader')
     if scan_archive(snapshot, scanner, scanner_sha)['status'] != 'PASS':
         raise ValueError('snapshot-secret-scan')
     rid = secrets.token_hex(12)
@@ -354,6 +385,12 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                     if report['consistent'] is not True:
                         raise ValueError('native-session-reconciliation')
                     report.update(status='PASS', independent_reader=True, sessions=2)
+                elif external_role is not None:
+                    from .v2_external_roles import role_spec
+                    spec = role_spec(external_role)
+                    report = direct_reconcile(sessions, messages[sessions[0]['id']], active, evidence,
+                                              agent=spec.agent, model=external_role, real_prompt=real_prompt,
+                                              read_only_text=spec.expected)
                 else:
                     report = direct_reconcile(sessions, messages[sessions[0]['id']], active, evidence,
                                               agent='pipeline-orchestrator' if parent_only else 'pipeline-edit',
