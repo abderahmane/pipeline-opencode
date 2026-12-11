@@ -115,6 +115,11 @@ class Quiet(WSGIRequestHandler):
 class UnixServer(WSGIServer):
     address_family = socket.AF_UNIX
 
+    def __init__(self, address: str, handler: type[WSGIRequestHandler]) -> None:
+        # WSGIServer inherits TCPServer's tuple-only type stub, but the
+        # runtime accepts a Unix socket path when address_family is AF_UNIX.
+        super().__init__(address, handler)  # type: ignore[arg-type]
+
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = 'localhost', 0
@@ -306,7 +311,7 @@ def response_shape(route: Route, raw: bytes) -> dict[str, Any]:
         shape['nonzero_cost'] = any(usage.get(k, 0) != 0 for k in ('cost', 'total_cost'))
     choices = data.get('choices')
     shape['single_choice'] = isinstance(choices, list) and len(choices) == 1
-    if shape['single_choice'] and isinstance(choices[0], dict):
+    if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict):
         choice = choices[0]
         reason = choice.get('finish_reason')
         shape['finish_reason'] = reason if reason in ('stop', 'tool_calls', 'length', 'content_filter', 'function_call') else 'other'

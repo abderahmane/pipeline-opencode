@@ -297,6 +297,14 @@ def test_qualified_dispatch_refuses_other_provider_or_model():
         gate.Route('omniroute', 'groq', 'model', 'groq/model', 20128, qualified_dispatch=True)
 
 
+@pytest.mark.parametrize('choices,single', [(None, False), ({}, False), ([], False),
+                                            ([None], True), ([{}, {}], False)])
+def test_response_shape_handles_non_message_choices(route, choices, single):
+    shape = harness.response_shape(route, json.dumps({'choices': choices}).encode())
+    assert shape['single_choice'] is single
+    assert 'finish_reason' not in shape
+
+
 def test_observe_transport_preserves_reply_and_redacts(route):
     secret = 'private-provider-secret'
     original = gate.Reply(200, {'x-routed-via': secret, 'x-fallback-trail': secret},
