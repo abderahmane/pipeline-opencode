@@ -10,6 +10,8 @@ _REASONS = frozenset('''
 agent-cli-exit agent-process-exit agent-release-missing agent-exit-marker-invalid agent-failed agent-not-stopped agent-profile-not-allowed agent-container-role
 snapshot-content-or-size snapshot-entry snapshot-total snapshot-trailer snapshot-empty snapshot-mutated snapshot-secret-scan
 reader-session-id reader-detail reader-output-limit-or-token reader-not-ready reader-exit
+external-ecc-command-profile external-ecc-command-scope external-ecc-command-identity external-ecc-command-template external-ecc-command-witness external-ecc-command-reader external-ecc-test-red external-ecc-test-green external-ecc-test-mutated-export
+ecc-native-command-server ecc-native-command-session ecc-native-command-not-registered ecc-native-command-launcher-mismatch ecc-native-command-not-succeeded ecc-native-command-identity ecc-native-command-content
 native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
 unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response direct-real-tool-inventory
 external-live-catalog external-live-agent-exit external-live-export external-relay-network external-relay-seccomp external-relay-attestation external-relay-not-ready

@@ -190,12 +190,19 @@ class _NativeCreate(TypedDict, total=False):
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
     from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
     if native and (not permitted or model.partition('/')[0] not in ('opencode','openrouter') or native_evidence is None):
         raise ValueError('agent-profile-not-allowed')
+    if external_command_fixture:
+        from scripts.v2_external_ecc import validate_profile
+
+        if (native or external_readonly or ecc_observation is not None or native_command is None
+                or agent != 'pipeline-orchestrator' or model != 'pipeline-budget/orchestrator'):
+            raise ValueError('external-ecc-command-profile')
+        validate_profile(json.loads(cfg), native_command, prompt, role)
     if external_readonly:
         from .v2_external_roles import role_config, role_spec
         alias = model.removeprefix('pipeline-budget/')
@@ -206,6 +213,8 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             raise ValueError('agent-profile-not-allowed')
     elif not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
+    if native_command is not None and not (native or external_command_fixture):
+        raise ValueError('ecc-native-command-not-registered')
     if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
         raise ValueError('agent-container-role')
     name = volume.name + '-agent'
@@ -224,10 +233,12 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
         cfg = provider.configure(cfg)
         launcher = 'set -eu\n' + (stage() + ('export ECC_HOOK_PROFILE='+ecc_profile+'\n' if ecc_profile in ('minimal','standard','strict') else '') + 'export ECC_DISABLED_HOOKS='+shlex.quote(ecc_disabled_hooks)+'\n' if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + NATIVE_WAIT
     if native_command is not None:
-        if not native or native_command not in names() or native_command not in json.loads(cfg).get('commands', {}):
+        if native_command not in names() or native_command not in json.loads(cfg).get('commands', {}):
             raise ValueError('ecc-native-command-not-registered')
         from .v2_command_api import launcher as command_launcher
         entry = '(umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")'
+        if external_command_fixture:
+            entry = '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"'
         if launcher.count(entry) != 1:
             raise ValueError('ecc-native-command-launcher-mismatch')
         launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command), 1)
@@ -336,7 +347,9 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 
 def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, evidence: dict[str, Any],
                      scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None,
-                     external_role: str | None = None) -> dict[str, Any]:
+                     external_role: str | None = None, expected_command_text: str | None = None) -> dict[str, Any]:
+    if expected_command_text is not None and (native_phase is None or parent_only or external_role is not None):
+        raise ValueError('external-ecc-command-reader')
     if external_role is not None and (native_phase is not None or parent_only):
         raise ValueError('external-role-reader')
     if scan_archive(snapshot, scanner, scanner_sha)['status'] != 'PASS':
@@ -385,6 +398,10 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                     if report['consistent'] is not True:
                         raise ValueError('native-session-reconciliation')
                     report.update(status='PASS', independent_reader=True, sessions=2)
+                    if expected_command_text is not None:
+                        from scripts.v2_external_ecc import command_witness
+
+                        report['ecc_command'] = command_witness(sessions, messages, expected_command_text)
                 elif external_role is not None:
                     from .v2_external_roles import role_spec
                     spec = role_spec(external_role)

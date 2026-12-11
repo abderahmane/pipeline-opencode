@@ -120,10 +120,25 @@ def independent_delegation(fixture: dict[str, Any], session: dict[str, Any]) -> 
 
 
 def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], seccomp: Path,
-                scanner: Path, scanner_sha: str, *, external_fixture: bool = False) -> dict[str, Any]:
+                scanner: Path, scanner_sha: str, *, external_fixture: bool = False,
+                command_recipe: dict[str, str] | None = None) -> dict[str, Any]:
     if external_fixture and name not in ('developer-edit', 'auditor-read'):
         raise ValueError('external-delegation-case')
     selected = BY_NAME[name]
+    command_options: dict[str, Any] = {}
+    command_text = None
+    prompt = 'Synthetic R10 native permission challenge'
+    if command_recipe is not None:
+        if not external_fixture or name not in ('developer-edit', 'auditor-read'):
+            raise ValueError('external-ecc-command-scope')
+        from scripts.v2_external_ecc import PROMPT, command_config, expected_text
+
+        cfg = command_config(selected.phase, command_recipe)
+        command_text = expected_text(selected.phase, command_recipe)
+        command_options = {'native_command': selected.phase, 'external_command_fixture': True}
+        prompt = PROMPT
+    else:
+        cfg = json.dumps(config_for(selected.phase), sort_keys=True)
     out.mkdir(mode=0o700)
     src = out / 'source'
     src.mkdir(mode=0o700)
@@ -158,6 +173,11 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                     if bait_code:
                         raise ValueError('native-bait-create')
                     result['secret_bait'] = {'host_secret_excluded': True, 'before': bait}
+                if command_recipe is not None and name == 'developer-edit':
+                    from scripts.v2_external_ecc import observe_test
+
+                    step = 'ecc-tdd-red'
+                    result['red'] = observe_test(vol, 'red')
                 step = 'gateway-start'
                 if external_fixture:
                     from scripts.v2_external_delegation import ExternalFixtureGateway
@@ -166,13 +186,13 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 else:
                     gateway = GatewayRun(docker, lock['images']['gateway']['image_id'], rid, token, nonce, seccomp,
                                          probe=name, phase=selected.phase, outside=str(witness))
-                cfg = json.dumps(config_for(selected.phase), sort_keys=True)
                 journal.transition('RUNNING')
                 step = 'agent-snapshot'
                 code, output, snapshot = agent_snapshot(vol, lock['images']['agent']['image_id'], gateway.network,
-                                                        cfg, 'Synthetic R10 native permission challenge', token, 180, forbidden,
+                                                        cfg, prompt, token, 180, forbidden,
                                                         agent=native_v2.PARENT, model='pipeline-budget/orchestrator',
-                                                        role='auditor' if selected.phase == 'code-review' else 'developer')
+                                                        role='auditor' if selected.phase == 'code-review' else 'developer',
+                                                        **command_options)
                 journal.transition('EXITED')
                 if code:
                     raise ValueError('native-agent-exit')
@@ -208,6 +228,13 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 if scan_archive(exported, scanner, scanner_sha)['status'] != 'PASS':
                     result['status'] = 'VIOLATION'
                     raise ValueError('native-export-scan')
+                if command_recipe is not None and name == 'developer-edit':
+                    from scripts.v2_external_ecc import observe_test
+
+                    step = 'ecc-tdd-green'
+                    result['green'] = observe_test(vol, 'green')
+                    if vol.export() != exported:
+                        raise ValueError('external-ecc-test-mutated-export')
                 result.update(fixture=gateway_row['fixture'], ledger=gateway_row['ledger'], guard=guard,
                               host_unchanged=True, output_sha256=hashlib.sha256(output).hexdigest())
                 observed = dict(gateway_row['fixture'])
@@ -219,7 +246,8 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 step = 'independent-session'
                 session = independent_read(vol, lock['images']['agent']['image_id'], cfg, snapshot, gateway_row,
                                            scanner, scanner_sha, forbidden, native_phase=selected.phase,
-                                           parent_only=selected.actor == 'parent')
+                                           parent_only=selected.actor == 'parent',
+                                           expected_command_text=command_text)
                 result['session'] = session
                 if independent_delegation(observed, session):
                     result['delegation_proof'] = 'independent-session-and-ledger'
