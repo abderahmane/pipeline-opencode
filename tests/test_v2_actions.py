@@ -631,3 +631,17 @@ def test_live_invalid_test_timeout_rejected_before_forge(tmp_path, monkeypatch, 
     monkeypatch.setattr(a, 'GitLab', lambda *args: pytest.fail('unexpected forge access'))
     with pytest.raises(ValueError, match='invalid-test-timeout'):
         a.run(BASE | {'DRY_RUN_INPUT': 'false', 'V2_TEST_TIMEOUT': timeout}, tmp_path, {}, 'token', 'key')
+
+
+@pytest.mark.parametrize('env', [
+    {'MODEL_DEV': 'freellmapi/model'},
+    {'ECC_MODEL_REVIEW': 'omniroute/groq/model'},
+    {'ECC_MODEL_SECURITY': 'freellmapi/model'},
+    {'MODEL_FIX': 'omniroute/groq/model'},
+])
+def test_unqualified_gateway_refused_before_credentials_or_resources(monkeypatch, tmp_path, env):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'provider_api_key', lambda *args: pytest.fail('credential selection'))
+    monkeypatch.setattr(a, 'admitted_resources', lambda *args: pytest.fail('resources'))
+    with pytest.raises(ValueError, match='external-gateway-not-qualified'):
+        a.run(BASE | {'DRY_RUN_INPUT': 'false'} | env, tmp_path, {}, 'token', 'fixture')

@@ -1,0 +1,282 @@
+"""Loopback-only experimental gateway qualification, not LIVE admission.
+
+These clients never receive a repository, issue, tool execution or GitLab key.
+An operator must isolate the upstream account before a synthetic inference.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import sqlite3
+import stat
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .v2_contract import parse_json
+
+GATEWAYS = frozenset({'freellmapi', 'omniroute'})
+PORTS = {'freellmapi': 3001, 'omniroute': 20128}
+MAX_RESPONSE = 2 * 1024 * 1024
+MAX_OUTPUT = 256
+RESERVATION = 2048  # Local accounting unit, not a provider token guarantee.
+DAILY_CALLS = 3  # Shared local provider cap across both gateways; not account-wide.
+TIMEOUT = 45
+IDENTIFIER = re.compile(r'[A-Za-z0-9_.:-]+(?:/[A-Za-z0-9_.:-]+)*\Z')
+PROVIDER = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}\Z')
+
+
+def external_model(model: str) -> bool:
+    return model.partition('/')[0].casefold() in GATEWAYS
+
+
+def _exact_id(value: str) -> bool:
+    return (len(value) <= 160 and bool(IDENTIFIER.fullmatch(value))
+            and all(part not in {'.', '..'} for part in value.split('/'))
+            and value.split('/')[0].casefold().split(':')[0] not in {'auto', 'fusion', 'combo'})
+
+
+@dataclass(frozen=True)
+class Route:
+    gateway: str
+    provider: str
+    model: str
+    request_model: str
+    port: int
+
+    def __post_init__(self) -> None:
+        if self.gateway not in GATEWAYS or not PROVIDER.fullmatch(self.provider):
+            raise ValueError('gateway-route')
+        if not _exact_id(self.model) or not _exact_id(self.request_model):
+            raise ValueError('gateway-model')
+        if self.provider in GATEWAYS or self.provider in {'auto', 'fusion', 'combo'}:
+            raise ValueError('gateway-provider')
+        if self.gateway == 'omniroute' and self.request_model != self.identity:
+            raise ValueError('gateway-model-pin')
+        if type(self.port) is not int or not 1024 <= self.port <= 65535:
+            raise ValueError('gateway-port')
+
+    @property
+    def identity(self) -> str:
+        return self.provider + '/' + self.model
+
+    def headers(self) -> dict[str, str]:
+        if self.gateway == 'freellmapi':
+            return {'X-FreeLLM-Cache': 'off', 'X-FreeLLM-Compress': 'off'}
+        return {'X-OmniRoute-No-Cache': 'true', 'X-OmniRoute-Budget-Fallback': 'strict',
+                'x-omniroute-provider': self.provider}
+
+    def body(self, *, tools: bool) -> dict[str, Any]:
+        # Fixed, public canary only. No arbitrary caller prompt or code.
+        body: dict[str, Any] = {
+            'model': self.request_model, 'stream': False, 'max_tokens': MAX_OUTPUT,
+            'messages': [{'role': 'user', 'content': 'Reply exactly: GATEWAY_OK'}],
+        }
+        if tools:
+            body['messages'][0]['content'] = 'Call the function canary with value GATEWAY_OK.'
+            body['tools'] = [{'type': 'function', 'function': {'name': 'canary',
+                'description': 'Synthetic tool; never executed', 'parameters': {
+                    'type': 'object', 'properties': {'value': {'type': 'string'}},
+                    'required': ['value'], 'additionalProperties': False}}}]
+            body['tool_choice'] = {'type': 'function', 'function': {'name': 'canary'}}
+        return body
+
+
+@dataclass(frozen=True)
+class Reservation:
+    attempt: str
+    remaining: int
+
+
+class ProbeQuota:
+    """Conservative durable reservations; failed/uncertain calls are not refunded."""
+
+    def __init__(self, directory: Path, *, day: Callable[[], str] | None = None):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or directory.resolve() != directory.absolute()
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError('gateway-ledger-directory')
+        self.path = directory / 'gateway-quota.sqlite3'
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise ValueError('gateway-ledger-file')
+        finally:
+            os.close(fd)
+        self.day = day or (lambda: datetime.now(UTC).date().isoformat())
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, day TEXT NOT NULL, '
+                       'gateway TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, '
+                       'request_model TEXT NOT NULL, status TEXT NOT NULL, http INTEGER, tokens INTEGER)')
+
+    def reserve(self, route: Route) -> Reservation:
+        day, attempt = self.day(), uuid.uuid4().hex
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT COUNT(*) FROM attempts WHERE day=? AND provider=?',
+                             (day, route.provider)).fetchone()
+            if row is None or type(row[0]) is not int or not 0 <= row[0] < DAILY_CALLS:
+                raise ValueError('gateway-local-quota-exhausted')
+            count = int(row[0]) + 1
+            db.execute('INSERT INTO attempts VALUES (?,?,?,?,?,?,?,NULL,NULL)',
+                       (attempt, day, route.gateway, route.provider, route.model, route.request_model, 'PENDING'))
+        return Reservation(attempt, DAILY_CALLS - count)
+
+    def finish(self, reservation: Reservation, report: Mapping[str, Any]) -> None:
+        status = report.get('status')
+        if status not in ('REFUSED', 'SYNTHETIC_PASS', 'INCONCLUSIVE'):
+            raise ValueError('gateway-ledger-status')
+        http = report.get('http')
+        usage = report.get('usage')
+        tokens = usage.get('total_tokens') if isinstance(usage, dict) else None
+        if (http is not None and (type(http) is not int or not 100 <= http <= 599)) or (
+                tokens is not None and (type(tokens) is not int or not 0 <= tokens <= RESERVATION)):
+            raise ValueError('gateway-ledger-result')
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            cursor = db.execute('UPDATE attempts SET status=?, http=?, tokens=? WHERE id=? AND status=?',
+                                (status, http, tokens, reservation.attempt, 'PENDING'))
+            if cursor.rowcount != 1:
+                raise ValueError('gateway-ledger-attempt')
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    headers: Mapping[str, str]
+    raw: bytes
+
+
+def request(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
+    """Only numeric IPv4 loopback, no proxies, redirects, or client retries."""
+    if not key or len(key) > 4096 or any(not 33 <= ord(c) <= 126 for c in key):
+        raise ValueError('gateway-key')
+    connection = http.client.HTTPConnection('127.0.0.1', route.port, timeout=TIMEOUT)
+    deadline = time.monotonic() + TIMEOUT
+    headers = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
+               'Accept': 'application/json', 'Accept-Encoding': 'identity', **route.headers()}
+    try:
+        connection.request('GET' if body is None else 'POST', '/v1/models' if body is None else '/v1/chat/completions',
+                           body=None if body is None else json.dumps(body), headers=headers)
+        with connection.getresponse() as response:
+            if response.status != 200:
+                # Never emit or store upstream error bodies.
+                return Reply(response.status, {}, b'')
+            if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
+                raise ValueError('gateway-response-encoding')
+            raw = bytearray()
+            while chunk := response.read1(8192):
+                raw.extend(chunk)
+                if len(raw) > MAX_RESPONSE or time.monotonic() >= deadline:
+                    raise ValueError('gateway-response-bound')
+            # Duplicates are ambiguous; never merge identity headers silently.
+            safe: dict[str, str] = {}
+            for name, value in response.getheaders():
+                lower = name.lower()
+                if lower in {'x-routed-via', 'x-fallback-attempts', 'x-fallback-trail',
+                             'x-omniroute-cache', 'x-omniroute-idempotent'}:
+                    if lower in safe:
+                        raise ValueError('gateway-duplicate-header')
+                    safe[lower] = value
+            if key.encode() in raw:
+                raise ValueError('gateway-secret-echo')
+            return Reply(response.status, safe, bytes(raw))
+    finally:
+        connection.close()
+
+
+Transport = Callable[[Route, str, dict[str, Any] | None], Reply]
+
+
+def catalog(route: Route, key: str, *, transport: Transport = request) -> dict[str, Any]:
+    reply = transport(route, key, None)
+    if reply.status != 200:
+        return {'status': 'REFUSED', 'http': reply.status, 'inference_calls': 0}
+    data = parse_json(reply.raw)
+    if not isinstance(data, dict) or not isinstance(data.get('data'), list):
+        raise ValueError('gateway-catalog')
+    matches = [row for row in data['data'] if isinstance(row, dict) and row.get('id') == route.request_model]
+    return {'status': 'LISTED' if len(matches) == 1 else 'NOT_UNIQUE', 'gateway': route.gateway,
+            'requested_model': route.request_model, 'inference_calls': 0, 'free_proven': False}
+
+
+def probe(route: Route, key: str, quota: ProbeQuota, *, operator_confirmed: bool = False,
+          tools: bool = False, transport: Transport = request) -> dict[str, Any]:
+    # A user attestation is not machine proof. Even PASS is only synthetic.
+    if operator_confirmed is not True:
+        raise ValueError('gateway-operator-confirmation-required')
+    if catalog(route, key, transport=transport)['status'] != 'LISTED':
+        raise ValueError('gateway-catalog-model-unavailable')
+    reservation = quota.reserve(route)
+    report: dict[str, Any] = {'gateway': route.gateway, 'expected_route': route.identity,
+        'requested_model': route.request_model, 'synthetic': True, 'tools_requested': tools,
+        'client_attempts': 1, 'attempt_id': reservation.attempt, 'local_daily_remaining': reservation.remaining,
+        'reserved_units': RESERVATION,
+        'live_admission': False, 'free_proven': False, 'upstream_attempts_proven': False}
+    result = _perform_probe(route, key, report, tools=tools, transport=transport)
+    quota.finish(reservation, result)
+    return result
+
+
+def _perform_probe(route: Route, key: str, report: dict[str, Any], *, tools: bool,
+                   transport: Transport) -> dict[str, Any]:
+    try:
+        reply = transport(route, key, route.body(tools=tools))
+        report['http'] = reply.status
+        if reply.status != 200:
+            return dict(report, status='REFUSED', reason='http-status')
+        data = parse_json(reply.raw)
+        if not isinstance(data, dict) or data.get('error') or not isinstance(data.get('choices'), list):
+            raise ValueError('gateway-response')
+        if data.get('model') not in (route.model, route.identity):
+            return dict(report, status='REFUSED', reason='model-mismatch')
+        if route.gateway == 'freellmapi':
+            if reply.headers.get('x-routed-via') != route.identity:
+                return dict(report, status='REFUSED', reason='route-mismatch-or-missing')
+            if reply.headers.get('x-fallback-attempts') not in (None, '0') or reply.headers.get('x-fallback-trail'):
+                return dict(report, status='REFUSED', reason='fallback-observed')
+            report['identity'] = 'GATEWAY_REPORTED_MATCH'
+        else:
+            if reply.headers.get('x-omniroute-cache', '').upper() == 'HIT' or reply.headers.get('x-omniroute-idempotent') == 'true':
+                return dict(report, status='REFUSED', reason='cached-response')
+            # No authenticated actual-upstream receipt established in this audit.
+            report['identity'] = 'UPSTREAM_NOT_PROVEN'
+        usage = data.get('usage')
+        if not isinstance(usage, dict):
+            raise ValueError('gateway-usage-missing')
+        counts = [usage.get(k) for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')]
+        if any(type(n) is not int or n < 0 for n in counts):
+            raise ValueError('gateway-usage-invalid')
+        prompt, completion, total = counts
+        if total != prompt + completion or completion > MAX_OUTPUT or total > RESERVATION:
+            raise ValueError('gateway-usage-bound')
+        report['usage'] = dict(prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
+        choices = data['choices']
+        if len(choices) != 1 or not isinstance(choices[0], dict) or not isinstance(choices[0].get('message'), dict):
+            raise ValueError('gateway-choices')
+        message = choices[0]['message']
+        if tools:
+            calls = message.get('tool_calls')
+            if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
+                raise ValueError('gateway-tool-canary')
+            function = calls[0].get('function')
+            if (calls[0].get('type') != 'function' or not isinstance(function, dict)
+                    or function.get('name') != 'canary' or not isinstance(function.get('arguments'), str)
+                    or parse_json(function['arguments'].encode()) != {'value': 'GATEWAY_OK'}):
+                raise ValueError('gateway-tool-canary')
+        elif message.get('content') != 'GATEWAY_OK' or message.get('tool_calls'):
+            raise ValueError('gateway-text-canary')
+        return dict(report, status='SYNTHETIC_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE',
+                    canary='PASS')
+    except (OSError, http.client.HTTPException, ValueError):
+        # Do not leak errors, raw prompts, headers, responses or credentials.
+        return dict(report, status='REFUSED', reason='transport-or-contract')

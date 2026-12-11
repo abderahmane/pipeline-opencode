@@ -3,7 +3,7 @@
 name: quality-v2-maintenance
 on:
   push:
-    branches: [opencode-v2-maintenance, main]
+    branches: [opencode-v2-maintenance, opencode-v2-freellmapi, main]
   workflow_dispatch:
 permissions:
   contents: read
