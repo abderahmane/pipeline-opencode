@@ -1,0 +1,313 @@
+"""Opt-in LIVE synthetic native OpenCode/ECC test on a dedicated Linux Docker host.
+
+Only a public canary is staged. A loopback external gateway must already be
+configured by the operator. No GitLab access, repository checkout or publication.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import secrets
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+
+from opencode_pipeline.v2_budget import Budget, Limits
+from opencode_pipeline.v2_confinement import seccomp_digest
+from opencode_pipeline.v2_direct_sessions import agent_snapshot, independent_read
+from opencode_pipeline.v2_docker import Docker, WorkVolume
+from opencode_pipeline.v2_ecc_hooks import reconcile
+from opencode_pipeline.v2_external_gateway import (
+    GATEWAYS,
+    NATIVE_DAILY_CALLS,
+    PORTS,
+    ProbeQuota,
+    Reply,
+    Route,
+    Transport,
+    catalog,
+    request,
+)
+from opencode_pipeline.v2_external_live import native_transport
+from opencode_pipeline.v2_ledger import Ledger
+from opencode_pipeline.v2_output_guard import inspect_export, validate_archive
+from opencode_pipeline.v2_pilot_profile import edit_config
+from opencode_pipeline.v2_real_provider import build_gateway
+from opencode_pipeline.v2_recovery import durable
+from opencode_pipeline.v2_run_state import RunJournal
+from opencode_pipeline.v2_staging import scan_archive
+from opencode_pipeline.v2_test_sandbox import failed, scan_output
+from opencode_pipeline.v2_worktree_guard import pack_tree
+from scripts import v2_actions_prepare as prep
+from scripts.v2_r10_gateway import EditFixture
+
+PROMPT = ('Synthetic public test. The file /work/canary.txt contains exactly red. '
+          'Use the edit tool on that file to replace red with green. Then stop.')
+# Relay has a single Unix-socket destination and no external network. It has
+# no key and no writable mounts. Each TCP connection is closed on bounded EOF.
+RELAY = r'''
+import socket,socketserver,selectors,time
+class Handler(socketserver.BaseRequestHandler):
+ def handle(self):
+  with socket.socket(socket.AF_UNIX) as upstream, selectors.DefaultSelector() as sel:
+   upstream.settimeout(5); upstream.connect('/relay.sock')
+   self.request.settimeout(10); upstream.settimeout(10)
+   sel.register(self.request,selectors.EVENT_READ,upstream)
+   sel.register(upstream,selectors.EVENT_READ,self.request)
+   deadline=time.monotonic()+120; total=0
+   while sel.get_map() and time.monotonic()<deadline:
+    ready=sel.select(max(0,deadline-time.monotonic()))
+    if not ready: break
+    for item,_ in ready:
+     data=item.fileobj.recv(65536)
+     if not data:
+      sel.unregister(item.fileobj)
+      try:item.data.shutdown(socket.SHUT_WR)
+      except OSError:pass
+     else:
+      total+=len(data)
+      if total>10000000:return
+      item.data.sendall(data)
+class Server(socketserver.ThreadingTCPServer):
+ daemon_threads=True
+ def handle_error(self,*args):pass
+with Server(('0.0.0.0',8080),Handler) as s:s.serve_forever()
+'''
+
+
+class Quiet(WSGIRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def get_stderr(self) -> io.StringIO:
+        return io.StringIO()
+
+
+class UnixServer(WSGIServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = 'localhost', 0
+        self.setup_environ()
+
+    def get_request(self) -> tuple[socket.socket, Any]:
+        conn, _ = self.socket.accept()
+        conn.settimeout(10)
+        return conn, ('local', 0)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        pass
+
+
+def fixture_transport(route: Route) -> Transport:
+    fixture = EditFixture()
+
+    def send(selected: Route, key: str, body: dict[str, Any] | None) -> Reply:
+        if selected != route or key != 'synthetic-fixture-only':
+            raise ValueError('external-fixture-route')
+        if body is None:
+            return Reply(200, {}, json.dumps({'data': [{'id': route.request_model}]}).encode())
+        data = json.loads(fixture.reply({**body, 'model': 'developer', 'stream': False}))
+        data['model'] = route.model
+        headers = {'x-routed-via': route.identity, 'x-fallback-attempts': '0'}
+        return Reply(200, headers, json.dumps(data).encode())
+
+    return send
+
+
+def relay_start(docker: Docker, image: str, rid: str, seccomp: Path, path: Path) -> tuple[str, str]:
+    network, name = 'pl2-' + rid + '-external-net', 'pl2-' + rid + '-external-relay'
+    docker.command('network', 'create', '--internal', '--label', 'pl2.run=' + rid, network)
+    try:
+        net = docker.inspect('network', 'inspect', network)
+        if net.get('Internal') is not True or net.get('Containers') or net.get('EnableIPv6'):
+            raise ValueError('external-relay-network')
+        docker.command('create', '--name', name, '--label', 'pl2.run=' + rid, '--pull', 'never',
+                       '--network', network, '--network-alias', 'pipeline-budget', '--read-only', '--init',
+                       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+                       '--security-opt', 'seccomp=' + str(seccomp), '--ipc', 'none', '--user', '1000:1000',
+                       '--pids-limit', '64', '--memory', '256m', '--memory-swap', '256m', '--cpus', '1',
+                       '--log-driver', 'none', '--mount', f'type=bind,src={path},dst=/relay.sock,readonly',
+                       '--entrypoint', 'python3', image, '-c', RELAY)
+        row = docker.inspect('inspect', name)
+        host = row['HostConfig']
+        opts = host.get('SecurityOpt') or []
+        profiles = [value[8:] for value in opts if value.startswith('seccomp=')]
+        if (len(profiles) != 1 or len(opts) != 2
+                or not any(value in ('no-new-privileges', 'no-new-privileges:true') for value in opts)
+                or seccomp_digest(json.loads(profiles[0])) != seccomp_digest(json.loads(seccomp.read_text()))):
+            raise ValueError('external-relay-seccomp')
+        mounts = row['Mounts']
+        if (row['Image'] != image or row['Config']['User'] != '1000:1000' or host['Privileged']
+                or host['ReadonlyRootfs'] is not True or host['CapDrop'] != ['ALL'] or host.get('CapAdd')
+                or host.get('PortBindings') or host.get('Devices') or host.get('DeviceRequests')
+                or host.get('PublishAllPorts') or host.get('VolumesFrom')
+                or (host.get('LogConfig') or {}).get('Type') != 'none'
+                or host.get('PidMode') not in ('', 'private')
+                or host['NetworkMode'] != network or set(row['NetworkSettings']['Networks']) != {network}
+                or len(mounts) != 1 or mounts[0].get('Source') != str(path)
+                or mounts[0].get('Destination') != '/relay.sock' or mounts[0].get('RW') is not False):
+            raise ValueError('external-relay-attestation')
+        docker.command('start', name)
+        # Check only the local relay listener; no upstream call.
+        for _ in range(10):
+            code, _raw = docker.result('exec', name, 'python3', '-c',
+                                      "import socket; socket.create_connection(('127.0.0.1',8080),1).close()", timeout=3)
+            if code == 0:
+                return network, name
+            time.sleep(.2)
+        raise ValueError('external-relay-not-ready')
+    except BaseException:
+        relay_close(docker, network, name)
+        raise
+
+
+def relay_close(docker: Docker, network: str, name: str) -> None:
+    if docker.result('inspect', name, timeout=10)[0] == 0:
+        docker.remove(name)
+    docker.command('network', 'rm', network, timeout=30)
+
+
+def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False) -> dict[str, Any]:
+    if confirmed is not True or sys.platform != 'linux' or out.resolve() != out or out.exists():
+        raise ValueError('external-live-authorization-or-host')
+    os.umask(0o077)
+    out.mkdir(mode=0o700)
+    report: dict[str, Any] = {'schema': 'v2-external-native-pilot/1', 'status': 'BLOCKED', 'gateway': route.gateway,
+        'route': route.identity, 'synthetic': True, 'pilot_only': True, 'production_ready': False,
+        'live_admission': False, 'free_proven': False, 'upstream_attempts_proven': False, 'published': False,
+        'transport_mode': 'FIXTURE' if fixture else 'LIVE_SYNTHETIC'}
+    stage = 'catalog'
+    send: Transport = fixture_transport(route) if fixture else request
+    try:
+        if catalog(route, key, transport=send)['status'] != 'LISTED':
+            raise ValueError('external-live-catalog')
+        stage = 'pinned-runtime'
+        docker = Docker()
+        old, _, refs = prep.historical()
+        images = prep.restore_pinned(docker, refs, old)
+        seccomp = prep.OLD / 'seccomp.json'
+        scanner = out / 'gitleaks'
+        prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
+        quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
+        rid = secrets.token_hex(12)
+        token = secrets.token_urlsafe(48)
+        forbidden = (key.encode(), token.encode())
+        src = out / 'synthetic'
+        src.mkdir(mode=0o700)
+        (src / 'canary.txt').write_text('red')
+        raw, baseline = pack_tree(src, exclude_generated=True)
+        if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
+            raise ValueError('external-live-input-scan')
+        stage = 'native-session'
+        with RunJournal(out / rid, rid) as journal:
+            volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
+            budget = Budget(journal.root / 'budget.db', rid, Limits(NATIVE_DAILY_CALLS, 240, 1))
+            ledger = Ledger(journal.root / 'ledger.db', rid, 'tdd')
+            app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
+                                readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
+                                authorized=True, transport=native_transport(route, quota, confirmed=confirmed, send=send))
+            # Unix path stays short enough for AF_UNIX; the private directory is
+            # not mounted. Only its socket is exposed to the trusted relay.
+            try:
+                with tempfile.TemporaryDirectory(prefix='v2-live-', dir='/tmp') as temp:
+                    path = Path(temp) / 'relay.sock'
+                    with UnixServer(str(path), Quiet) as server:
+                        server.set_app(app)
+                        path.chmod(0o666)
+                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread.start()
+                        try:
+                            network, relay = relay_start(docker, images['helper'], rid, seccomp, path)
+                            try:
+                                cfg = json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
+                                observed: dict[str, Any] = {}
+                                journal.transition('RUNNING')
+                                code, output, snapshot = agent_snapshot(volume, images['agent'], network,
+                                    cfg, PROMPT, token, 240, forbidden, ecc_observation=observed)
+                                journal.transition('EXITED')
+                                if code:
+                                    raise ValueError('external-live-agent-exit')
+                                scan_output(output, scanner, old['scanner_sha256'], forbidden=forbidden)
+                            finally:
+                                relay_close(docker, network, relay)
+                        finally:
+                            budget.cancel()
+                            server.shutdown()
+                            thread.join(timeout=60)
+                stage = 'independent-evidence'
+                rows = {'ledger': ledger.rows()}
+                session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
+                                           old['scanner_sha256'], forbidden, real_prompt=PROMPT)
+                hooks = reconcile(observed, rows)
+                journal.transition('EXPORTING')
+                exported = volume.export()
+                guard = inspect_export(exported, baseline['manifest'], baseline_modes=baseline['modes'])
+                if (guard.get('ok') is not True or guard.get('changed') != ['canary.txt'] or guard.get('removed')
+                        or {e.name: e.data for e in validate_archive(exported) if e.data is not None} != {'canary.txt': b'green'}
+                        or any(v in exported for v in forbidden)
+                        or scan_archive(exported, scanner, old['scanner_sha256'])['status'] != 'PASS'):
+                    raise ValueError('external-live-export')
+                report.update(status=('FIXTURE_NATIVE_PASS' if fixture else
+                                      'SYNTHETIC_NATIVE_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'),
+                              native_session=session, ecc_hooks=hooks, canary_edit='PASS', budget=budget.summary(),
+                              quota=quota.summary(route),
+                              provider_identity=('SIMULATED' if fixture else 'GATEWAY_REPORTED_MATCH'
+                                                 if route.gateway == 'freellmapi' else 'UPSTREAM_NOT_PROVEN'),
+                              export_sha256=hashlib.sha256(exported).hexdigest())
+                proof = json.dumps(report, sort_keys=True).encode()
+                durable(journal.root / 'evidence.json', proof)
+                journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())
+                volume.remove_verified()
+            except BaseException:
+                failed(journal)
+                raise
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        report.update(status='BLOCKED', failed_stage=stage)
+    finally:
+        # Only the explicit metadata report is uploaded. No raw model output,
+        # key, Docker config, session store or private ledger is published.
+        durable(out / 'summary.json', json.dumps(report, sort_keys=True).encode())
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('gateway', choices=sorted(GATEWAYS))
+    parser.add_argument('--provider', required=True)
+    parser.add_argument('--model', required=True)
+    parser.add_argument('--request-model', required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--confirm-isolated-free-account', action='store_true')
+    parser.add_argument('--fixture', action='store_true', help='Offline mock upstream; no real gateway or credentials')
+    args = parser.parse_args()
+    key = os.environ.pop('V2_GATEWAY_API_KEY', '')
+    if args.fixture:
+        if key or args.confirm_isolated_free_account:
+            parser.error('fixture mode refuses credentials and LIVE authorization')
+        key = 'synthetic-fixture-only'
+    elif not key or not args.confirm_isolated_free_account:
+        parser.error('explicit authorization and gateway key required')
+    try:
+        route = Route(args.gateway, args.provider, args.model, args.request_model, PORTS[args.gateway])
+        report = run(route, key, args.out, confirmed=True, fixture=args.fixture)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report['status'] in ('SYNTHETIC_NATIVE_PASS', 'FIXTURE_NATIVE_PASS') else 2
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print('external-native-live-refused', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

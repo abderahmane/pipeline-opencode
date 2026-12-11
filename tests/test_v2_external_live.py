@@ -1,0 +1,147 @@
+"""Offline evidence for the native external transport and CI bootstrap."""
+import base64
+import io
+import json
+import socket
+import sqlite3
+import tarfile
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+from opencode_pipeline import v2_external_gateway as gate
+from opencode_pipeline import v2_external_live as live
+from opencode_pipeline.v2_real_provider import EditBoundary
+from scripts import v2_external_live as harness
+from scripts import v2_gateway_sidecar as sidecar
+
+
+@pytest.fixture
+def route():
+    return gate.Route('freellmapi', 'groq', 'model', 'model', 3001)
+
+
+def reply(route, **changes):
+    data = {'id': 'completion-test', 'created': 1, 'model': route.model,
+            'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'OK'}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 3}}
+    data.update(changes)
+    return gate.Reply(200, {'x-routed-via': route.identity}, json.dumps(data).encode())
+
+
+def transport(route, response):
+    return Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': [{'id': route.request_model}]}).encode()), response])
+
+
+@pytest.mark.parametrize('stream', [True, False])
+def test_buffered_native_response(route, tmp_path, stream):
+    send = transport(route, reply(route))
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True, send=send)
+    res, close = post({'model': route.request_model, 'stream': stream, 'messages': []}, 'private-key', 20)
+    close()
+    assert send.call_count == 2
+    assert send.call_args.args[2]['stream'] is False
+    assert send.call_args.args[2]['max_tokens'] == live.NATIVE_OUTPUT
+    assert b'private-key' not in res.raw
+    if stream:
+        assert res.raw.endswith(b'data: [DONE]\n\n')
+        assert b'chat.completion.chunk' in res.raw
+    else:
+        assert json.loads(res.raw)['usage']['total_tokens'] == 3
+
+
+@pytest.mark.parametrize('changes', [{'usage': None}, {'model': 'other'}, {'choices': []},
+                                    {'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 9}},
+                                    {'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 3, 'cost': 1}}])
+def test_refusal_keeps_reservation(route, tmp_path, changes):
+    root = tmp_path / 'private'
+    post = live.native_transport(route, gate.ProbeQuota(root), confirmed=True, send=transport(route, reply(route, **changes)))
+    with pytest.raises(ValueError):
+        post({'model': route.model}, 'private-key', 20)
+    with sqlite3.connect(root / 'gateway-quota.sqlite3') as db:
+        assert db.execute('SELECT status FROM attempts').fetchone() == ('REFUSED',)
+
+
+def test_confirmation_and_wrong_model(route, tmp_path):
+    send = Mock()
+    quota = gate.ProbeQuota(tmp_path / 'private')
+    with pytest.raises(ValueError, match='confirmation'):
+        live.native_transport(route, quota, confirmed=False, send=send)
+    post = live.native_transport(route, quota, confirmed=True, send=send)
+    with pytest.raises(ValueError, match='route'):
+        post({'model': 'other'}, 'private-key', 20)
+    send.assert_not_called()
+
+
+def test_shared_native_quota(route, tmp_path):
+    quota = gate.ProbeQuota(tmp_path / 'private')
+    quota.reserve(route)
+    other = gate.Route('omniroute', 'groq', 'model', 'groq/model', 20128)
+    for _ in range(gate.NATIVE_DAILY_CALLS - 1):
+        quota.reserve(other, native=True)
+    with pytest.raises(ValueError, match='exhausted'):
+        quota.reserve(route, native=True)
+
+
+def test_fixture_through_native_edit_boundary(route, tmp_path):
+    send = harness.fixture_transport(route)
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True, send=send)
+    boundary = EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'}))
+    guarded = boundary.wrap(post, forbidden=('secret-token', 'synthetic-fixture-only'))
+    res, close = guarded({'model': route.model, 'messages': [], 'stream': True,
+                          'tools': [{'type': 'function', 'function': {'name': name}} for name in ('read', 'edit')]},
+                         'synthetic-fixture-only', 20)
+    try:
+        assert b'canary.txt' in b''.join(res.iter_content(4096))
+    finally:
+        close()
+
+
+def test_unix_server(tmp_path):
+    path = tmp_path / 's'
+    with harness.UnixServer(str(path), harness.Quiet) as server:
+        def app(environ, start):
+            start('200 OK', [('Content-Type', 'text/plain'), ('Content-Length', '2')])
+            return [b'OK']
+        server.set_app(app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(3)
+                sock.connect(str(path))
+                sock.sendall(b'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n')
+                with sock.makefile('rb') as f:
+                    assert f.read().endswith(b'OK')
+        finally:
+            server.shutdown()
+            thread.join(3)
+
+
+def test_sidecar_rejects_mutable_image_and_env(tmp_path):
+    with pytest.raises(ValueError, match='pin'):
+        sidecar.validate_image('freellmapi', sidecar.IMAGES['freellmapi'] + ':latest')
+    image = sidecar.IMAGES['freellmapi'] + '@sha256:' + 'a' * 64
+    assert sidecar.validate_image('freellmapi', image) == image
+    for config in ('PORT=1', 'GITHUB_TOKEN=secret', 'A=1\nA=2'):
+        with pytest.raises(ValueError):
+            sidecar.config_file(config, tmp_path / 'env')
+    sidecar.config_file('FREEAPI_CONFIG_JSON={}', tmp_path / 'env')
+    assert (tmp_path / 'env').stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize('name', ['config.json', '../config.json'])
+def test_state_archive(tmp_path, name):
+    blob = io.BytesIO()
+    with tarfile.open(fileobj=blob, mode='w:gz') as archive:
+        row = tarfile.TarInfo(name)
+        row.size = 2
+        archive.addfile(row, io.BytesIO(b'{}'))
+    encoded = base64.b64encode(blob.getvalue()).decode()
+    if name.startswith('..'):
+        with pytest.raises(ValueError):
+            sidecar.restore_state(encoded, tmp_path)
+    else:
+        sidecar.restore_state(encoded, tmp_path)
+        assert (tmp_path / name).read_bytes() == b'{}'

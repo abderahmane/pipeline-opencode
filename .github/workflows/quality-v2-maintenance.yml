@@ -1,10 +1,20 @@
 # Static quality gates from .gitlab-ci.yml, using the same locked dependencies.
-# No provider, Docker build, GitLab mutation or access to repository secrets.
+# Static jobs never use provider secrets; manual LIVE is a separate protected job.
 name: quality-v2-maintenance
 on:
   push:
     branches: [opencode-v2-maintenance, opencode-v2-freellmapi, main]
   workflow_dispatch:
+    inputs:
+      live_gateway:
+        description: 'Optional real synthetic inference (protected environment)'
+        type: choice
+        options: [none, freellmapi, omniroute]
+        default: none
+      confirm_free_only:
+        description: 'Confirm dedicated free-only account, no paid route, no automatic retries'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -47,3 +57,98 @@ jobs:
           path: ${{ runner.temp }}/quality-${{ matrix.check }}.txt
           if-no-files-found: warn
           retention-days: 7
+
+  gateway-regression:
+    if: github.ref_name == 'opencode-v2-freellmapi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Targeted gateway regression (no secrets, no inference)
+        run: >-
+          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py
+          tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
+          tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py
+          --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gateway-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway-regression.xml
+          retention-days: 7
+  gateway-native-fixture:
+    if: github.ref_name == 'opencode-v2-freellmapi'
+    needs: [static-quality, gateway-regression]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [freellmapi, omniroute]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Native OpenCode + ECC, simulated upstream
+        env:
+          GATEWAY: ${{ matrix.gateway }}
+        run: |
+          request_model=fixture-model
+          if [ "$GATEWAY" = omniroute ]; then request_model=fixture/fixture-model; fi
+          python -m scripts.v2_external_live "$GATEWAY" --provider fixture --model fixture-model \
+            --request-model "$request_model" --fixture --out "$RUNNER_TEMP/gateway-fixture"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gateway-native-fixture-${{ matrix.gateway }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway-fixture/summary.json
+          retention-days: 7
+  gateway-native-live:
+    if: >-
+      github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
+      && inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute')
+    needs: [static-quality, gateway-regression, gateway-native-fixture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    concurrency:
+      group: opencode-v2-external-gateway-live
+      cancel-in-progress: false
+    environment: v2-gateway-${{ inputs.live_gateway }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Start pinned isolated gateway and run real synthetic native session
+        env:
+          GATEWAY: ${{ inputs.live_gateway }}
+          V2_GATEWAY_IMAGE: ${{ vars.V2_GATEWAY_IMAGE }}
+          V2_GATEWAY_PROVIDER: ${{ vars.V2_GATEWAY_PROVIDER }}
+          V2_GATEWAY_MODEL: ${{ vars.V2_GATEWAY_MODEL }}
+          V2_GATEWAY_REQUEST_MODEL: ${{ vars.V2_GATEWAY_REQUEST_MODEL }}
+          V2_GATEWAY_API_KEY: ${{ secrets.V2_GATEWAY_API_KEY }}
+          V2_GATEWAY_ENV_FILE: ${{ secrets.V2_GATEWAY_ENV_FILE }}
+          V2_GATEWAY_STATE_B64: ${{ secrets.V2_GATEWAY_STATE_B64 }}
+        run: >-
+          python -m scripts.v2_gateway_sidecar "$GATEWAY"
+          --confirm-isolated-free-account --out "$RUNNER_TEMP/gateway-live"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gateway-native-live-${{ inputs.live_gateway }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway-live/summary.json
+          retention-days: 7
+          if-no-files-found: warn

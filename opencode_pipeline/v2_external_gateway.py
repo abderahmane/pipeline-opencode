@@ -27,6 +27,8 @@ PORTS = {'freellmapi': 3001, 'omniroute': 20128}
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_OUTPUT = 256
 RESERVATION = 2048  # Local accounting unit, not a provider token guarantee.
+NATIVE_DAILY_CALLS = 6  # Shared ceiling when native synthetic qualification is authorized.
+NATIVE_RESERVATION = 32768
 DAILY_CALLS = 3  # Shared local provider cap across both gateways; not account-wide.
 TIMEOUT = 45
 IDENTIFIER = re.compile(r'[A-Za-z0-9_.:-]+(?:/[A-Za-z0-9_.:-]+)*\Z')
@@ -119,20 +121,31 @@ class ProbeQuota:
                        'gateway TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, '
                        'request_model TEXT NOT NULL, status TEXT NOT NULL, http INTEGER, tokens INTEGER)')
 
-    def reserve(self, route: Route) -> Reservation:
+    def reserve(self, route: Route, *, native: bool = False) -> Reservation:
         day, attempt = self.day(), uuid.uuid4().hex
+        ceiling = NATIVE_DAILY_CALLS if native else DAILY_CALLS
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT COUNT(*) FROM attempts WHERE day=? AND provider=?',
                              (day, route.provider)).fetchone()
-            if row is None or type(row[0]) is not int or not 0 <= row[0] < DAILY_CALLS:
+            if row is None or type(row[0]) is not int or not 0 <= row[0] < ceiling:
                 raise ValueError('gateway-local-quota-exhausted')
             count = int(row[0]) + 1
             db.execute('INSERT INTO attempts VALUES (?,?,?,?,?,?,?,NULL,NULL)',
                        (attempt, day, route.gateway, route.provider, route.model, route.request_model, 'PENDING'))
-        return Reservation(attempt, DAILY_CALLS - count)
+        return Reservation(attempt, ceiling - count)
 
-    def finish(self, reservation: Reservation, report: Mapping[str, Any]) -> None:
+    def summary(self, route: Route) -> dict[str, Any]:
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            rows = db.execute('SELECT status, tokens FROM attempts WHERE day=? AND provider=?',
+                              (self.day(), route.provider)).fetchall()
+        return {'scope': 'local-runner-provider-day', 'attempts': len(rows),
+                'reported_tokens': sum(row[1] for row in rows if type(row[1]) is int),
+                'unreported_attempts': sum(row[1] is None for row in rows),
+                'by_status': {status: sum(row[0] == status for row in rows)
+                              for status in sorted({row[0] for row in rows})}}
+
+    def finish(self, reservation: Reservation, report: Mapping[str, Any], *, native: bool = False) -> None:
         status = report.get('status')
         if status not in ('REFUSED', 'SYNTHETIC_PASS', 'INCONCLUSIVE'):
             raise ValueError('gateway-ledger-status')
@@ -140,7 +153,7 @@ class ProbeQuota:
         usage = report.get('usage')
         tokens = usage.get('total_tokens') if isinstance(usage, dict) else None
         if (http is not None and (type(http) is not int or not 100 <= http <= 599)) or (
-                tokens is not None and (type(tokens) is not int or not 0 <= tokens <= RESERVATION)):
+                tokens is not None and (type(tokens) is not int or not 0 <= tokens <= (NATIVE_RESERVATION if native else RESERVATION))):
             raise ValueError('gateway-ledger-result')
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             cursor = db.execute('UPDATE attempts SET status=?, http=?, tokens=? WHERE id=? AND status=?',
