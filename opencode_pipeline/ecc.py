@@ -549,6 +549,57 @@ def parse_commit_message(output: str) -> str | None:
     return None
 
 
+def _apply_security_result(outcome: EccOutcome, run: _GuardedRun | None,
+                           config: Config, repo_name: str) -> None:
+    """Apply the historical security decision, independently of execution."""
+    if run is not None:
+        outcome.security_done = True   # la revue a été invoquée, même si elle a échoué
+        if run.exit_code != 0:
+            outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"La revue n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
+            if config.ecc_reviews_fail_closed:
+                outcome.blocked = "la revue de sécurité ECC n'a pas abouti (mode fail-closed)"
+        else:
+            verdict = _parse_verdict(run.output)
+            outcome.security_verdict = verdict
+            text = run.output.strip()[-1500:]
+            if verdict is None:
+                text += "\n\n(Aucun verdict explicite : revue non concluante.)"
+            outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"```\n{text}\n```"))
+            if verdict == "FAIL":
+                outcome.security_fail_text = text
+            if verdict == "FAIL" and (config.ecc_security_review_blocking or config.ecc_reviews_fail_closed):
+                outcome.blocked = "la revue de sécurité ECC a rendu VERDICT: FAIL"
+                outcome.blocked_by_fail = True
+            elif verdict is None and config.ecc_reviews_fail_closed:
+                outcome.blocked = "la revue de sécurité ECC n'a fourni aucun verdict exploitable"
+        outcome.tree_clean = run.tree_clean
+    elif config.ecc_reviews_fail_closed:
+        outcome.blocked = "impossible de figer le dépôt pour exécuter la revue de sécurité ECC"
+
+
+def _apply_review_result(outcome: EccOutcome, run: _GuardedRun | None,
+                         config: Config, repo_name: str) -> None:
+    """Apply the historical quality decision, independently of execution."""
+    if run is not None:
+        outcome.review_done = True   # lot 33 : la relecture a tourné, même si elle a échoué
+        if run.exit_code != 0:
+            outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"La relecture n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
+            if config.ecc_reviews_fail_closed:
+                outcome.blocked = "la relecture ECC n'a pas abouti (mode fail-closed)"
+        else:
+            outcome.review_verdict = _parse_verdict(run.output)
+            if outcome.review_verdict == "FAIL":
+                outcome.review_fail_text = run.output.strip()[-1500:]
+            outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"```\n{run.output.strip()[-1500:]}\n```"))
+            if config.ecc_reviews_fail_closed and outcome.review_verdict != "PASS":
+                outcome.blocked_by_fail = outcome.review_verdict == "FAIL"
+                outcome.blocked = ("la relecture ECC a rendu VERDICT: FAIL" if outcome.review_verdict == "FAIL"
+                                   else "la relecture ECC n'a fourni aucun verdict exploitable")
+        outcome.tree_clean = run.tree_clean
+    elif config.ecc_reviews_fail_closed:
+        outcome.blocked = "impossible de figer le dépôt pour exécuter la relecture ECC"
+
+
 def run_ecc_checks(repo_dir: Path, config: Config, log_dir: Path, fallback_message: str) -> EccOutcome | None:
     """Relecture, revue de sécurité et message de commit, à lancer après les tests et
     avant le commit. Retourne None si rien n'est activé.
@@ -567,53 +618,14 @@ def run_ecc_checks(repo_dir: Path, config: Config, log_dir: Path, fallback_messa
     if config.ecc_security_review_enabled:
         run = _guarded_ai_call(repo_dir, config, log_dir, SECURITY_PROMPT, "security",
                                command=ECC_SECURITY_COMMAND, model=ecc_model_for(config, "security"))
-        if run is not None:
-            outcome.security_done = True   # la revue a été invoquée, même si elle a échoué
-            if run.exit_code != 0:
-                outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"La revue n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
-                if config.ecc_reviews_fail_closed:
-                    outcome.blocked = "la revue de sécurité ECC n'a pas abouti (mode fail-closed)"
-            else:
-                verdict = _parse_verdict(run.output)
-                outcome.security_verdict = verdict
-                text = run.output.strip()[-1500:]
-                if verdict is None:
-                    text += "\n\n(Aucun verdict explicite : revue non concluante.)"
-                outcome.notes.append(_note("🛡️ **Revue de sécurité ECC**", repo_name, run, f"```\n{text}\n```"))
-                if verdict == "FAIL":
-                    outcome.security_fail_text = text
-                if verdict == "FAIL" and (config.ecc_security_review_blocking or config.ecc_reviews_fail_closed):
-                    outcome.blocked = "la revue de sécurité ECC a rendu VERDICT: FAIL"
-                    outcome.blocked_by_fail = True
-                elif verdict is None and config.ecc_reviews_fail_closed:
-                    outcome.blocked = "la revue de sécurité ECC n'a fourni aucun verdict exploitable"
-            outcome.tree_clean = run.tree_clean
-        elif config.ecc_reviews_fail_closed:
-            outcome.blocked = "impossible de figer le dépôt pour exécuter la revue de sécurité ECC"
+        _apply_security_result(outcome, run, config, repo_name)
         if not outcome.tree_clean or outcome.blocked:
             return outcome
 
     if config.ecc_code_review_enabled:
         run = _guarded_ai_call(repo_dir, config, log_dir, REVIEW_PROMPT, "review",
                                command=ECC_REVIEW_COMMAND, model=ecc_model_for(config, "review"))
-        if run is not None:
-            outcome.review_done = True   # lot 33 : la relecture a tourné, même si elle a échoué
-            if run.exit_code != 0:
-                outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"La relecture n'a pas abouti ({_failure_reason(run.exit_code, config.ecc_secondary_timeout_sec)} ; voir le log)."))
-                if config.ecc_reviews_fail_closed:
-                    outcome.blocked = "la relecture ECC n'a pas abouti (mode fail-closed)"
-            else:
-                outcome.review_verdict = _parse_verdict(run.output)
-                if outcome.review_verdict == "FAIL":
-                    outcome.review_fail_text = run.output.strip()[-1500:]
-                outcome.notes.append(_note("🔍 **Relecture ECC**", repo_name, run, f"```\n{run.output.strip()[-1500:]}\n```"))
-                if config.ecc_reviews_fail_closed and outcome.review_verdict != "PASS":
-                    outcome.blocked_by_fail = outcome.review_verdict == "FAIL"
-                    outcome.blocked = ("la relecture ECC a rendu VERDICT: FAIL" if outcome.review_verdict == "FAIL"
-                                       else "la relecture ECC n'a fourni aucun verdict exploitable")
-            outcome.tree_clean = run.tree_clean
-        elif config.ecc_reviews_fail_closed:
-            outcome.blocked = "impossible de figer le dépôt pour exécuter la relecture ECC"
+        _apply_review_result(outcome, run, config, repo_name)
         if not outcome.tree_clean or outcome.blocked:
             return outcome
 

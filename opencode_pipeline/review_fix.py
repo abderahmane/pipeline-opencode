@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from . import budgets, ecc, run_logs
+from . import budgets, ecc, origin_runtime, run_logs
 from .config import Config
 from .ecc import EccOutcome
 from .git_ops import redact_text
@@ -47,7 +47,7 @@ def apply_fix(config: Config, repo_name: str, repo_dir: Path, outcome: EccOutcom
     if task_budgets and all(b.exhausted() for b in task_budgets):
         return False, "budget IA de la tâche épuisé"
     started = budgets.now()
-    exit_code, output = run_agent(
+    exit_code, output = origin_runtime.tagged("review", run_agent,
         repo_dir, build_fix_prompt(outcome), config.model_fix, config.timeout_dev_sec,
         run_logs.allocate_log(config.log_dir, f"review_fix_{repo_name}_{attempt}", repo=repo_name, phase="review-fix"),
         **ecc.run_task_kwargs(config))

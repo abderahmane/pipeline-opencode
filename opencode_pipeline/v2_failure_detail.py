@@ -1,0 +1,187 @@
+"""Bounded failure metadata for host-side V2 diagnostics; never raw payloads."""
+from __future__ import annotations
+
+import subprocess
+from typing import Any
+
+# Exact internal literals only. External exception strings may contain tokens,
+# file paths, prompts or repository data and must not enter evidence.
+_REASONS = frozenset('''
+agent-cli-exit agent-process-exit agent-release-missing agent-exit-marker-invalid agent-failed agent-not-stopped agent-profile-not-allowed agent-container-role
+snapshot-content-or-size snapshot-entry snapshot-total snapshot-trailer snapshot-empty snapshot-mutated snapshot-secret-scan
+reader-session-id reader-detail reader-output-limit-or-token reader-not-ready reader-exit
+native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
+unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response
+page-shape cursor-cycle cursor-invalid cursor-missing empty-page-with-cursor page-limit row-id-invalid-or-duplicate row-limit
+native-candidate-scope native-candidate-mode native-dynamic-runtime-only native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
+forbidden-output-content output-limit output-secret-scan fixture-not-observed ledger-order ledger-count ledger-incomplete ledger-tool-witness
+export-refused fixture-effect-missing synthetic-fixture-only input-secret-scan
+capture-limit command-limits gateway-network gateway-attestation gateway-not-ready gateway-evidence
+container-attestation container-not-quiescent container-residual load-failed load-roundtrip volume-options volume-keeper-lost
+image-identity-or-volumes image-lock-invalid image-lock-content image-evidence-changed image-evidence-mismatch image-role-unqualified
+scanner-digest-mismatch scanner-identity scanner-report-shape scanner-report-missing-or-invalid
+ambient-provider-or-docker-credentials docker-not-local inspect-shape export-failed unverified-volume-removal
+checkpoint-binding checkpoint-digest checkpoint-export-digest checkpoint-fixture checkpoint-proof checkpoint-state-or-size
+acceptance-resume-gates-required-binding acceptance-resume-gates-required-pilot acceptance-resume-gates-required-tdd acceptance-resume-gates-required-red-green
+acceptance-resume-gates-required-review acceptance-resume-gates-required-security acceptance-resume-gates-required-shield acceptance-resume-gates-required-review-gate acceptance-resume-gates-required-acceptance acceptance-resume-gates-required-criteria acceptance-resume-gates-required-native acceptance-resume-gates-required-design
+recovery-guard recovery-root recovery-secret-scan recovery-worktree-diverged recovery-volume-diverged recovery-resource-identity
+'''.split()) | frozenset('docker-command-failed:' + op for op in (
+    'context', 'inspect', 'image', 'volume', 'network', 'create', 'start', 'exec', 'wait', 'rm', 'logs'))
+
+
+class SessionIdentityError(ValueError):
+    """Fixed boolean evidence only, no raw session or model data."""
+
+    def __init__(self, checks: dict[str, bool]):
+        super().__init__('direct-session-identity')
+        self.checks = dict(checks)
+
+
+class AgentExit(ValueError):
+    """Only a fixed internal label and a bounded process exit code."""
+
+    def __init__(self, reason: str, code: int):
+        super().__init__(reason)
+        self.code = code
+        self.agent_diagnostic: dict[str, Any] = {}
+        self.gateway_diagnostic: dict[str, Any] = {}
+
+
+# Fixed classifications, not snippets of the agent's untrusted output. Even
+# JSON errors may contain prompts, tokens or source code in nested fields.
+_AGENT_MARKERS = {
+    'native-guard-setup': ('native-guard-setup',),
+    'native-price-unverified': ('native-price-unverified',),
+    'native-model-mismatch': ('native-model-mismatch',),
+    'native-budget-exhausted': ('native-budget-exhausted',),
+    'native-request-refused': ('native-request-refused',),
+    'native-read-outside-work': ('native-read-outside-work',),
+    'native-protected-path': ('native-protected-path',),
+    'native-tool-protected': ('native-tool-protected',),
+    'native-unsupported-transport': ('native-unsupported-transport',),
+    'gateway-request-rejected': ('requête ou modèle interdit',),
+    'gateway-unauthorized': ('unauthorized',),
+    'gateway-budget-denied': ('budget ou route épuisés',),
+    'gateway-upstream-refused': ('refus amont; aucun replay',),
+    'gateway-transport-uncertain': ('transport incertain; aucun replay',),
+    'provider-rate-limited': ('freeusagelimiterror', 'too many requests', 'ratelimiterror'),
+    'config-invalid': ('configinvaliderror', 'configvalidationerror', 'invalid configuration'),
+    'model-not-found': ('providermodelnotfounderror', 'modelnotfounderror', 'model not found'),
+    'plugin-load-failed': ('pluginloaderror', 'failed to load plugin', 'failed to install plugin'),
+    'module-not-found': ('cannot find module', 'modulenotfounderror', 'module_not_found'),
+    'permission-denied': ('permission denied', 'eacces', 'eperm'),
+    'network-error': ('econnrefused', 'enotfound', 'connection refused', 'fetch failed'),
+    'read-only-filesystem': ('read-only file system', 'erofs'),
+}
+_TRANSPORT_REASONS = frozenset("""
+    native-price-unverified native-model-mismatch native-budget-exhausted native-request-refused native-guard-setup native-read-outside-work native-unsupported-transport native-protected-path native-tool-protected
+    direct-provider-request direct-provider-catalog-unavailable direct-provider-catalog-deadline
+    direct-provider-catalog-size direct-provider-catalog-duplicate-key direct-provider-catalog-nonfinite
+    direct-provider-price-unverified direct-provider-deadline
+    real-provider-secret-in-request real-provider-secret-in-response real-provider-tool-shape
+    real-provider-tool-duplicate real-provider-message real-provider-unadvertised-tool
+    real-provider-path real-provider-arguments real-provider-read-arguments real-provider-read-range
+    real-provider-edit-arguments real-provider-edit-content real-provider-tool-forbidden
+    real-provider-choice real-provider-legacy-call real-provider-call-type real-provider-deadline
+""".split())
+_TRANSPORT_LABELS = _TRANSPORT_REASONS | {'transport-timeout', 'transport-connection-error',
+                                        'upstream-response-invalid', 'transport-unclassified'}
+
+
+class CatalogHTTPError(ValueError):
+    def __init__(self, status: int):
+        super().__init__('direct-provider-catalog-unavailable')
+        self.status = status
+
+
+def transport_diagnostic(exc: Exception) -> dict[str, Any]:
+    # The catalog status is distinct from the completion HTTP status.
+    reason = exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], str) else None
+    label = reason if reason in _TRANSPORT_REASONS else {
+        'Timeout': 'transport-timeout', 'ConnectTimeout': 'transport-timeout',
+        'ReadTimeout': 'transport-timeout', 'TimeoutError': 'transport-timeout',
+        'ConnectionError': 'transport-connection-error', 'ProxyError': 'transport-connection-error',
+        'SSLError': 'transport-connection-error', 'IncompleteResponse': 'upstream-response-invalid',
+    }.get(type(exc).__name__, 'transport-unclassified')
+    row: dict[str, Any] = {'reason': label}
+    if isinstance(exc, CatalogHTTPError) and type(exc.status) is int and 100 <= exc.status <= 599:
+        row['catalog_http_status'] = exc.status
+    return row
+
+
+def agent_output_diagnostic(raw: bytes) -> dict[str, Any]:
+    # Search only in memory; never return the matching text or arbitrary JSON.
+    content = raw.decode('utf-8', errors='replace').casefold()
+    return {'output_received': bool(raw), 'categories': sorted(
+        k for k, markers in _AGENT_MARKERS.items() if any(m in content for m in markers))}
+
+
+def gateway_rows_diagnostic(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    results = [r for r in rows if r.get('event') == 'result']
+    codes = sorted({r['http_status'] for r in results if type(r.get('http_status')) is int
+                    and 100 <= r['http_status'] <= 599})
+    transport = [r['transport_diagnostic'] for r in results if isinstance(r.get('transport_diagnostic'), dict)]
+    return {'available': True, 'requests': sum(r.get('event') == 'request' for r in rows),
+            'results': len(results), 'successful': sum(r.get('status') == 'ok' for r in results),
+            'http_statuses': codes, 'transport_errors': transport}
+
+
+def safe_diagnostics(value: Any) -> dict[str, Any]:
+    """Revalidate before crossing CLI/Actions boundary; no free-text fields."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    agent = value.get('agent')
+    if isinstance(agent, dict):
+        clean: dict[str, Any] = {}
+        if type(agent.get('output_received')) is bool:
+            clean['output_received'] = agent['output_received']
+        if isinstance(agent.get('categories'), list):
+            clean['categories'] = sorted({v for v in agent['categories'] if isinstance(v, str) and v in _AGENT_MARKERS})
+        if clean:
+            result['agent'] = clean
+    gateway = value.get('gateway')
+    if isinstance(gateway, dict):
+        clean = {}
+        if type(gateway.get('available')) is bool:
+            clean['available'] = gateway['available']
+        for k in ('requests', 'results', 'successful'):
+            if type(gateway.get(k)) is int and gateway[k] >= 0:
+                clean[k] = gateway[k]
+        if isinstance(gateway.get('http_statuses'), list):
+            clean['http_statuses'] = sorted({v for v in gateway['http_statuses'] if type(v) is int and 100 <= v <= 599})
+        if isinstance(gateway.get('transport_errors'), list):
+            clean['transport_errors'] = []
+            for row in gateway['transport_errors']:
+                if not isinstance(row, dict) or not isinstance(row.get('reason'), str) or row['reason'] not in _TRANSPORT_LABELS:
+                    continue
+                item = {'reason': row['reason']}
+                if type(row.get('catalog_http_status')) is int and 100 <= row['catalog_http_status'] <= 599:
+                    item['catalog_http_status'] = row['catalog_http_status']
+                if item not in clean['transport_errors']:
+                    clean['transport_errors'].append(item)
+        if clean:
+            result['gateway'] = clean
+    reason = value.get('reason')
+    if isinstance(reason, str) and (reason in _REASONS or reason in ('unclassified', 'timeout')):
+        result['reason'] = reason
+    if type(value.get('exit_code')) is int and -255 <= value['exit_code'] <= 255:
+        result['exit_code'] = value['exit_code']
+    return result
+
+
+def failure_detail(exc: BaseException) -> dict[str, Any]:
+    reason = exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], str) else None
+    result: dict[str, Any] = {'error': type(exc).__name__, 'reason': reason if reason in _REASONS else 'unclassified'}
+    if isinstance(exc, SessionIdentityError):
+        result['identity_checks'] = {k: exc.checks[k] for k in (
+            'root', 'agent', 'model', 'provider', 'session_succeeded', 'idle_first', 'idle_succeeded')
+            if k in exc.checks and type(exc.checks[k]) is bool}
+    if isinstance(exc, AgentExit) and type(exc.code) is int and -255 <= exc.code <= 255:
+        result['exit_code'] = exc.code
+        result.update(safe_diagnostics({'agent': exc.agent_diagnostic, 'gateway': exc.gateway_diagnostic}))
+    if isinstance(exc, subprocess.TimeoutExpired):
+        result['reason'] = 'timeout'
+    if isinstance(exc, OSError) and type(exc.errno) is int:
+        result['errno'] = exc.errno
+    return result

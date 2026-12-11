@@ -1,5 +1,21 @@
+# R12.0 : V2 par défaut ; V1 et son Compose ne sont jamais démarrés implicitement
+# par les trois nouvelles commandes. Les anciennes cibles spécialisées restent
+# V1, sauf celles explicitement nommées opencode-v2-*, pipeline-* et ecc-*.
+RUNTIME ?= v2
+ifneq ($(RUNTIME),v1)
+ifneq ($(RUNTIME),v2)
+$(error RUNTIME doit valoir v1 ou v2)
+endif
+endif
+.DEFAULT_GOAL := build
+V2_CONFIG ?=
+PIPELINE_ARGS ?= --help
+V2_MONITOR_PORT ?= 8787
+
+ifeq ($(RUNTIME),v1)
 # Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
 IMAGE ?= opencode-pipeline
+
 
 # Conteneur durci (lot 14, README « Conteneur durci ») : appliqué à smoke et check-config.
 # Pour s'en passer : make smoke HARDEN=
@@ -277,14 +293,132 @@ version-check:
 # Surtout : aucune tache de pipeline n'est lancée tant que les plugins ECC V1 ne sont pas portés.
 OPENCODE_V2_IMAGE ?= opencode-pipeline-v2-experimental
 OPENCODE_V2_VERSION ?= 2.3.0
-.PHONY: opencode-v2-build opencode-v2-smoke opencode-v2-test
-opencode-v2-build:
+.PHONY: opencode-v2-lock opencode-v2-lock-check opencode-v2-build opencode-v2-smoke opencode-v2-test opencode-v2-recipe
+opencode-v2-lock:
+	cd docker/npm-tools-v2 && npm install --package-lock-only --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+	$(MAKE) opencode-v2-lock-check
+
+opencode-v2-lock-check:
+	python3 docker/npm-tools-v2/check-lock.py
+
+opencode-v2-build: opencode-v2-lock-check
+	@test "$(OPENCODE_V2_IMAGE)" != "$(IMAGE)" && test "$(OPENCODE_V2_IMAGE)" != "$(IMAGE):latest" || { echo 'Refus : tag V2 identique a V1' >&2; exit 1; }
 	@docker image inspect $(IMAGE) >/dev/null || { echo 'Image V1 absente : construire V1 separement' >&2; exit 1; }
-	DOCKER_BUILDKIT=1 docker build --pull=false -f Dockerfile.opencode-v2 --build-arg BASE_IMAGE=$(IMAGE) --build-arg OPENCODE_V2_VERSION=$(OPENCODE_V2_VERSION) -t $(OPENCODE_V2_IMAGE) .
+	DOCKER_BUILDKIT=1 docker build --pull=false -f Dockerfile.opencode-v2 --build-arg BASE_IMAGE=$(IMAGE) --build-arg OPENCODE_V2_VERSION=$(OPENCODE_V2_VERSION) --label "pipeline.v2.revision=$$(if [ -z "$$(git status --porcelain --untracked-files=all)" ]; then git rev-parse HEAD; else echo uncommitted; fi)" --label "pipeline.v2.lock-sha256=$$(python3 -c 'import hashlib; print(hashlib.sha256(open("docker/npm-tools-v2/package-lock.json","rb").read()).hexdigest())')" -t $(OPENCODE_V2_IMAGE) .
 
 opencode-v2-smoke:
 	@docker image inspect $(OPENCODE_V2_IMAGE) >/dev/null || { echo 'Image V2 absente : make opencode-v2-build' >&2; exit 1; }
-	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE) python3 -m opencode_pipeline.opencode_v2_preflight
+	docker run --rm --network none $(HARDEN) --env OPENCODE_RUNTIME=v2 --env AGENT_PERMISSIONS_ENABLED=true --env AGENT_ALLOW_GIT_WRITE=false $(OPENCODE_V2_IMAGE)
 
 opencode-v2-test:
-	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py
+	pytest -q tests/test_opencode_v2.py tests/test_agent_permissions.py tests/test_ecc_v2.py tests/test_native_v2.py tests/test_v2_budget.py tests/test_v2_gateway.py tests/test_validation_v2.py tests/test_v2_http_integration.py tests/test_v2_recipe.py tests/test_v2_runtime_capture.py tests/test_v2_config_observe.py tests/test_v2_wire_probe.py tests/test_v2_permission_probe.py tests/test_v2_contract_capture.py tests/test_v2_contract.py tests/test_v2_session_audit.py tests/test_v2_consolidation_blocks.py tests/test_v2_worktree_guard.py tests/test_v2_r10*.py tests/test_v2_confinement.py tests/test_v2_boundary_probes.py tests/test_v2_run_boundary.py tests/test_v2_image_scan.py
+
+# Report path must be new, preferably outside the source checkout.
+opencode-v2-recipe:
+	@test -n "$(V2_REPORT)" || { echo 'V2_REPORT required' >&2; exit 1; }
+	python3 scripts/v2_recipe.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --report "$(V2_REPORT)"
+
+# Diagnostic only; keep V2_REPORT and V2_CAPTURE outside the checkout.
+.PHONY: opencode-v2-capture
+opencode-v2-capture:
+	@test -n "$(V2_REPORT)" && test -n "$(V2_CAPTURE)" || { echo 'V2_REPORT and V2_CAPTURE required' >&2; exit 1; }
+	python3 scripts/v2_runtime_capture.py --image "$(OPENCODE_V2_IMAGE)" --base "$(IMAGE)" --recipe "$(V2_REPORT)" --out "$(V2_CAPTURE)"
+
+.PHONY: opencode-v2-r10-test
+opencode-v2-r10-test:
+	python3 -m pytest -q tests/test_v2_r10*.py
+
+# Local ECC V1/V2 compatibility observations (no build, network or model calls).
+.PHONY: opencode-v2-ecc-check
+opencode-v2-ecc-check:
+	python3 scripts/v2_ecc_mac_probe.py --v1-image "$(IMAGE)" --export-ecc
+
+# R11.0 : essai V2+ECC intégré sur l'image R10.5 testée, hors réseau.
+# Ce raccourci n'est pas une promotion du profil Docker historique.
+.PHONY: ecc-pipeline-v2
+ecc-pipeline-v2:
+	python3 -m scripts.v2_ecc_joint_mac run
+
+else
+# Fresh Linux build or exact admitted registry restore. No model calls.
+V2_REGISTRY_MAP ?=
+V2_FROM_SOURCE ?=
+# Fail before running any V2 recipe when a historical option would be ignored.
+# Explicit V1 aliases and legacy recipes still forward their options to V1.
+V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
+ifneq ($(filter $(V2_ENTRY_TARGETS),$(or $(MAKECMDGOALS),build)),)
+V1_ONLY_OPTIONS := $(strip $(foreach opt,ARGS FLUTTER SCANNER OMNIROUTE ECC_SHIELD_BUILD PERMISSIONS_PROBE,$(if $(filter-out undefined default,$(origin $(opt))),$(opt))))
+ifneq ($(V1_ONLY_OPTIONS),)
+$(error Options V1 incompatibles avec V2 : $(V1_ONLY_OPTIONS). Utiliser RUNTIME=v1 ou une cible *-v1)
+endif
+endif
+.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status
+build:
+	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
+
+# No daemon to start on the host: the V2 native runner creates its own
+# disposable hardened container when an authorized task is launched.
+agent-up: v2-status
+ifneq ($(strip $(V2_CONFIG)),)
+	$(MAKE) pipeline-setup V2_CONFIG="$(V2_CONFIG)"
+	$(MAKE) pipeline-check V2_CONFIG="$(V2_CONFIG)"
+else
+	@echo 'Image installée ; aucun fournisseur ni tâche démarrés. Pour le pipeline : V2_CONFIG=profil.json.'
+endif
+
+run-agent:
+ifneq ($(strip $(V2_CONFIG)),)
+	$(MAKE) pipeline V2_CONFIG="$(V2_CONFIG)" V2_AUTHORIZE="$(V2_AUTHORIZE)"
+else
+	@echo 'Essai natif hors ligne uniquement. Pour une tâche : V2_CONFIG=profil.json V2_AUTHORIZE=1.'
+	python3 -m scripts.v2_install smoke
+endif
+
+check-agent: agent-up
+smoke-v2:
+	python3 -m scripts.v2_install smoke
+v2-status:
+	python3 -m scripts.v2_install check
+
+# Preserve the historical CI/dev recipes without accidentally changing the
+# Compose image underneath them. Explicit RUNTIME=v1 is recommended.
+LEGACY_TARGETS := test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress build-agent-flutter omniroute-up omniroute-logs npm-lock-check logs-up logs-down viewer-test version version-check opencode-v2-lock opencode-v2-lock-check opencode-v2-build opencode-v2-smoke opencode-v2-test opencode-v2-recipe opencode-v2-capture opencode-v2-r10-test opencode-v2-ecc-check ecc-pipeline-v2
+.PHONY: $(LEGACY_TARGETS)
+$(LEGACY_TARGETS):
+	$(MAKE) RUNTIME=v1 $@
+endif
+
+# Explicit V2 entry points work even if the operator selected RUNTIME=v1.
+.PHONY: install-v2 build-v2 agent-up-v2 run-agent-v2
+install-v2 build-v2:
+	$(MAKE) RUNTIME=v2 build
+agent-up-v2 run-agent-v2:
+	$(MAKE) RUNTIME=v2 $(@:-v2=)
+
+# Explicit V1 entry points preserve all historical Make options.
+.PHONY: build-v1 agent-up-v1 run-agent-v1 check-agent-v1
+build-v1 agent-up-v1 run-agent-v1 check-agent-v1:
+	$(MAKE) RUNTIME=v1 $(@:-v1=)
+
+# R11.2 : point d'entrée opérateur V2 (le Compose historique V1 reste distinct).
+# PIPELINE_ARGS doit être fourni explicitement ; aucun appel implicite.
+.PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup
+pipeline:
+ifneq ($(strip $(V2_CONFIG)),)
+	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
+else
+	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
+endif
+
+pipeline-setup:
+	python3 -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
+
+pipeline-check:
+	python3 -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
+
+pipeline-monitor:
+	python3 -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
+
+
+ecc-local-check:
+	python3 -m scripts.v2_ecc_local_check

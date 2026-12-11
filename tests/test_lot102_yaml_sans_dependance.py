@@ -58,6 +58,7 @@ MANIFESTS = (
 FICHIERS_PROJET = {
     "opencode_pipeline",
     "main",
+    "main_v2",
     "debug_task",
     "watchdog",
     "smoke_test",
@@ -71,7 +72,9 @@ FICHIERS_PROJET = {
 #     test_lot1_audit:153) ;
 #   - « dotenv » : le nom d'IMPORT du paquet python-dotenv (déclaré —
 #     nom de distribution ≠ nom de module).
-NAMESPACE_LOCAL = {"tests"}
+# Les recettes ajoutées aux lots 9–16 sont des packages locaux explicites,
+# pas des dépendances tierces. Les tests importent leurs noms qualifiés.
+NAMESPACE_LOCAL = {"tests", "benchmarks", "scripts"}
 ALIAS_IMPORT = {"dotenv": "python_dotenv"}
 
 

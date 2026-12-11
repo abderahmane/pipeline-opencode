@@ -1,40 +1,54 @@
-"""Sonde locale OpenCode 2 : échec fermé si permissions ou politiques V2 non vérifiables.
-
-Ne fait pas d'appel à un modèle et n'utilise pas d'identifiants utilisateur.
-"""
+"""V2-only preflight using typed observations, not a fictitious merged config."""
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
 
-from .agent_permissions import verify_with_opencode
+from .v2_admission import collect_matrix, verify_build
+from .v2_contract import CONTRACT_ID
 
 
 def main() -> int:
-    if os.environ.get("OPENCODE_RUNTIME") != "v2":
-        print("REFUS : image non configurée pour OpenCode v2", file=sys.stderr)
-        return 1
-    if os.environ.get("OPENCODE_CONFIG_DIR") != "/opt/opencode-v2-config":
-        print("REFUS : configuration V2 non isolée de ECC V1", file=sys.stderr)
-        return 1
-    try:
-        version = subprocess.run(["opencode", "--version"], capture_output=True,
-                                 text=True, timeout=20, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"REFUS : version CLI non vérifiable : {exc}", file=sys.stderr)
-        return 1
-    if not version.stdout.strip().startswith("2."):
-        print(f"REFUS : OpenCode v2 attendu, trouvé {version.stdout.strip()!r}", file=sys.stderr)
-        return 1
-    results = verify_with_opencode(timeout=45)
-    for label, ok, detail in results:
-        print(f"{'OK' if ok is True else 'REFUS'} : {label} — {detail}")
-    if not results or any(ok is not True for _, ok, _ in results):
-        return 1
-    print("Pilote V2 validé pour la configuration/permissions SEULEMENT. ECC V1 non compatible : exécution du pipeline interdite.")
-    return 0
+    report: dict[str, Any] = {'schema': 'v2-preflight/1', 'contract_id': CONTRACT_ID, 'qualified': False,
+              'production_ready': False, 'pilot_only': True, 'cases': [], 'blockers': []}
+    blockers = report['blockers']
+    if (len(sys.argv) > 1 and __name__ == '__main__') or os.environ.get('OPENCODE_RUNTIME') != 'v2':
+        blockers.append('runtime-or-arguments')
+    elif os.environ.get('OPENCODE_CONFIG_DIR') != '/opt/opencode-v2-config' or os.environ.get('OPENCODE_CONFIG_CONTENT'):
+        blockers.append('external-config')
+    else:
+        try:
+            version = subprocess.run(['opencode', '--version'], capture_output=True, text=True, timeout=20, check=True)
+            if (os.environ.get('OPENCODE_V2_EXPECTED_VERSION', '2.3.0') != '2.3.0'
+                    or version.stdout.strip() not in ('2.3.0', 'opencode v2.3.0')):
+                raise ValueError('version')
+            report['version'] = '2.3.0'
+            exe = shutil.which('opencode')
+            if not exe or not Path('/opt/opencode-v2/PILOT_ONLY').is_file():
+                raise ValueError('pilot-marker-or-binary')
+            root = Path('/opt/opencode-v2')
+            if Path(exe).resolve() != (root / 'node_modules/.bin/opencode').resolve(strict=True):
+                raise ValueError('unexpected-launcher')
+            try:
+                report['build_identity'] = verify_build(root)
+            except (OSError, ValueError, TypeError):
+                blockers.append('build-identity-unverified')
+            # Even an old image may collect structure; it cannot pass build identity.
+            report['cases'] = collect_matrix(exe)
+            if len(report['cases']) != 8 or not all(row['structural_fields_ok'] for row in report['cases']):
+                blockers.append('structure-incomplete-or-refused')
+            blockers.append('behavioral-provider-and-audit-proof-pending')
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            blockers.append('preflight:' + type(exc).__name__)
+    print(json.dumps(report, sort_keys=True))
+    # No promotion and no pipeline activation in this delivery.
+    return 1
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

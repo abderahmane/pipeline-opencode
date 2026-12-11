@@ -1,0 +1,43 @@
+# R10: pinned Alpine bases, with optional signed APKs staged offline.
+# Package archives are removed before copying the installed filesystem.
+ARG AGENT_BASE
+ARG HELPER_BASE
+FROM ${AGENT_BASE} AS agent-deps
+COPY apks/agent/ /tmp/r10-apks/
+RUN set -eu; if ls /tmp/r10-apks/*.apk >/dev/null 2>&1; then apk add --no-network --no-cache /tmp/r10-apks/*.apk; fi; rm -rf /tmp/r10-apks
+
+FROM ${AGENT_BASE} AS agent
+COPY --from=agent-deps / /
+COPY opencode /usr/local/bin/opencode
+COPY BINARY.sha256.json /opt/opencode-v2/BINARY.sha256.json
+COPY PILOT_ONLY /opt/opencode-v2/PILOT_ONLY
+RUN chmod 0555 /usr/local/bin/opencode && chmod 0444 /opt/opencode-v2/BINARY.sha256.json /opt/opencode-v2/PILOT_ONLY && test -f /opt/opencode-v2/PILOT_ONLY && test "$(opencode --version)" = "opencode v2.3.0"
+ENV HOME=/home/agent OPENCODE_RUNTIME=v2 OPENCODE_V2_EXPECTED_VERSION=2.3.0
+USER 1000:1000
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/opencode"]
+CMD []
+
+FROM ${HELPER_BASE} AS helper-deps
+COPY apks/helper/ /tmp/r10-apks/
+RUN set -eu; if ls /tmp/r10-apks/*.apk >/dev/null 2>&1; then apk add --no-network --no-cache /tmp/r10-apks/*.apk; fi; rm -rf /tmp/r10-apks
+
+FROM ${HELPER_BASE} AS helper-runtime
+COPY --from=helper-deps / /
+RUN python3 -c 'import sys, requests; assert sys.version_info >= (3,11)'
+
+# Separate helper/test image, not a substitute for testing the agent image.
+FROM helper-runtime AS agent-test
+USER 1000:1000
+WORKDIR /work
+ENTRYPOINT ["python3"]
+CMD []
+
+FROM helper-runtime AS gateway
+WORKDIR /opt/r10
+COPY gateway-src/ /opt/r10/
+RUN python3 -c 'import requests; from scripts.v2_r10_gateway import EditFixture; assert EditFixture()'
+ENV PYTHONDONTWRITEBYTECODE=1
+USER 1000:1000
+ENTRYPOINT ["python3", "-m", "scripts.v2_r10_gateway"]
+CMD []

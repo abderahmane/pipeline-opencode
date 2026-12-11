@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import budgets, ecc, run_logs
+from . import budgets, ecc, origin_runtime, run_logs
 from .config import Config
 from .git_ops import redact_text
 
@@ -258,7 +258,7 @@ def _call(config: Config, repo_name: str, repo_dir: Path, prompt: str, tag: str,
         if command and config.ecc_invoke_commands:
             kwargs["command"] = command
         model = config.design_model_for(reviewer)
-        exit_code, output = run_agent(repo_dir, prompt, model, config.design_review_timeout_sec,
+        exit_code, output = origin_runtime.tagged("technical" if attempt > 1 else "other", run_agent, repo_dir, prompt, model, config.design_review_timeout_sec,
                                       log_file, **kwargs)
         duration = budgets.now() - started
         for b in task_budgets or []:

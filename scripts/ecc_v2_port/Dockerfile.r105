@@ -1,0 +1,23 @@
+# R10.5 compatibility candidate; never used by the R10.2-C admitted agent.
+# Build only through v2_ecc_image_mac.py with its isolated local context.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+COPY opencode /opt/opencode-v2-ecc-probe
+COPY port/ /opt/ecc-port/
+RUN set -eu; \
+    chmod 0555 /opt/opencode-v2-ecc-probe; \
+    printf '%s  %s\n' 9e0cb0e096666f955c3f72d1b517fd2cb5cca65c2876e1012492d955fc974a7b /opt/opencode-v2-ecc-probe | sha256sum -c -; \
+    test "$(/opt/opencode-v2-ecc-probe --version)" = 'opencode v2.3.0'; \
+    python3 /opt/ecc-port/catalog.py /opt/npm-tools/node_modules/ecc-universal /opt/ecc-port/catalog.json; \
+    ln -sfn /opt/opencode-v2-ecc-probe /usr/local/bin/opencode; \
+    mkdir -p /opt/opencode-v2; touch /opt/opencode-v2/PILOT_ONLY; \
+    chmod 0444 /opt/opencode-v2/PILOT_ONLY; \
+    chmod -R a-w /opt/ecc-port; \
+    chmod 0555 /opt/ecc-port/boot-r105.sh
+ENV OPENCODE_RUNTIME=v2 OPENCODE_CONFIG_DIR=/tmp/ecc-v2-config PYTHONDONTWRITEBYTECODE=1
+LABEL org.opencode.scope="r105-ecc-offline-candidate" org.opencode.production-ready="false"
+USER 1000:1000
+WORKDIR /tmp
+ENTRYPOINT ["/opt/ecc-port/boot-r105.sh"]
+CMD []

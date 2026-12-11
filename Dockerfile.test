@@ -28,6 +28,9 @@ USER root
 # (garde lot 104 : tests/test_lot104_image_test_bash.py). L'image de PROD ne
 # l'installe pas (périmètre inchangé).
 RUN apk add --no-cache make bash
+# Recettes V2-L10A/L13 : certificat TLS local des forges de test.
+# Dépendance de recette uniquement, non ajoutée à l'image de production.
+RUN apk add --no-cache openssl
 COPY requirements-dev.lock pytest.ini mypy.ini ruff.toml ./
 RUN pip install --break-system-packages --no-cache-dir --require-hashes --only-binary=:all: -r requirements-dev.lock
 COPY requirements*.txt requirements*.lock ./
@@ -51,6 +54,8 @@ COPY LOTS.md ./
 COPY Dockerfile.agent-flutter docker-compose.flutter.yml ./
 # Pilote OpenCode V2 : les nouveaux tests de migration lisent ces fichiers depuis /app.
 COPY Dockerfile.opencode-v2 OPENCODE_V2.md ./
+# R10 : fichiers racine lus par les tests du pilote V2 (image de test uniquement).
+COPY Dockerfile.agent-v2 main_v2.py ./
 # Service scanner (Semgrep/Trivy) : lu par tests/test_env_drift.py (clés de compose). Ligne dédiée, comme ci-dessus.
 COPY Dockerfile.scanner docker-compose.scanner.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
@@ -104,6 +109,8 @@ COPY config/relay/Dockerfile ./config/relay/Dockerfile
 # périmètre minimal : .dockerignore exclut toujours scripts/ en entier
 # (contrat lot 52).
 COPY scripts/ ./scripts/
+# V2-L10 à V2-L16 : les tests importent les outils de recette locaux.
+COPY benchmarks/ ./benchmarks/
 RUN chown -R node:node /app
 USER node
 # Identité git pour les tests qui créent de vrais dépôts (image de test seulement).

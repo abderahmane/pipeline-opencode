@@ -312,6 +312,11 @@ class Config:
         default_factory=lambda: env_flags.env_bool("REPO_SCOPE_SKIP", False)
     )
 
+    # V2-L13 : récupération/notifications strictement bornées à un dépôt.
+    scoped_issue_recovery: bool = field(
+        default_factory=lambda: env_flags.env_bool("SCOPED_ISSUE_RECOVERY", False)
+    )
+
     # Lot 122 : garde-fous du mode autonome (cron + merge automatique). Faux par défaut : comportement inchangé.
     # stop_if_open_mr : ne démarre aucune issue tant qu'une MR ouverte du pipeline attend un merge sur un repo du lot.
     # stop_if_error : ne démarre aucune issue tant qu'une issue status::error du même repo attend l'opérateur.
@@ -361,6 +366,21 @@ class Config:
     issue_provenance_check: bool = field(
         default_factory=lambda: env_flags.env_bool("ISSUE_PROVENANCE_CHECK", True)
     )
+    # V2-L12: opt-in only. The dedicated PA release identity does not widen
+    # ALLOWED_AUTHORS; real GitLab evidence and human approval are prerequisites.
+    admission_dependency_check: str = field(
+        default_factory=lambda: os.environ.get("ADMISSION_DEPENDENCY_CHECK", "log").strip().lower())
+    admission_guard: str = field(default_factory=lambda: os.environ.get("ADMISSION_GUARD", "off").strip().lower())
+    admission_legacy_policy: str = field(
+        default_factory=lambda: os.environ.get("ADMISSION_LEGACY_POLICY", "allow").strip().lower())
+    admission_release_authors: list[str] = field(
+        default_factory=lambda: _parse_csv(os.environ.get("ADMISSION_PA_RELEASE_AUTHORS")))
+    admission_one_active_per_repo: bool = field(
+        default_factory=lambda: env_flags.env_bool("ADMISSION_ONE_ACTIVE_PER_REPO", True))
+    # V2-L14A: observation only until approval and historical reconciliation.
+    origin_budget: str = field(default_factory=lambda: os.environ.get("ORIGIN_BUDGET", "off").strip().lower())
+    origin_budget_dir: str = field(default_factory=lambda: os.environ.get("ORIGIN_BUDGET_DIR", ""))
+    origin_budget_limits: str = field(default_factory=lambda: os.environ.get("ORIGIN_BUDGET_LIMITS", ""))
     gitlab_token: str = field(default_factory=lambda: os.environ.get("GITLAB_TOKEN", ""))
     # Tracker des issues : "gitlab" (défaut), "jira" (Cloud ou Data Center) ou "github" (issues GitHub.com, dépôt
     # GITHUB_ISSUES_REPO, jeton GITHUB_TOKEN). Sur Jira et GitHub, les statuts restent des labels.
@@ -616,6 +636,10 @@ class Config:
     ecc_reviews_fail_closed: bool = field(
         default_factory=lambda: env_flags.env_bool("ECC_REVIEWS_FAIL_CLOSED", False)
     )
+    # V2-L11A: activation refusée tant que l'exécuteur confiné n'est pas qualifié.
+    ecc_parallel_audits: bool = field(
+        default_factory=lambda: env_flags.env_bool("ECC_PARALLEL_AUDITS", False)
+    )
     # Une revue ECC qui bloque par un VERDICT: FAIL EXPLICITE déclenche au plus N corrections IA ; toute la chaîne
     # (tests, critères, Semgrep/Trivy, secrets, revues) est ensuite relancée sur le nouveau contenu. 0 = refuser
     # directement. Sans effet pour une revue en erreur, expirée ou sans verdict (rien à corriger).
@@ -816,6 +840,29 @@ class Config:
     )
 
     def __post_init__(self) -> None:
+        if self.scoped_issue_recovery and (self.issue_tracker != "gitlab" or not self.repo_scope_skip
+                                           or len(self.repo_names()) != 1):
+            raise ValueError("SCOPED_ISSUE_RECOVERY exige GitLab, REPO_SCOPE_SKIP et un seul dépôt")
+        # V2-L13 candidate: a value above 1 must never silently enable concurrency.
+        if os.environ.get("MAX_PARALLEL_REPOS", "1") != "1":
+            raise ValueError("MAX_PARALLEL_REPOS : parallélisme de production non qualifié")
+        if self.ecc_parallel_audits:
+            raise ValueError("ECC_PARALLEL_AUDITS : exécuteur parallèle non qualifié")
+        if self.origin_budget not in {"off", "log"}:
+            raise ValueError("ORIGIN_BUDGET : off/log uniquement ; enforce non qualifié")
+        if self.origin_budget == "log" and self.issue_tracker != "gitlab":
+            raise ValueError("ORIGIN_BUDGET log exige le tracker GitLab")
+        if self.admission_dependency_check not in {"off", "log"}:
+            raise ValueError("ADMISSION_DEPENDENCY_CHECK doit valoir off ou log")
+        if self.admission_guard not in {"off", "log", "enforce"}:
+            raise ValueError("ADMISSION_GUARD doit valoir off, log ou enforce")
+        if self.admission_legacy_policy not in {"allow", "deny"}:
+            raise ValueError("ADMISSION_LEGACY_POLICY doit valoir allow ou deny")
+        if self.admission_guard != "off" and self.issue_tracker != "gitlab":
+            raise ValueError("ADMISSION_GUARD exige le tracker GitLab")
+        if self.admission_guard == "enforce" and (
+                not self.allowed_authors or not self.issue_provenance_check or not self.admission_release_authors):
+            raise ValueError("ADMISSION_GUARD enforce exige ALLOWED_AUTHORS, provenance et identité PA dédiée")
         selections = {"GITHUB_REPOS": self.github_repos, "BITBUCKET_REPOS": self.bitbucket_repos,
                       "GITEA_REPOS": self.gitea_repos, "AZURE_REPOS": self.azure_repos}
         seen: dict[str, str] = {}

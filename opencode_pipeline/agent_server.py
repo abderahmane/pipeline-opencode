@@ -694,6 +694,11 @@ class _Handler(BaseHTTPRequestHandler):
 def main(environ: Mapping[str, str] | None = None) -> None:
     env = os.environ if environ is None else environ
     from .logging_setup import configure_logging
+    from .runtime_guard import require_v1
+    try:
+        require_v1(env)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
     configure_logging()
     token = env.get(TOKEN_ENV, "")
     if len(token) < MIN_TOKEN_LEN:

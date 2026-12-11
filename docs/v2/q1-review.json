@@ -1,0 +1,1247 @@
+{
+ "schema": "r10-image-review/1",
+ "entries": [
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "bba173fcab0f460b54a8f4afd12c0c48dc07bcb8cd4d7e9c3ac8dd3f9a920a93",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "c33bccab865d0b11e1c524391565fd3af5c98b18443341b46102768b8e5b6bde",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "8bc65aa9ec40b28ea0f22572fcecb0c94021246515bc7a18d27fed9a5e7ba685",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d9be8c046cf94fc5cbbcedbd4744b77e76ffba52b8f97b2fca3dce52ea1f8dd9",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-ACCVRAIZ1.pem->usr/share/ca-certificates/mozilla/ACCVRAIZ1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "4a74073d0475b218b7a7e17d120f25adac7095f979f8b823f5d20855808cc7f4",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM.pem->usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "cfcaaff6b6666c268c0b786d93dcbeb7f53d2bfcbd7c8b90713ff97863d9310a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem->usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "336ca9651db86e28f604560d8ed2e82bd3d8fd1e362e0318d70ddc2e09f8d879",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-ANF_Secure_Server_Root_CA.pem->usr/share/ca-certificates/mozilla/ANF_Secure_Server_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "22cc78c7fcb2abac06332fd5a730aec3d74b7f53cdb387fa01279912d526f193",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Actalis_Authentication_Root_CA.pem->usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "bf16a461b3b4f8e344a448cf4708110ed209cca3a383c0159317ed6fd80a6b86",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Amazon_Root_CA_1.pem->usr/share/ca-certificates/mozilla/Amazon_Root_CA_1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "fd71f7ac92b2f246b8cd732975d53c528953a1458cf72f4d5bb3541c44f9a87d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Amazon_Root_CA_2.pem->usr/share/ca-certificates/mozilla/Amazon_Root_CA_2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "0faa93ac7d2c8ea3c3fab71bfc8ab1ae0f9f84326540b955df2c5375efe67a65",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Amazon_Root_CA_3.pem->usr/share/ca-certificates/mozilla/Amazon_Root_CA_3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "b81c0b5f619d1ba10df854e43098de2aa8bef16b2c9d283d8152d393b2e9d2ca",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Amazon_Root_CA_4.pem->usr/share/ca-certificates/mozilla/Amazon_Root_CA_4.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "02776db6c7be8809f1a56ed8fd8ba533f319619d8f893cba70d4346ced0f61a9",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem->usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "20d8a2d30db80e1b9fb9d1e93baf3e11bb4ccb7af5a02f8819920b41591eecf7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem->usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "b0e70b2fea508b6b8103ac69e904539fe2a7c434fffe5207178403bc54849d9d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem->usr/share/ca-certificates/mozilla/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "7350689deb22cdf197025004ab9488468002957c9fd66403245b5bc52dd9ba9a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-BJCA_Global_Root_CA1.pem->usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5148c3de1a0a5de24436d27b3406d3d5c092654e1034a3d447996e0a9fede5c0",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-BJCA_Global_Root_CA2.pem->usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "3862cb68ccd478052938a4ad4672cb083ab849c555da89c7f52278fefd3a53c7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Buypass_Class_2_Root_CA.pem->usr/share/ca-certificates/mozilla/Buypass_Class_2_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d1ee4af079f129aed6a0414887f8af01ee4f32c74862c9c9a2388ad1ffd75016",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Buypass_Class_3_Root_CA.pem->usr/share/ca-certificates/mozilla/Buypass_Class_3_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "aaa457fae985667c8840003553fc8c746f9cbf7d9081e8bf8b0d2cee1e7ed087",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-CA_Disig_Root_R2.pem->usr/share/ca-certificates/mozilla/CA_Disig_Root_R2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "135f1f4b15189596ecf2b0b9823f346c71d274f0b64a54a7a50d5da2c3a5dbed",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-CFCA_EV_ROOT.pem->usr/share/ca-certificates/mozilla/CFCA_EV_ROOT.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "29ae27eff46cf73c978b44efbc75daf4205da631655aa573db30a59ca7416d1a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-COMODO_ECC_Certification_Authority.pem->usr/share/ca-certificates/mozilla/COMODO_ECC_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ae79418d9f645d2d8411094e30069cb36afec578ff13a9062d3fa7e7b659ef77",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-COMODO_RSA_Certification_Authority.pem->usr/share/ca-certificates/mozilla/COMODO_RSA_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "b77f4b63f6290ff7eedac848cb5748ee9f639aa52d4aebff523edc9c6a1f8b20",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certainly_Root_E1.pem->usr/share/ca-certificates/mozilla/Certainly_Root_E1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e6eb3ed7e66fea237f7aab1d3286ea314efa6e82f6177d98196c87c1a253ddf0",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certainly_Root_R1.pem->usr/share/ca-certificates/mozilla/Certainly_Root_R1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "8ad16b5cd9dbd3304254c16cf52a7d0a2671912d16bb8eb7fa237770edd70202",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certigna_Root_CA.pem->usr/share/ca-certificates/mozilla/Certigna_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2b344e6fdc8a2ac31f88ae69984d4c6cd61a2dc8833e773a1d3fdfd2fa7b7a63",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certum_EC-384_CA.pem->usr/share/ca-certificates/mozilla/Certum_EC-384_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "9924c88e3211b809ed6d600039cdd440acda3f5340b6b8bb65dcff1bbc152118",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA.pem->usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "4590b5f4bb681bf10e9bb7c67682e2fdddee784a425a01584d0eb8bb2fa23c50",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certum_Trusted_Network_CA_2.pem->usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA_2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "767231da30b0fce1453a1061d5886bdfb36f35799653a80fe1456dd444aa5a66",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Certum_Trusted_Root_CA.pem->usr/share/ca-certificates/mozilla/Certum_Trusted_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5d7ce3b9e2f39e682983f48d2a83495168394d50b3b33adaaaaf66a6a6a0b4eb",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_1_2020.pem->usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_1_2020.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e9aada1b834b3c620a1b38c2de034329d2b1de322c0c3566642cae8c43bccc3c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_BR_Root_CA_2_2023.pem->usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_2_2023.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2674ac5c253383ada7a3c81d5ce754ceefe77af4e27d8ef314530d8e4cf5b6c4",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_1_2020.pem->usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_1_2020.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "41b490fb553bba789b1f3d5c5bd32df2a1b21b8c5242f6849fe48d260c6dae9b",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_EV_Root_CA_2_2023.pem->usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_2_2023.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "0230f14e2c73cc0738492a666513f7f25490bbc4ec3450e8148f259fe89666a5",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_2009.pem->usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_2009.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ef3f5e0c1e17e4b5bc050898637bc6086b8c92ad8ef7f4174c603d2ea1c3ea7c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-D-TRUST_Root_Class_3_CA_2_EV_2009.pem->usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_EV_2009.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "10aab9393e4e682b8a407fe56746d07c49fe10a6a2954c51ee66d3c2dacc0f6f",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G2.pem->usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "48690554544d76aa2a162657caae88cce1759700bfae47475f78193228beb1cd",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_Assured_ID_Root_G3.pem->usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "9f7b9ffdf235cae675a59e4898410f66486526e3af5b02b7788350ae9ba02c8c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_Global_Root_G2.pem->usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e1159907cd8ac21a067e066511e2a2c262acf6d63de4586262a774ee63509078",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_Global_Root_G3.pem->usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "cc4e911039f1a1110a73d5ab1fa3cd20f017c42a96dc27267d502cdf59b7f2bb",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_TLS_ECC_P384_Root_G5.pem->usr/share/ca-certificates/mozilla/DigiCert_TLS_ECC_P384_Root_G5.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "f231f63010d01cb9cb0fcd623b96bedf2f0e4415cd615670c58d5ef8cc977388",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_TLS_RSA4096_Root_G5.pem->usr/share/ca-certificates/mozilla/DigiCert_TLS_RSA4096_Root_G5.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "89df2e8ada1966cd7b38d3b77d8268358d1a80276f013c72b4d7500404ac17d1",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-DigiCert_Trusted_Root_G4.pem->usr/share/ca-certificates/mozilla/DigiCert_Trusted_Root_G4.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "65ce3e749be3c1a1e402410d9462022875bdad92257f08ea3252e17e6ea702ac",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GDCA_TrustAUTH_R5_ROOT.pem->usr/share/ca-certificates/mozilla/GDCA_TrustAUTH_R5_ROOT.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "3100882a8e9d842fbb42e6f42299ad3eefacaba059bc59a6cc612f08bd3b488d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GTS_Root_R1.pem->usr/share/ca-certificates/mozilla/GTS_Root_R1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "36b82f6cb3287687851a0d01f550b206f13e503fd9633a29e7a8c0b5d5daf5a1",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GTS_Root_R3.pem->usr/share/ca-certificates/mozilla/GTS_Root_R3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5f1b63d8902624d31d3c81c666e70ef79c3a5e51323b8a27c7257b5a64c2fdc8",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GTS_Root_R4.pem->usr/share/ca-certificates/mozilla/GTS_Root_R4.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2bdd16e1f3a6bbb5e4b7a5a529ff63d45074b74e88e0bd75307bf33a22fd1e69",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R4.pem->usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R4.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "648a45c2d0347540e69b8f62dce4d450956d9fb4c1322cfba17bfe640d0a93ce",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_ECC_Root_CA_-_R5.pem->usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R5.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "97cb4b010259ff6dd6ad14959bb454e14fd7ede1361a0ebdcf1e9859f7fa1517",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R3.pem->usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ba758d05d26ee7bb44afe7fad5e268a91b726d237a9e99408ec9f5075fd5b13b",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_Root_CA_-_R6.pem->usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R6.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ddf89e478e25a357059ce155857c04b87cf9fb4f96928343aca1fd066929572c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_Root_E46.pem->usr/share/ca-certificates/mozilla/GlobalSign_Root_E46.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5623c8b825edeeee611c131a2e90c3450ea4bdf7171ca98ee9c86fe847b5103c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-GlobalSign_Root_R46.pem->usr/share/ca-certificates/mozilla/GlobalSign_Root_R46.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ba0d44569e063c117668fd73c3d05fcd0eeb1246c5d0108f46fb660571ace2e7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Go_Daddy_Root_Certificate_Authority_-_G2.pem->usr/share/ca-certificates/mozilla/Go_Daddy_Root_Certificate_Authority_-_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5a4bb95df8d2120d9f0dd6c131bb7eea61452515473fbb8e29a8f9fc4b6fc62c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-HARICA_TLS_ECC_Root_CA_2021.pem->usr/share/ca-certificates/mozilla/HARICA_TLS_ECC_Root_CA_2021.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "1bcf74e9269dcf6ef9a14e9fcb8f0876db336b489784a825814cf8a7c0a1a548",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-HARICA_TLS_RSA_Root_CA_2021.pem->usr/share/ca-certificates/mozilla/HARICA_TLS_RSA_Root_CA_2021.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "a4e763aa1c50d7a5eece359468d9b4e3b81c3dfe3b99e9c28cab451313e45e8e",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem->usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "9e11240fa01a444573da526152cdbde5e9d3c0f84ade8f3771a07d71d162bb3b",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem->usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_RootCA_2015.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "026589f572314586896de160f07e93f922f2e2568ce1a75c9793b12dde62e582",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-HiPKI_Root_CA_-_G1.pem->usr/share/ca-certificates/mozilla/HiPKI_Root_CA_-_G1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "430674bfe099b1dca48ff596bab0ff5173be87fdd02b1867170fa648a488f19b",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Hongkong_Post_Root_CA_3.pem->usr/share/ca-certificates/mozilla/Hongkong_Post_Root_CA_3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "19c5e03cf873d28eb5b39c84788b9dc1fb582815b45b3b021dfe1f8b175598a7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-ISRG_Root_X1.pem->usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "3521ecbfcfe9f865f0c6774a855a7efaa449ac9e1e4a9daf9f41f16a40820f1f",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-ISRG_Root_X2.pem->usr/share/ca-certificates/mozilla/ISRG_Root_X2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "6bb17519bbd3717b3efe82eb7ab75dd4a04ee73e986ea8d1dd2846086f066fa7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-IdenTrust_Commercial_Root_CA_1.pem->usr/share/ca-certificates/mozilla/IdenTrust_Commercial_Root_CA_1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "cffde336ef10b18877cb16d11a2ae519c2625cfea9d66b2647004f1723168305",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-IdenTrust_Public_Sector_Root_CA_1.pem->usr/share/ca-certificates/mozilla/IdenTrust_Public_Sector_Root_CA_1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "53bfcbc0b59ec66848038d3721ff0a3fd32e20ac7b47f1b370ad1791c695fd27",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Izenpe.com.pem->usr/share/ca-certificates/mozilla/Izenpe.com.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "fd02a4291f23ed2f41f278b6dc98d755105fd2e41fc448a703b8442e457f6ec7",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Microsec_e-Szigno_Root_CA_2009.pem->usr/share/ca-certificates/mozilla/Microsec_e-Szigno_Root_CA_2009.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "3da2c2b20b2c35d43e7b90dabad724637411aadab802ef5d157e73f98f55e6a5",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Microsoft_ECC_Root_Certificate_Authority_2017.pem->usr/share/ca-certificates/mozilla/Microsoft_ECC_Root_Certificate_Authority_2017.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ea6ff656052c0fe65aa32db2e0ee7a9b12412f23a11a5635fdc3c8938d7a727e",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Microsoft_RSA_Root_Certificate_Authority_2017.pem->usr/share/ca-certificates/mozilla/Microsoft_RSA_Root_Certificate_Authority_2017.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d424159c9e326d2d3b25fbb4e56371ae88939649f5235eb4bc65cc3465377097",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-NAVER_Global_Root_Certification_Authority.pem->usr/share/ca-certificates/mozilla/NAVER_Global_Root_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "472a6d14df3ed1e62a7a0ba9b8c1a0310e2458d071bb17023f741ccdba30c36f",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-NetLock_Arany_=Class_Gold=_F\u0151tan\u00fas\u00edtv\u00e1ny.pem->usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_F\u0151tan\u00fas\u00edtv\u00e1ny.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d50ab72d070dfa5804d8a201563d69ce43c2bf20a6dab370c0633244480fd4ee",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-OISTE_Server_Root_ECC_G1.pem->usr/share/ca-certificates/mozilla/OISTE_Server_Root_ECC_G1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "8fc3f8f4bb2ae0fed0b181055fa5b45c0b2e242601bd8330c93e49180f5e8502",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-OISTE_Server_Root_RSA_G1.pem->usr/share/ca-certificates/mozilla/OISTE_Server_Root_RSA_G1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "1378c78b2a980a10007475420497d7cbe78368e2220faeed08b16b5c6d96dd06",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GB_CA.pem->usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GB_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "c012339845972e2f2cbfc3eb9ee4fa17c89126a9abbb925e56b032ce28071c41",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-OISTE_WISeKey_Global_Root_GC_CA.pem->usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GC_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2b2efc98fb777163ef306d56c6c4ae7316f3dcb913516bbc9f47e9c7b5b1a994",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-QuoVadis_Root_CA_1_G3.pem->usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_1_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "92598d454dcddb9e9274d3fca33377ff985be6f41c94cb233b4af98940ef674a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-QuoVadis_Root_CA_2_G3.pem->usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "9b94c2921a7b7c8239537f223921d17ff2ed44efb3a1ffb77141e1f201079604",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-QuoVadis_Root_CA_3_G3.pem->usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "af47e58d95f2d3b1295f7bb6ab875248275e0138e2229a5e31d995b92cb6e87a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SECOM_TLS_ECC_Root_CA_2024.pem->usr/share/ca-certificates/mozilla/SECOM_TLS_ECC_Root_CA_2024.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "eb4cde850b05154350202d691fc404b623963e4238959882bc85648fe1ecbf9e",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SECOM_TLS_RSA_Root_CA_2024.pem->usr/share/ca-certificates/mozilla/SECOM_TLS_RSA_Root_CA_2024.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "1c01a7de726fd5d8d7608adec6e6b90263b3b4b138191c195284e8c0f971351e",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_ECC.pem->usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_ECC.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "522409de2c4a8d1899414a05691ba0d430cc5a97922b8863d9151950e566ad89",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_EV_Root_Certification_Authority_RSA_R2.pem->usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_RSA_R2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d63945bd17984f8db0cda6bb9cfce1b74ac4cec47437de4e31f95bb822372bc2",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_ECC.pem->usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_ECC.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "c16a75d36a8e426d0ff5fefe463733a0db838266ff1c12583cd946e7aa508e4f",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_Root_Certification_Authority_RSA.pem->usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_RSA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "f299bb9806092c7586fa418c7d719f703a5eae04f1e80d2dc75e40c6601336fa",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_TLS_ECC_Root_CA_2022.pem->usr/share/ca-certificates/mozilla/SSL.com_TLS_ECC_Root_CA_2022.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "49d11716ace8311151e9b01bfdbdcb9fe060b6227572c7ff9a727c99197a99ce",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SSL.com_TLS_RSA_Root_CA_2022.pem->usr/share/ca-certificates/mozilla/SSL.com_TLS_RSA_Root_CA_2022.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2cafc30bdb2d36528da72da48ad9ad658faee4d8be31838dc958e06f0726058a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SZAFIR_ROOT_CA2.pem->usr/share/ca-certificates/mozilla/SZAFIR_ROOT_CA2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "074e606e00c7287500f749167785f26ad601af3d7f7f14d46dddf6cbb22a85b1",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_E46.pem->usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_E46.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "78884f7e96562515b49b2719eb4aa1299f46d31f153967d988b7e244d4210a33",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Sectigo_Public_Server_Authentication_Root_R46.pem->usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_R46.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "54a6a5afd33d3e86f1e63aa90e6ba1bf296c49f0e5c75ac8972cd4659987e28a",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SecureSign_Root_CA14.pem->usr/share/ca-certificates/mozilla/SecureSign_Root_CA14.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "fed5821d5be03b8d2321b14f9838aa579312b0669d3a14854c8c5b6fea8d17ea",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SecureSign_Root_CA15.pem->usr/share/ca-certificates/mozilla/SecureSign_Root_CA15.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "65ee5a1771bb70fa45711ce18aac3a687ad8b3ec527a3bd54d8cfd1f0d3bc641",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Security_Communication_ECC_RootCA1.pem->usr/share/ca-certificates/mozilla/Security_Communication_ECC_RootCA1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "8326a5b01eddd7c09bd41a0f786019c455c48cea884b8f691e7943ace9e514d8",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Security_Communication_RootCA2.pem->usr/share/ca-certificates/mozilla/Security_Communication_RootCA2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "ef057239e0fd7c8a849b8214ad7b7e61dfc7d32b396b33d67f0316c91b3a611d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Starfield_Root_Certificate_Authority_-_G2.pem->usr/share/ca-certificates/mozilla/Starfield_Root_Certificate_Authority_-_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "0ed55e109d732de3157447f1a5014267bbc6bfcf0b33d76ae8ac00e2e44458c8",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Starfield_Services_Root_Certificate_Authority_-_G2.pem->usr/share/ca-certificates/mozilla/Starfield_Services_Root_Certificate_Authority_-_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "9cb7e635ee25693d6f37df5cba878b6d715252a8bd804699531cce908a8b4408",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-SwissSign_RSA_TLS_Root_CA_2022_-_1.pem->usr/share/ca-certificates/mozilla/SwissSign_RSA_TLS_Root_CA_2022_-_1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "b072c2d4b3dfb158f86b97e0634c519deb9819596c78cfe3785679c948402e59",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_2.pem->usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "6054c13ad27ccc4335be8446b98e59fde06f2f3d4e7f7e0087c4eb3e632da243",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-T-TeleSec_GlobalRoot_Class_3.pem->usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e2627399423229d36873c7e51f593c6951322eaf51e62fadd78d03c5a64c69d5",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem->usr/share/ca-certificates/mozilla/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "5605e70fbcc05b3dcf88b8cfff5db27ca14d13035f172b7aed1dbf4ca35afadd",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TWCA_CYBER_Root_CA.pem->usr/share/ca-certificates/mozilla/TWCA_CYBER_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "eb49835d5e97af0f8fee60cff480f4a94d7a1a1cd1ce8eb116aa969f0f0aa8fa",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TWCA_Global_Root_CA.pem->usr/share/ca-certificates/mozilla/TWCA_Global_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "0b12c5a5b6f26c58057b8cf113958f00ca1b7699b3f9330cd006f1860a290906",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TWCA_Root_Certification_Authority.pem->usr/share/ca-certificates/mozilla/TWCA_Root_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "576d7e9e248e43474c942eaf87526f656a6d3d0ca3d3309284053dbea00a1599",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Telekom_Security_TLS_ECC_Root_2020.pem->usr/share/ca-certificates/mozilla/Telekom_Security_TLS_ECC_Root_2020.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "7313dbcfd9f28aa736f9724d5f5b7b7c3e9b31e76ba638bddc94ba7d65622c56",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Telekom_Security_TLS_RSA_Root_2023.pem->usr/share/ca-certificates/mozilla/Telekom_Security_TLS_RSA_Root_2023.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "2af63fbd9f2189ad22e75843eee5ef9c8ebaed8a7e5eede4f41c578de3f48219",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Telia_EC_TLS_Root_CA_v3.pem->usr/share/ca-certificates/mozilla/Telia_EC_TLS_Root_CA_v3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "1d677bd8c5c5f9671fa1b7b3beec998d8478ab49ceb1d68b09b0f06e39fe01ab",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Telia_RSA_TLS_Root_CA_v3.pem->usr/share/ca-certificates/mozilla/Telia_RSA_TLS_Root_CA_v3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e4442c7f33580764f16ab97774b2ad1be57979f5dd8ae01f289b12fc3a4fda7d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-Telia_Root_CA_v2.pem->usr/share/ca-certificates/mozilla/Telia_Root_CA_v2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "18020865c19ed63891fe075047fea2d298963651149841ec6fda156cd72f65de",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G3.pem->usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G3.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "b797a50527ec020f95694ec73698742f1be0679adf24cda6e0842f791a4cffad",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TrustAsia_Global_Root_CA_G4.pem->usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G4.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "a1c7f405af9b18d392ab614016e041366038c063139145ed196a94850d672653",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TrustAsia_TLS_ECC_Root_CA.pem->usr/share/ca-certificates/mozilla/TrustAsia_TLS_ECC_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "25faced74b5cd3e1125fc41367fe9a44e03cd1f5ca56b3d1e5f8dfe51f2a395f",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TrustAsia_TLS_RSA_Root_CA.pem->usr/share/ca-certificates/mozilla/TrustAsia_TLS_RSA_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "35195a58f04f4a7c033cb173f8463e70b4a6647a0c240bdd6e2bc6c66b524c4e",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-TunTrust_Root_CA.pem->usr/share/ca-certificates/mozilla/TunTrust_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "948936bbf9f1165eee11f408c9432d8299b63611f8dacd2aca8f1d72f19657bb",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-UCA_Extended_Validation_Root.pem->usr/share/ca-certificates/mozilla/UCA_Extended_Validation_Root.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "dc1274b0262762be2fde5cd1a18a32ca652ce4dc08fe85281ca604431b1be622",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-UCA_Global_G2_Root.pem->usr/share/ca-certificates/mozilla/UCA_Global_G2_Root.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "178f0358ec41729352ca19cae1c7406528e574bd4228b857140364e86607f4a3",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-USERTrust_ECC_Certification_Authority.pem->usr/share/ca-certificates/mozilla/USERTrust_ECC_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d4c163a242e8db9dd1897a7ce36e7d7828774ea6c2f1ee1d001d9ce46855f9a1",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-USERTrust_RSA_Certification_Authority.pem->usr/share/ca-certificates/mozilla/USERTrust_RSA_Certification_Authority.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "aef6fb324e927bf1b424daca4a72a9fcabd873b6d666fdf641ab3472ba0d7431",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-certSIGN_Root_CA_G2.pem->usr/share/ca-certificates/mozilla/certSIGN_Root_CA_G2.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "54713d2dd212ed3f4b82888e72c65cdeee1f059afe4ccda6cc99f0fdaa6f4294",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-e-Szigno_Root_CA_2017.pem->usr/share/ca-certificates/mozilla/e-Szigno_Root_CA_2017.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "d9cc8154e6ea7260ab7b51c4f680865b0436994432d10828e8b4297f7cfb5a7c",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-e-Szigno_TLS_Root_CA_2023.pem->usr/share/ca-certificates/mozilla/e-Szigno_TLS_Root_CA_2023.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "27faa04e1891ca4022633ebd70c591c8e45d5b6ff5731d93ca78d7870c72ce63",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-emSign_Root_CA_-_G1.pem->usr/share/ca-certificates/mozilla/emSign_Root_CA_-_G1.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "8b1b9b0dc565de890582d1a2dca943b49c80d381116f5c477afd7c531704ebca",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-vTrus_ECC_Root_CA.pem->usr/share/ca-certificates/mozilla/vTrus_ECC_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "91c30c575df944c8451d3b1d40e29754fbaa1c27c6ae36ffb05a383d7e3bd0cc",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl/certs/ca-cert-vTrus_Root_CA.pem->usr/share/ca-certificates/mozilla/vTrus_Root_CA.crt"
+  },
+  {
+   "image": "sha256:ceb4611f534981fd8d40c128962a0ffa6cf6f02e5d31fc51ffce0a88e892e1c5",
+   "identity": "e6f494e40a69db629fecca5df9082b4a5845347715dafdffb67d9e7804f356fb",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:28da6ac3980d2b0b8c9b3fbd4132b632e156e26521c29124722226ecbf011988:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+   "identity": "bba173fcab0f460b54a8f4afd12c0c48dc07bcb8cd4d7e9c3ac8dd3f9a920a93",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+   "identity": "c33bccab865d0b11e1c524391565fd3af5c98b18443341b46102768b8e5b6bde",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+   "identity": "70d12eccafa542a75084186c4baa2c434119e860ebe4e2d4fde2506dde5c1915",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+   "identity": "b0f7a65d213a9a35b721c7e60f1b1b30b9127922cd7d189f8287c2bf2b024403",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c",
+   "identity": "bba173fcab0f460b54a8f4afd12c0c48dc07bcb8cd4d7e9c3ac8dd3f9a920a93",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c",
+   "identity": "c33bccab865d0b11e1c524391565fd3af5c98b18443341b46102768b8e5b6bde",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c",
+   "identity": "70d12eccafa542a75084186c4baa2c434119e860ebe4e2d4fde2506dde5c1915",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c",
+   "identity": "b0f7a65d213a9a35b721c7e60f1b1b30b9127922cd7d189f8287c2bf2b024403",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "local-certificate-content-check",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt"
+  },
+  {
+   "image": "sha256:d3a88567c4a5aa597362b8363bf12b580d9e391de97c59c83d6709f6b8623aee",
+   "identity": "bba173fcab0f460b54a8f4afd12c0c48dc07bcb8cd4d7e9c3ac8dd3f9a920a93",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "exact-layer-and-entry-identity-review",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt; prior-image:sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c"
+  },
+  {
+   "image": "sha256:d3a88567c4a5aa597362b8363bf12b580d9e391de97c59c83d6709f6b8623aee",
+   "identity": "c33bccab865d0b11e1c524391565fd3af5c98b18443341b46102768b8e5b6bde",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "exact-layer-and-entry-identity-review",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt; prior-image:sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c"
+  },
+  {
+   "image": "sha256:d3a88567c4a5aa597362b8363bf12b580d9e391de97c59c83d6709f6b8623aee",
+   "identity": "70d12eccafa542a75084186c4baa2c434119e860ebe4e2d4fde2506dde5c1915",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "exact-layer-and-entry-identity-review",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl/cert.pem->etc/ssl/certs/ca-certificates.crt; prior-image:sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c"
+  },
+  {
+   "image": "sha256:d3a88567c4a5aa597362b8363bf12b580d9e391de97c59c83d6709f6b8623aee",
+   "identity": "b0f7a65d213a9a35b721c7e60f1b1b30b9127922cd7d189f8287c2bf2b024403",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "exact-layer-and-entry-identity-review",
+   "date": "2026-12-06",
+   "reference": "docker-layer:sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04:etc/ssl1.1/cert.pem->etc/ssl/certs/ca-certificates.crt; prior-image:sha256:465adea811b6ace9705d99793a8b7a422f5a0540486fcf6186399676ba42427c"
+  },
+  {
+   "image": "sha256:adf5c0024951f9d29a986e28d60eade09c1f4303d7c49854c126cd0081adcbeb",
+   "identity": "bba173fcab0f460b54a8f4afd12c0c48dc07bcb8cd4d7e9c3ac8dd3f9a920a93",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "linux-cgroup-v2-individual-symlink-content-review",
+   "date": "2026-12-07",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl/cert.pem->certs/ca-certificates.crt; entry_sha256=ba89c53c2a07dbd257aaa008342452be00e6ab51c6501d5368a0241627bea053 byte-identical to trusted agent-image review; verified symlink type=2 mode=0777 target=certs/ca-certificates.crt on rebuilt gateway"
+  },
+  {
+   "image": "sha256:adf5c0024951f9d29a986e28d60eade09c1f4303d7c49854c126cd0081adcbeb",
+   "identity": "c33bccab865d0b11e1c524391565fd3af5c98b18443341b46102768b8e5b6bde",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "linux-cgroup-v2-individual-symlink-content-review",
+   "date": "2026-12-07",
+   "reference": "docker-layer:sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9:etc/ssl1.1/cert.pem->/etc/ssl/cert.pem; entry_sha256=ced8435804441e6b0a5b606ecaf286f849a87b568f845293ae51bf68d30a546c byte-identical to trusted agent-image review; verified symlink type=2 mode=0777 target=/etc/ssl/cert.pem on rebuilt gateway"
+  },
+  {
+   "image": "sha256:adf5c0024951f9d29a986e28d60eade09c1f4303d7c49854c126cd0081adcbeb",
+   "identity": "c23e26cb892c482ada94b347bc1e188ba033a40a05e713478972ea46d50fc9aa",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "linux-cgroup-v2-individual-symlink-content-review",
+   "date": "2026-12-07",
+   "reference": "docker-layer:sha256:31260ebfbf126d5dec722836288659e17ecf828f5db81115ce2420b2276a841b:etc/ssl/cert.pem->certs/ca-certificates.crt; entry_sha256=ba89c53c2a07dbd257aaa008342452be00e6ab51c6501d5368a0241627bea053 byte-identical to trusted agent-image review; verified symlink type=2 mode=0777 target=certs/ca-certificates.crt on rebuilt gateway"
+  },
+  {
+   "image": "sha256:adf5c0024951f9d29a986e28d60eade09c1f4303d7c49854c126cd0081adcbeb",
+   "identity": "3d27f294e61571926e157b08c9a657704f9c16a298d6d7ed19b5392de272253d",
+   "status": "NOT_A_SECRET",
+   "reason": "public-certificate-link",
+   "reviewer": "linux-cgroup-v2-individual-symlink-content-review",
+   "date": "2026-12-07",
+   "reference": "docker-layer:sha256:31260ebfbf126d5dec722836288659e17ecf828f5db81115ce2420b2276a841b:etc/ssl1.1/cert.pem->/etc/ssl/cert.pem; entry_sha256=ced8435804441e6b0a5b606ecaf286f849a87b568f845293ae51bf68d30a546c byte-identical to trusted agent-image review; verified symlink type=2 mode=0777 target=/etc/ssl/cert.pem on rebuilt gateway"
+  }
+ ]
+}

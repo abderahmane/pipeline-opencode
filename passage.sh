@@ -4,7 +4,7 @@
 #
 # Il lit .env.<type> (copié dans .env), s'assure que l'agent tourne avec le droit cgroup, puis lance UN passage.
 # Variables facultatives :
-#   PASSAGE_BUILD=1   reconstruit d'abord l'image du pipeline (make build) et, pour flutter, celle de l'agent
+#   PASSAGE_BUILD=1   reconstruit d'abord l'image du pipeline (make build RUNTIME=v1) et, pour flutter, celle de l'agent
 #   REPOS_DIR         dossier des repos sur l'hôte (défaut ./data), lu aussi dans .env.<type>
 # Un verrou (/tmp/pipeline.lock) empêche deux passages simultanés.
 set -euo pipefail
@@ -34,7 +34,7 @@ HOST_DATA_DIR="$(cd "${repos:-./data}" && pwd)"
 export HOST_DATA_DIR
 
 if [ "${PASSAGE_BUILD:-0}" = 1 ]; then
-  make build
+  make build RUNTIME=v1
   [ "$TYPE" = flutter ] && docker compose $FILES build agent
 fi
 

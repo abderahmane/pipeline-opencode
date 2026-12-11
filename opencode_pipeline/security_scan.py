@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import agent_runner, budgets, ecc, run_logs
+from . import agent_runner, budgets, ecc, origin_runtime, run_logs
 from .autocorrect import AutocorrectOutcome
 from .config import Config
 from .git_ops import redact_text, run
@@ -384,7 +384,7 @@ def run_gate(config: Config, repo_name: str, repo_dir: Path, *,
         attempts += 1
         remaining = max(1, int(config.test_fix_max_total_sec - (time.monotonic() - started)))
         fix_started = budgets.now()
-        exit_code, output = run_agent(
+        exit_code, output = origin_runtime.tagged("review", run_agent,
             repo_dir, build_fix_prompt(report.findings), config.model_fix, min(config.timeout_dev_sec, remaining),
             run_logs.allocate_log(config.log_dir, f"security_fix_{repo_name}_{attempts}", repo=repo_name,
                                   phase="security-fix"),

@@ -1,12 +1,12 @@
 # Exploitation V2: pas de déclenchement sur push, pas de repli V1.
-# Le verrou et les preuves qualifiés sont des ressources opérateur, pas des
-# artefacts que ce workflow peut auto-certifier.
+# Le runner prépare les ressources et vérifie les preuves réelles avant tout LIVE.
+# Aucun remplacement de verrou ou de preuve sans scan et témoin effectifs.
 name: pipeline-v2
 on:
   workflow_dispatch:
     inputs:
       issue:
-        description: 'Numéro de l’issue GitLab (obligatoire hors sonde)'
+        description: 'Numéro GitLab (vide = plus ancienne TODO ; numéro = traiter/reprendre)'
         type: string
         required: false
         default: ''
@@ -18,26 +18,60 @@ on:
         description: 'Lecture et précontrôle uniquement, sans IA ni publication'
         type: boolean
         default: true
+      qualify_only:
+        description: 'Qualifier les ressources de cette issue, sans appel IA ni MR'
+        type: boolean
+        default: false
       publish:
         description: 'Autoriser la création de la MR brouillon après tests'
         type: boolean
         default: false
+      batch:
+        description: 'Traiter un lot borné d’issues status::todo (sans numéro)'
+        type: boolean
+        default: false
+      batch_limit:
+        description: 'Maximum d’issues dans le lot'
+        type: string
+        default: '1'
+      checkpoint:
+        description: 'Conserver un candidat bloqué à l’acceptation (artefact chiffré, clé requise)'
+        type: boolean
+        default: false
+      resume_run_id:
+        description: 'ID du run GitHub avec un checkpoint chiffré (reprise sans développement)'
+        type: string
+        default: ''
+      resume_run_attempt:
+        description: 'Tentative du run de reprise (généralement 1)'
+        type: string
+        default: '1'
+      feedback:
+        description: 'Option historique (statut et commentaire automatiques après MR vérifiée)'
+        type: boolean
+        default: true
       allow:
-        description: 'Fichiers existants modifiables (virgules), sinon V2_ALLOWED_PATHS'
+        description: 'Périmètre facultatif (virgules), sinon V2_ALLOWED_PATHS ou automatique'
+        type: string
+        required: false
+        default: ''
+      new_files:
+        description: 'Ajouts facultatifs (virgules), sinon V2_NEW_PATHS ou automatique'
         type: string
         required: false
         default: ''
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: opencode-pipeline
   cancel-in-progress: false
 jobs:
   pipeline:
     # Les secrets ne doivent jamais être utilisés depuis une branche non revue.
-    if: github.ref == 'refs/heads/opecode-v2'
+    if: github.ref == format('refs/heads/{0}', vars.V2_RUN_BRANCH || 'opecode-v2')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,14 +81,52 @@ jobs:
           python-version: '3.12'
       - name: Dépendances verrouillées
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: Restaurer les ressources déjà qualifiées
+        if: ${{ !inputs.sonde && inputs.qualify_only }}
+        id: qualified-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/v2-qualified-cache
+          key: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: v2-qualified-1-${{ github.ref_name }}-${{ hashFiles('scripts/**', 'opencode_pipeline/**', 'config/v2-direct/**', 'docs/v2/r114-qualified/**', 'docs/v2/q1-review.json', 'Dockerfile.agent-v2', 'docker/npm-tools-v2/package-lock.json') }}-
+      - name: Valider la sélection du checkpoint
+        if: ${{ inputs.resume_run_id != '' }}
+        env:
+          RUN_ID: ${{ inputs.resume_run_id }}
+          RUN_ATTEMPT: ${{ inputs.resume_run_attempt }}
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
+      - name: Télécharger le checkpoint chiffré explicitement sélectionné
+        if: ${{ inputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: v2-checkpoint-${{ inputs.resume_run_id }}-${{ inputs.resume_run_attempt }}
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v2-checkpoint-download
       - name: Exécuter le pipeline V2 (admission, issue, tests et MR)
+        id: execution
         env:
           OPENCODE_RUNTIME: v2
+          V2_AUTO_PREPARE: 'true'
+          V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
+          QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
+          V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
           ISSUE_INPUT: ${{ inputs.issue }}
+          CHECKPOINT_INPUT: ${{ inputs.checkpoint || 'false' }}
+          RESUME_RUN_ID_INPUT: ${{ inputs.resume_run_id }}
+          V2_CHECKPOINT_KEY: ${{ secrets.V2_CHECKPOINT_KEY }}
+          V2_REWORK_EXISTING: ${{ vars.V2_REWORK_EXISTING || 'false' }}
+          V2_RESOLUTION_COMMIT: ${{ vars.V2_RESOLUTION_COMMIT }}
           SONDE_INPUT: ${{ inputs.sonde }}
           DRY_RUN_INPUT: ${{ inputs.dry_run }}
           PUBLISH_INPUT: ${{ inputs.publish }}
           ALLOW_INPUT: ${{ inputs.allow }}
+          NEW_INPUT: ${{ inputs.new_files }}
+          BATCH_INPUT: ${{ inputs.batch }}
+          BATCH_LIMIT_INPUT: ${{ inputs.batch_limit }}
+          FEEDBACK_INPUT: ${{ inputs.feedback }}
           GITLAB_URL: ${{ vars.GITLAB_URL || 'https://gitlab.com' }}
           GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE }}
           GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT }}
@@ -62,15 +134,84 @@ jobs:
           REPOS: ${{ vars.REPOS }}
           GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
+          STATUS_LABEL_TODO: ${{ vars.STATUS_LABEL_TODO }}
+          STATUS_LABEL_IN_PROGRESS: ${{ vars.STATUS_LABEL_IN_PROGRESS }}
+          STATUS_LABEL_TO_TEST: ${{ vars.STATUS_LABEL_TO_TEST }}
+          STATUS_LABEL_ERROR: ${{ vars.STATUS_LABEL_ERROR }}
+          LOCK_STALE_MINUTES: ${{ vars.LOCK_STALE_MINUTES }}
+          ISSUE_PROVENANCE_CHECK: ${{ vars.ISSUE_PROVENANCE_CHECK || 'true' }}
+          TASK_RATE_LIMIT_BACKOFF_SEC: ${{ vars.TASK_RATE_LIMIT_BACKOFF_SEC }}
+          TASK_RATE_LIMIT_REQUEUE_MAX: ${{ vars.TASK_RATE_LIMIT_REQUEUE_MAX }}
           MODEL_DEV: ${{ vars.MODEL_DEV || 'opencode/big-pickle' }}
+          MODEL_FIX: ${{ vars.MODEL_FIX }}
+          ECC_USE_PLAN_SKILL: ${{ vars.ECC_USE_PLAN_SKILL || 'true' }}
+          ECC_PARALLEL_AUDITS: ${{ vars.ECC_PARALLEL_AUDITS || 'true' }}
+          ECC_HOOK_PROFILE: ${{ vars.ECC_HOOK_PROFILE || 'strict' }}
+          ECC_DISABLED_HOOKS: ${{ vars.ECC_DISABLED_HOOKS }}
+          ECC_NATIVE_COMMANDS: ${{ vars.ECC_NATIVE_COMMANDS }}
+          ECC_MODEL_COMMAND: ${{ vars.ECC_MODEL_COMMAND }}
+          ECC_AGENT_MODELS: ${{ vars.ECC_AGENT_MODELS }}
+          ECC_TDD_REQUIRED: ${{ vars.ECC_TDD_REQUIRED || 'true' }}
+          ECC_TDD_MODE: ${{ vars.ECC_TDD_MODE || 'red-green' }}
+          ECC_TDD_REFACTOR: ${{ vars.ECC_TDD_REFACTOR || 'true' }}
+          ECC_MODEL_TDD: ${{ vars.ECC_MODEL_TDD }}
+          ECC_MODEL_PLAN: ${{ vars.ECC_MODEL_PLAN }}
+          ECC_USE_TDD_WORKFLOW: ${{ vars.ECC_USE_TDD_WORKFLOW || 'true' }}
+          ECC_BUILD_FIX_ENABLED: ${{ vars.ECC_BUILD_FIX_ENABLED || 'false' }}
+          ECC_MODEL_BUILD_FIX: ${{ vars.ECC_MODEL_BUILD_FIX }}
+          ECC_COMMIT_MESSAGE_ENABLED: ${{ vars.ECC_COMMIT_MESSAGE_ENABLED || 'false' }}
+          ECC_MODEL_COMMIT_MESSAGE: ${{ vars.ECC_MODEL_COMMIT_MESSAGE }}
+          ECC_REVIEWS_FAIL_CLOSED: ${{ vars.ECC_REVIEWS_FAIL_CLOSED || 'true' }}
+          ECC_REVIEW_FIX_MAX_ATTEMPTS: ${{ vars.ECC_REVIEW_FIX_MAX_ATTEMPTS }}
+          ACCEPTANCE_ENABLED: ${{ vars.ACCEPTANCE_ENABLED || 'true' }}
+          ACCEPTANCE_STRICT: ${{ vars.ACCEPTANCE_STRICT || 'false' }}
+          ACCEPTANCE_MODEL: ${{ vars.ACCEPTANCE_MODEL }}
+          ACCEPTANCE_FIX_MAX_ATTEMPTS: ${{ vars.ACCEPTANCE_FIX_MAX_ATTEMPTS }}
+          DESIGN_REVIEW_ENABLED: ${{ vars.DESIGN_REVIEW_ENABLED || 'false' }}
+          DESIGN_REVIEW_REQUIRED: ${{ vars.DESIGN_REVIEW_REQUIRED || 'false' }}
+          DESIGN_REVIEW_LABEL: ${{ vars.DESIGN_REVIEW_LABEL }}
+          DESIGN_REVIEW_MODEL: ${{ vars.DESIGN_REVIEW_MODEL }}
+          DESIGN_REVIEW_MODEL_DESIGN: ${{ vars.DESIGN_REVIEW_MODEL_DESIGN }}
+          DESIGN_REVIEW_MODEL_REQUIREMENTS: ${{ vars.DESIGN_REVIEW_MODEL_REQUIREMENTS }}
+          DESIGN_REVIEW_MODEL_SECURITY: ${{ vars.DESIGN_REVIEW_MODEL_SECURITY }}
+          DESIGN_REVIEW_MAX_CYCLES: ${{ vars.DESIGN_REVIEW_MAX_CYCLES }}
+          ECC_ENABLED: ${{ vars.ECC_ENABLED || 'true' }}
+          ECC_CODE_REVIEW_ENABLED: ${{ vars.ECC_CODE_REVIEW_ENABLED || 'true' }}
+          ECC_SECURITY_REVIEW_ENABLED: ${{ vars.ECC_SECURITY_REVIEW_ENABLED || 'true' }}
+          ECC_AGENTSHIELD_ENABLED: ${{ vars.ECC_AGENTSHIELD_ENABLED || 'true' }}
+          ECC_MODEL: ${{ vars.ECC_MODEL || '' }}
+          ECC_MODEL_REVIEW: ${{ vars.ECC_MODEL_REVIEW || '' }}
+          ECC_MODEL_SECURITY: ${{ vars.ECC_MODEL_SECURITY || '' }}
+          V2_REVIEW_CALLS: ${{ vars.V2_REVIEW_CALLS || '20' }}
+          V2_REVIEW_SECONDS: ${{ vars.V2_REVIEW_SECONDS || '180' }}
           V2_ALLOWED_PATHS: ${{ vars.V2_ALLOWED_PATHS }}
+          V2_TEST_PROFILES: ${{ vars.V2_TEST_PROFILES }}
+          V2_NEW_PATHS: ${{ vars.V2_NEW_PATHS }}
           V2_ECC_EVIDENCE_SHA256: ${{ vars.V2_ECC_EVIDENCE_SHA256 }}
           V2_MAX_CALLS: ${{ vars.V2_MAX_CALLS || '12' }}
+          V2_MAX_CORRECTIONS: ${{ vars.V2_MAX_CORRECTIONS || '1' }}
           V2_SECONDS: ${{ vars.V2_SECONDS || '180' }}
           V2_TEST_TIMEOUT: ${{ vars.V2_TEST_TIMEOUT || '120' }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_AUTH_JSON: ${{ secrets.OPENCODE_AUTH_JSON }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python -m scripts.v2_actions
+      - name: Conserver uniquement les ressources qualifiées
+        if: ${{ always() && steps.execution.outputs.qualified_cache_ready == 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/v2-qualified-cache
+          key: ${{ steps.qualified-cache.outputs.cache-primary-key }}
+      - name: Conserver le checkpoint chiffré uniquement (opt-in)
+        if: ${{ always() && inputs.checkpoint }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-acceptance-checkpoint.gpg
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Rapport opérateur (aucune source ni secret)
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,3 +220,15 @@ jobs:
           path: ${{ runner.temp }}/pipeline-v2-summary.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Notification opérateur (canaux existants, sans contenu de tâche)
+        if: ${{ always() && !inputs.sonde }}
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          EMAIL_TO: ${{ vars.EMAIL_TO }}
+          JOB_STATUS: ${{ job.status }}
+        run: python -m scripts.v2_actions_notify

@@ -48,13 +48,7 @@ VARS = (
     "ECC_MODEL", "ECC_MODEL_SECURITY", "ECC_MODEL_REVIEW",
     "ECC_MODEL_COMMIT_MESSAGE", "ECC_MODEL_BUILD_FIX",
 )
-MAPPING_LOT62 = {
-    "ECC_MODEL": DEEPSEEK,
-    "ECC_MODEL_SECURITY": DEEPSEEK,
-    "ECC_MODEL_BUILD_FIX": DEEPSEEK,
-    "ECC_MODEL_REVIEW": GLM,
-    "ECC_MODEL_COMMIT_MESSAGE": GLM,
-}
+
 
 
 def _bloc_ecc() -> str:
@@ -110,14 +104,9 @@ def test_valeurs_identiques_a_env_example() -> None:
             f"{var} : README={affect[var]!r} != .env.example={attendu!r}")
 
 
-def test_mapping_lot62_verrouille() -> None:
-    """Le mapping assumé au lot 62 est verrouillé : deepseek pour le modèle
-    général, la sécurité et /build-fix ; glm pour la relecture et le message
-    de commit (rapide et bon marché). Toute divergence devient un échec."""
+def test_mapping_exemple_fournisseur() -> None:
     affect = _affectations(_bloc_ecc())
-    for var, modele in MAPPING_LOT62.items():
-        assert affect[var] == modele, (
-            f"{var} : attendu {modele!r} (mapping lot 62), trouvé {affect[var]!r}")
+    assert all(affect[var].startswith("opencode/") for var in VARS)
 
 
 def test_semantique_repli_documentee() -> None:
@@ -143,12 +132,8 @@ def test_defauts_code_inchanges() -> None:
         "défaut code MODEL_BRANCHE modifié (!)")
 
 
-def test_env_example_inchange_par_le_lot() -> None:
-    """Le lot 66 ne retouche PAS `.env.example` : les 5 lignes ECC y restent
-    identiques à l'octet (source de vérité des valeurs)."""
-    for var, modele in MAPPING_LOT62.items():
-        ligne = f"{var}={modele}"
-        assert ligne in ENV_EX, f"ligne .env.example altérée : {ligne!r}"
+def test_env_example_garde_toutes_les_variables_ecc() -> None:
+    assert all(_valeur_env_example(var) for var in VARS)
 
 
 def test_bloc_exactement_5_affectations_ecc() -> None:

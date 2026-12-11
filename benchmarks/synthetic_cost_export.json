@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "currency": "USD",
+  "price_source": "synthetic-not-a-tariff",
+  "prices": [{"model": "fixture/model-v1", "input": "1.00", "output": "2.00", "cached_input": "0.10"}],
+  "runs": [
+    {"root": {"forge": "fixture", "instance": "local", "project": "notes", "iid": 1}, "run_id": "run-1", "elapsed_ms": 1000},
+    {"root": {"forge": "fixture", "instance": "local", "project": "notes", "iid": 1}, "run_id": "run-2", "elapsed_ms": 2000}
+  ],
+  "corrections": [
+    {"run_id": "run-1", "correction_id": "internal-1", "kind": "internal"},
+    {"run_id": "run-2", "correction_id": "external-1", "kind": "external"}
+  ],
+  "attempts": [
+    {"run_id": "run-1", "attempt_id": "a", "model": "fixture/model-v1", "status": "ok", "tokens": {"input": 1000, "output": 500, "cached_input": 100}},
+    {"run_id": "run-2", "attempt_id": "b", "model": "fixture/model-v1", "status": "uncertain", "tokens": null}
+  ]
+}

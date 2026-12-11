@@ -1,0 +1,7 @@
+{
+  "schema": "pa-n8n-repositories/v1",
+  "repositories": [
+    {"name": "videos-short", "pa": true, "pipeline": true, "correction": true, "chain": true, "dispatch": false},
+    {"name": "videos-short-backend", "pa": true, "pipeline": true, "correction": true, "chain": true, "dispatch": false}
+  ]
+}

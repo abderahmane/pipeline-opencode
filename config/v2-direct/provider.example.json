@@ -1,0 +1,5 @@
+{
+  "provider": "opencode",
+  "base_url": "https://opencode.ai/inference/openai/v1",
+  "proxy_image": "REPLACE_WITH_VERIFIED_LOCAL_SHA256_IMAGE_ID"
+}

@@ -210,6 +210,19 @@ class GitLabClient:
         logger.info("[GitLab] %d issue(s) %s trouvée(s) sur %s", len(issues), label, project)
         return issues
 
+    @retry(max_tries=3, wait_seconds=2, retry_on=is_transient_http_error)
+    def search_pa_issues(self, project: str, stable_id: str) -> list[dict]:
+        """V2-L12: bounded search including closed issues; caller verifies identity."""
+        if not re.fullmatch(r"ISS-[0-9]{3,6}", stable_id):
+            raise ValueError("Identifiant de dépendance PA invalide")
+        return self._get_all(self._project_url(project, "/issues"),
+                             {"search": stable_id, "state": "all", "scope": "all"}, max_pages=4)
+
+    @retry(max_tries=3, wait_seconds=2, retry_on=is_transient_http_error)
+    def list_issue_notes(self, project: str, iid: int) -> list[dict]:
+        """Read all notes, including admission notifications, without mutation."""
+        return self._get_all(self._project_url(project, f"/issues/{iid}/notes"))
+
     def list_open_merge_requests(
         self, project: str, target_branch: str, author_username: str | None = None,
     ) -> list[dict] | None:

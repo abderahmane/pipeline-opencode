@@ -14,7 +14,28 @@ Pipeline Python qui transforme des tâches GitLab, GitHub ou Jira en modificatio
 - Intégration facultative d’**OmniRoute** pour le routage des modèles IA.
 - Code publié sur **GitLab (y compris auto-hébergé), GitHub, Bitbucket Cloud, Gitea/Forgejo ou Azure DevOps Repos** (voir [guide des forges](FORGES.md)).
 
-## Démarrage rapide
+## Démarrage rapide V2 (R12.1)
+
+Sur Linux amd64 avec Docker local/cgroup v2, Git, Make et Python 3.11+ :
+
+```bash
+make build
+make agent-up
+make run-agent
+```
+
+Ces commandes installent et vérifient **OpenCode 2.3.0 + ECC 2.2.3** pour
+un exercice hors ligne. Pour une tâche réelle, renseigner un profil V2,
+restaurer les images admises et configurer un fournisseur local ; aucune
+admission automatique d'une image reconstruite, aucun appel modèle implicite.
+Voir **[Installation R12.0](docs/v2/R120-installation.md)** pour les deux
+modes (reconstruction et restauration par digest), les prérequis et limites.
+Le correctif de compatibilité Ollama R12.1 est intégré au runner local ; voir
+**[Génération bornée R12.1](docs/v2/R121-ollama-compat.md)**.
+
+Pour une tâche V2 réelle, le profil doit fournir `seconds` explicitement. Les options historiques V1 ne sont pas acceptées sur les commandes V2 principales : utilisez `RUNTIME=v1` ou les alias `*-v1`. Voir [R12.2](docs/v2/R122-audit-fixes.md).
+
+## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.
 
@@ -27,21 +48,21 @@ python3 scripts/check_env.py
 Pour construire et contrôler l’image (opérations potentiellement coûteuses en réseau) :
 
 ```bash
-make build
-make smoke
-make test
+make build-v1
+make smoke RUNTIME=v1
+make test RUNTIME=v1
 ```
 
 Pour préparer le proxy réseau et démarrer l’agent :
 
 ```bash
-make agent-up
+make agent-up-v1
 ```
 
 Pour utiliser OmniRoute, configurer d’abord l’image locale vérifiée (`OMNIROUTE_IMAGE`) et les paramètres du fichier `.env.omniroute.example`, puis démarrer l’ensemble :
 
 ```bash
-make agent-up OMNIROUTE=1
+make agent-up-v1 OMNIROUTE=1
 ```
 
 **Avant un premier traitement réel**, activer `DRY_RUN=true` et vérifier le profil de sécurité. Le mode de production exige des protections supplémentaires. Les configurations Docker cgroup v2 peuvent nécessiter un hôte Linux ; voir les limites dans les guides.

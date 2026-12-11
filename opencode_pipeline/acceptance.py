@@ -20,7 +20,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import budgets, ecc, run_logs
+from . import budgets, ecc, origin_runtime, run_logs
 from .autocorrect import AutocorrectOutcome
 from .config import Config
 from .git_ops import redact_text, run
@@ -241,7 +241,7 @@ def _verify(config: Config, repo_name: str, repo_dir: Path, criteria: Sequence[C
         log_file = run_logs.allocate_log(config.log_dir, f"acceptance_{repo_name}_{round_no}_{attempt}",
                                          repo=repo_name, phase="acceptance")
         started = budgets.now()
-        exit_code, output = run_agent(repo_dir, prompt, config.model_acceptance, config.acceptance_timeout_sec,
+        exit_code, output = origin_runtime.tagged("technical" if attempt > 1 else "other", run_agent, repo_dir, prompt, config.model_acceptance, config.acceptance_timeout_sec,
                                       log_file, **ecc.run_task_kwargs(config))
         duration = budgets.now() - started
         for b in task_budgets or []:
@@ -291,7 +291,7 @@ def run_gate(config: Config, repo_name: str, repo_dir: Path, criteria: Sequence[
         attempts += 1
         remaining = max(1, int(config.test_fix_max_total_sec - (time.monotonic() - started)))
         fix_started = budgets.now()
-        exit_code, output = run_agent(
+        exit_code, output = origin_runtime.tagged("acceptance", run_agent,
             repo_dir, build_fix_prompt([j for j in pending if j.status == UNMET] or pending), config.model_fix,
             min(config.timeout_dev_sec, remaining),
             run_logs.allocate_log(config.log_dir, f"acceptance_fix_{repo_name}_{attempts}", repo=repo_name,

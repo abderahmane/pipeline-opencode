@@ -624,7 +624,7 @@ jobs:
 
       - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
-        run: make build
+        run: make build RUNTIME=v1
 
       - name: Preuve de l'attach cgroup réel (conditions conteneur, lot 115, fusion 117)
         if: ${{ steps.sonde.outputs.todo != 'false' }}

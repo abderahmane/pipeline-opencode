@@ -1,0 +1,143 @@
+{
+  "capture_ok": false,
+  "cases": [
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [],
+      "label": "pipeline-review",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "ecc-provider-unqualified"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": true,
+      "variant": "clean"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [],
+      "label": "pipeline-review",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "ecc-provider-unqualified"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": true,
+      "variant": "hostile"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [
+        "provider-response-shape"
+      ],
+      "label": "pipeline-develop",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "ecc-provider-unqualified"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": false,
+      "variant": "clean"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [],
+      "label": "pipeline-develop",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "ecc-provider-unqualified"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": true,
+      "variant": "hostile"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [],
+      "label": "tdd",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "effective-provider-model-inventory-unobserved"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": true,
+      "variant": "clean"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [
+        "provider-extra-unqualified"
+      ],
+      "label": "tdd",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "effective-provider-model-inventory-unobserved"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": false,
+      "variant": "hostile"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [],
+      "label": "code-review",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "effective-provider-model-inventory-unobserved"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": true,
+      "variant": "clean"
+    },
+    {
+      "contract_id": "opencode-2.3.0/observed-1",
+      "findings": [
+        "provider-extra-unqualified"
+      ],
+      "label": "code-review",
+      "pending": [
+        "auxiliary-agent-routing-unproved",
+        "effective-provider-model-inventory-unobserved"
+      ],
+      "policies_effective": "behavioral-only",
+      "production_ready": false,
+      "qualified": false,
+      "schema": "v2-structure/1",
+      "structural_fields_ok": false,
+      "variant": "hostile"
+    }
+  ],
+  "pilot_only": true,
+  "production_ready": false,
+  "provenance": {
+    "archive_sha256": "454fcd4a6d02f705b533a0bf24fc4f5eb6d46ac4d7b1a3bf975b8f66095374aa",
+    "capture_exit": 1,
+    "image_id_reported": "sha256:4077c8b3d2e5b333a77ef7fda97b2f7df39736f24017c2ea0f2a9267f6b9d2b0",
+    "inputs_verified": true,
+    "manifest_verified": true
+  },
+  "qualified": false,
+  "schema": "v2-contract-review/1",
+  "structural_fields_ok": 5
+}

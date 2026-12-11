@@ -237,3 +237,26 @@ def test_anti_derive_toute_citation_racine_est_couvert_ou_justifiee() -> None:
     for name in _CITATIONS_SANS_LECTURE:
         if (_ROOT / name).is_file():
             assert name in cites, f"justification caduque : {name} n'est plus cité par aucun test"
+
+
+def _benchmarks_before_chown(dockerfile: str) -> bool:
+    lines = [line.strip() for line in dockerfile.splitlines()]
+    chown = lines.index('RUN chown -R node:node /app')
+    return 'COPY benchmarks/ ./benchmarks/' in lines[:chown]
+
+
+def test_benchmarks_in_test_image_only() -> None:
+    assert (_ROOT / 'benchmarks/__init__.py').is_file()
+    assert _benchmarks_before_chown(_DOCKERFILE_TEST.read_text(encoding='utf-8'))
+    assert not any('benchmarks' in line for line in _DOCKERIGNORE_TEST.read_text().splitlines()
+                   if not line.lstrip().startswith('#'))
+    assert _contexte_test_inclus('benchmarks/__init__.py')
+    assert 'benchmarks/' in (_ROOT / '.dockerignore').read_text().splitlines()
+    assert not _couvert(_copy_sources(_DOCKERFILE_PROD), 'benchmarks/__init__.py')
+
+
+def test_benchmarks_guard_rejects_missing_or_late_copy() -> None:
+    source = _DOCKERFILE_TEST.read_text(encoding='utf-8')
+    removed = source.replace('COPY benchmarks/ ./benchmarks/\n', '')
+    assert not _benchmarks_before_chown(removed)
+    assert not _benchmarks_before_chown(removed + '\nCOPY benchmarks/ ./benchmarks/\n')

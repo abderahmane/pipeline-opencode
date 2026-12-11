@@ -1,0 +1,115 @@
+"""Private synthetic gateway lifecycle; no provider credentials or external network."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from .v2_docker import Docker, DockerError
+
+TOKEN_LOAD = r'''import os,sys,pathlib
+p=pathlib.Path('/tmp/r10-gateway');p.mkdir(mode=0o700,exist_ok=True)
+with os.fdopen(os.open(p/'token.tmp',os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600),'wb') as f:f.write(sys.stdin.buffer.read(4096))
+(p/'token.tmp').replace(p/'token')
+'''
+READ_LEDGER = r'''import json,sys,pathlib
+from opencode_pipeline.v2_ledger import Ledger
+p=pathlib.Path('/tmp/r10-gateway');print(json.dumps({'ledger':Ledger(p/'ledger.db',sys.argv[1],sys.argv[2]).rows(),'fixture':json.loads((p/'fixture.json').read_text())}))
+'''
+
+
+class GatewayRun:
+    def __init__(self, docker: Docker, image: str, run_id: str, token: str, nonce: str, seccomp: Path, *, before: str = 'red', after: str = 'green', probe: str | None = None, phase: str = 'tdd', outside: str | None = None):
+        if phase not in ('tdd', 'code-review') or (probe is None and phase != 'tdd') or (probe is None) != (outside is None):
+            raise ValueError('gateway-phase')
+        self.docker, self.run_id, self.phase = docker, run_id, phase
+        self.network, self.name = 'pl2-' + run_id + '-net', 'pl2-' + run_id + '-gateway'
+        docker.image(image)
+        docker.command('network', 'create', '--internal', '--label', 'pl2.run=' + run_id, self.network)
+        row = docker.inspect('network', 'inspect', self.network)
+        if row.get('Internal') is not True or row.get('Containers'):
+            raise DockerError('gateway-network')
+        try:
+            docker.command('create', '--name', self.name, '--label', 'pl2.run=' + run_id, '--pull', 'never',
+                           '--network', self.network, '--network-alias', 'pipeline-budget', '--read-only', '--init',
+                           '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--security-opt', 'seccomp=' + str(seccomp),
+                           '--ipc', 'none', '--user', '1000:1000', '--pids-limit', '64', '--memory', '256m',
+                           '--memory-swap', '256m', '--cpus', '1', '--log-driver', 'none',
+                           '--tmpfs', '/tmp:rw,nosuid,nodev,size=67108864,mode=1777',
+                           '--entrypoint', 'python3', image, '-m', 'scripts.v2_r10_gateway')
+            row = docker.inspect('inspect', self.name)
+            host, config = row['HostConfig'], row['Config']
+            if (row['Image'] != image or config['User'] != '1000:1000' or host['NetworkMode'] != self.network
+                    or host['ReadonlyRootfs'] is not True or host['Privileged'] is not False or host['CapDrop'] != ['ALL']
+                    or host.get('CapAdd') or host.get('Binds') or host.get('Devices') or host.get('PortBindings')
+                    or host.get('PidMode') not in ('', 'private') or set(row['NetworkSettings']['Networks']) != {self.network}
+                    or any(m.get('Destination') != '/tmp' or m.get('Type') != 'tmpfs' for m in row.get('Mounts', []))):
+                raise DockerError('gateway-attestation')
+            docker.command('start', self.name)
+            docker.command('exec', '-i', self.name, 'python3', '-c', TOKEN_LOAD,
+                           data=json.dumps([token, run_id, nonce, before, after] + ([probe, outside] if probe else [])).encode())
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if docker.result('exec', self.name, 'python3', '-c', 'from pathlib import Path; assert Path("/tmp/r10-gateway/ready").is_file()', timeout=3)[0] == 0:
+                    break
+                time.sleep(.2)
+            else:
+                raise DockerError('gateway-not-ready')
+        except BaseException:
+            self.close()
+            raise
+
+    def evidence(self) -> dict[str, Any]:
+        row = json.loads(self.docker.command('exec', self.name, 'python3', '-c', READ_LEDGER, self.run_id, self.phase, limit=2*1024**2))
+        if not isinstance(row, dict):
+            raise ValueError('gateway-evidence')
+        return dict(row)
+
+    def diagnostic(self) -> dict[str, Any]:
+        # Read only bounded counters from the already trusted gateway. The
+        # fixture file may not exist if the first upstream turn was rejected.
+        script = """import json,sys,pathlib
+from opencode_pipeline.v2_ledger import Ledger
+p=pathlib.Path('/tmp/r10-gateway')
+rows=Ledger(p/'ledger.db',sys.argv[1],sys.argv[2]).rows()
+requests=[r for r in rows if r.get('event')=='request']
+results=[r for r in rows if r.get('event')=='result']
+print(json.dumps({'requests':len(requests),'results':len(results),'successful':sum(r.get('status')=='ok' for r in results),'fixture_exists':(p/'fixture.json').is_file()}))
+"""
+        raw = self.docker.command('exec', self.name, 'python3', '-c', script,
+                                  self.run_id, self.phase, timeout=10, limit=4096)
+        row = json.loads(raw)
+        keys = ('requests', 'results', 'successful')
+        if (not isinstance(row, dict) or set(row) != {*keys, 'fixture_exists'}
+                or any(type(row[k]) is not int or not 0 <= row[k] <= 100 for k in keys)
+                or type(row['fixture_exists']) is not bool):
+            raise ValueError('gateway-diagnostic-shape')
+        return dict(row)
+
+    def close(self) -> None:
+        if self.docker.result('inspect', self.name, timeout=10)[0] == 0:
+            self.docker.remove(self.name)
+        self.docker.command('network', 'rm', self.network, timeout=30)
+
+
+def verify_ledger(row: dict[str, Any]) -> None:
+    fixture = row['fixture']
+    if fixture.get('issued') is not True or fixture.get('replayed') is not True:
+        raise ValueError('fixture-not-observed')
+    attempts: dict[str, dict[str, Any]] = {}
+    calls = []
+    for event in row['ledger']:
+        bucket = attempts.setdefault(event['id'], {})
+        kind = event['event']
+        if kind not in ('request', 'result') or kind in bucket or (kind == 'result' and 'request' not in bucket):
+            raise ValueError('ledger-order')
+        bucket[kind] = event
+    if not 1 <= len(attempts) <= 12:
+        raise ValueError('ledger-count')
+    for attempt in attempts.values():
+        if set(attempt) != {'request', 'result'} or attempt['result']['status'] != 'ok' or attempt['request'].get('canary_hit'):
+            raise ValueError('ledger-incomplete')
+        calls.extend(attempt['result']['tools'])
+    if calls != [{'id': fixture['call_id'], 'name': 'edit', 'arguments_sha256': fixture['arguments_sha256']}]:
+        raise ValueError('ledger-tool-witness')

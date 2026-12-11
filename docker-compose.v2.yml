@@ -1,0 +1,23 @@
+# Optional operator template; actual pilot uses a per-run internal network and
+# writes its synthetic token through stdin after container attestation.
+# No published port, no V1 service, no host credentials.
+services:
+  gateway-v2:
+    image: ${V2_GATEWAY_IMAGE_ID:?immutable G1 gateway image required}
+    pull_policy: never
+    read_only: true
+    user: '1000:1000'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true', 'seccomp=${V2_SECCOMP_PATH:?reviewed seccomp required}']
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1
+    init: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=67108864,mode=1777
+    networks:
+      pilot:
+        aliases: [pipeline-budget]
+networks:
+  pilot:
+    internal: true

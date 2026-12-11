@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -17,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import agent_runner, devmode, env_flags
+from . import agent_runner, devmode, env_flags, host_slots, origin_runtime
 from .agent_permissions import OPENCODE_INLINE_CONFIG, agent_permission_env
 from .bounded_log import BoundedLog, output_limits, read_tail
 from .git_ops import (
@@ -32,7 +33,9 @@ from .hardening import (
     commandes_affichees,
     untrusted_env,
 )
+from .parallel_slots import SlotError
 from .procgroup import run_in_process_group
+from .runtime_guard import require_v1
 
 if TYPE_CHECKING:  # lot 69 : annotation seule — model_fallback importe ce module
     from .model_fallback import FallbackPolicy
@@ -91,6 +94,22 @@ def _run_ai(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     (require_cgroup=True) — un opencode sans filet qui repart un descendant peut
     avancer la branche pendant la publication ; le service agent distant applique
     la même exigence côté serveur (agent_server._execute)."""
+    gate = host_slots.current()
+    if gate is not None:
+        # Host recipe only: no environment switch enables this path. The
+        # trusted adapter owns containment and verifies termination independently.
+        def dispatch(remaining: float) -> subprocess.CompletedProcess[Any]:
+            options = {**kwargs, 'timeout': remaining}
+            if gate.dispatcher is not None:
+                return gate.dispatcher(cmd, **options)
+            if agent_runner.agent_url():
+                return agent_runner.run_remote(cmd, **options)
+            return run_in_process_group(cmd, require_cgroup=True, **options)
+
+        timeout = kwargs.get('timeout')
+        if isinstance(timeout, bool) or not isinstance(timeout, (float, int)):
+            raise SlotError('délai IA explicite requis')
+        return gate.run(dispatch, timeout)
     if agent_runner.agent_url():
         return agent_runner.run_remote(cmd, **kwargs)
     return run_in_process_group(cmd, require_cgroup=True, **kwargs)
@@ -662,6 +681,11 @@ def run_task(
     (pipeline) le transmet à ses journaux sans changer le contrat de retour
     (exit_code, output) — output reste la fin PURE du log de l'IA (jamais
     augmentée d'aucune annotation, la classification pipeline en dépend)."""
+    try:
+        require_v1()
+        require_v1({**os.environ, **dict(extra_env or {})})
+    except RuntimeError as exc:
+        return 126, str(exc)
     maximum, return_maximum = output_limits()
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # permissions opencode (refus des commandes dangereuses) avant extra_env : voir agent_permissions
@@ -800,7 +824,7 @@ def run_task(
             # une chaîne de fallback (ou de simples reprises) multipliait les
             # fenêtres de timeout SANS reconsulter le budget de la tâche ni
             # celui du run.
-            delai_tentative = timeout
+            delai_tentative: float = timeout
             if tentative_globale > 0 and deadline_monotonic is not None:
                 restant = deadline_monotonic - time.monotonic()
                 if restant <= 0:
@@ -856,9 +880,16 @@ def run_task(
                     budget_affiche = (fallback.budget_pour(derniere_categorie)
                                       if fallback is not None and derniere_categorie else max_tries)
                     marker = f"\n\n=== [RETRY] Tentative {essais_modele}/{budget_affiche} après échec transitoire ===\n\n"
+            if host_slots.current() is not None and deadline_monotonic is not None:
+                remaining = deadline_monotonic - time.monotonic()
+                if not math.isfinite(remaining) or remaining <= 0:
+                    raise SlotError('échéance de tâche atteinte avant tentative IA')
+                delai_tentative = min(delai_tentative, remaining)
+            reservation = origin_runtime.reserve_attempt(tentative_globale, delai_tentative)
             exit_code, duration = _tentative(
                 modele_courant, append=tentative_globale > 1, marker=marker,
                 delai=delai_tentative)
+            origin_runtime.settle_attempt(reservation, duration)
             if on_attempt is not None:
                 try:
                     on_attempt(tentative_globale, borne_globale, exit_code, duration,

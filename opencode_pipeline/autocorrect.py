@@ -34,6 +34,7 @@ from . import (
     ecc,
     env_failure,
     env_flags,
+    origin_runtime,
     resources,
     run_logs,
     tests_runner,
@@ -250,7 +251,7 @@ def test_with_autocorrect(
             )
 
         fix_started = budgets.now()
-        fix_exit_code, fix_output = run_agent(
+        fix_exit_code, fix_output = origin_runtime.tagged("test", run_agent,
             repo_dir, fix_prompt, fix_model, attempt_timeout, fix_log_file, **fix_kwargs,
         )
         _record_fix(budgets.now() - fix_started, fix_exit_code)
@@ -265,7 +266,7 @@ def test_with_autocorrect(
             remaining_budget = int(deadline - time.monotonic())
             if remaining_budget > 0:
                 fix_started = budgets.now()
-                fix_exit_code, fix_output = run_agent(
+                fix_exit_code, fix_output = origin_runtime.tagged("technical", run_agent,
                     repo_dir, fix_prompt, fix_model, min(config.timeout_dev_sec, remaining_budget),
                     run_logs.allocate_log(config.log_dir, f"fix_{repo_name}_{attempt}_repli",
                                           repo=repo_name, phase="autocorrect-fallback"),

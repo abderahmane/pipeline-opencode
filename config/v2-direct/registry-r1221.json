@@ -1,0 +1,7 @@
+{
+  "agent": "ghcr.io/abderahmane/opencode-agent@sha256:0b781b66a81edf45d15da0e7d32d32b2d0e60e6b0f9b528c10faaac4f592fdd0",
+  "ecc": "ghcr.io/abderahmane/opencode-v2-ecc-r105@sha256:e02caed09c8361dc2368f159197af368b96deab871b97949ee2cf4cc9f327bc2",
+  "gateway": "ghcr.io/abderahmane/opencode-gateway@sha256:a62a6668b205e92cdd51aca06fbb7443223d7f571a0f190967dbc5381e88e6ab",
+  "helper": "ghcr.io/abderahmane/opencode-helper@sha256:5b006e9a32b9b7f72a1cf9cb301c4c9e6e08638d5c48ed0485823b776fe4dfe7",
+  "test": "ghcr.io/abderahmane/opencode-helper@sha256:5b006e9a32b9b7f72a1cf9cb301c4c9e6e08638d5c48ed0485823b776fe4dfe7"
+}

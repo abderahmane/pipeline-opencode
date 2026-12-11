@@ -1,0 +1,147 @@
+{
+  "build_sha256": "5dba358131d923a289c11c13fe0d3be4063e388e9a89490828ab64a3c2d1b8ae",
+  "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+  "review": {
+    "automatic_public_certificates": 0,
+    "remaining": [],
+    "resolved": 4,
+    "status": "PASS",
+    "unresolved": 0
+  },
+  "review_sha256": "c35185d7c84d2b6ca73a787e34514cedce402acb8f906b80fbf3b8398fa80815",
+  "scan": {
+    "archive_sha256": "fdbe3e1a28a23ab6a87dfd6e7a9b67a600a3c111d79ea438402cfefc8a028860",
+    "config_scan": {
+      "finding_count": 0,
+      "fingerprints": [],
+      "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+      "status": "PASS",
+      "submitted_files": 1
+    },
+    "coverage_limit": "scanner-recognized-content-only-binary-and-nested-formats-not-proven",
+    "diagnostics_complete": true,
+    "image": "sha256:126aa8f814dbf298fe1b027ef597875f5c7a409e6d390a0e9d2747e1f823b719",
+    "layers": [
+      {
+        "bytes": 8587264,
+        "diff_id": "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9",
+        "entries": 519,
+        "file_bytes": 8297278,
+        "files": 87,
+        "index": 0,
+        "links": 335,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [
+            {
+              "entry_sha256": "ba89c53c2a07dbd257aaa008342452be00e6ab51c6501d5368a0241627bea053",
+              "path": "etc/ssl/cert.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "ced8435804441e6b0a5b606ecaf286f849a87b568f845293ae51bf68d30a546c",
+              "path": "etc/ssl1.1/cert.pem",
+              "public_certificate": false
+            }
+          ],
+          "sensitive_paths": [
+            "etc/ssl/cert.pem",
+            "etc/ssl1.1/cert.pem"
+          ],
+          "status": "PASS",
+          "submitted_files": 88
+        },
+        "sensitive_names": 2,
+        "special": 0
+      },
+      {
+        "bytes": 53140992,
+        "diff_id": "sha256:f0bb49f5d89acc7ca9760c702b82f62993ab28d2aba5485ae774aa7987153d04",
+        "entries": 2262,
+        "file_bytes": 51546461,
+        "files": 1669,
+        "index": 1,
+        "links": 353,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [
+            {
+              "entry_sha256": "f443966c3411c031cbee5255273501766a4e9022c0e22a042aefb868c818ad9e",
+              "path": "etc/ssl/cert.pem",
+              "public_certificate": false
+            },
+            {
+              "entry_sha256": "1e2c1d24778e2d671f06ba0c77c3cd1f3a4301da73e8b9e869bfd614112d33b0",
+              "path": "etc/ssl1.1/cert.pem",
+              "public_certificate": false
+            }
+          ],
+          "sensitive_paths": [
+            "etc/ssl/cert.pem",
+            "etc/ssl1.1/cert.pem"
+          ],
+          "status": "PASS",
+          "submitted_files": 1670
+        },
+        "sensitive_names": 2,
+        "special": 0
+      },
+      {
+        "bytes": 1536,
+        "diff_id": "sha256:82b11a70862bdc0747c24c36337885f3b415e2e056f834d7db6bb9bf86ef804e",
+        "entries": 1,
+        "file_bytes": 0,
+        "files": 0,
+        "index": 2,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 1
+        },
+        "sensitive_names": 0,
+        "special": 0
+      },
+      {
+        "bytes": 2048,
+        "diff_id": "sha256:a917ee3dce735271c0bfe42eb010ede270147a24c3319df140c3a2bff2317d26",
+        "entries": 2,
+        "file_bytes": 0,
+        "files": 1,
+        "index": 3,
+        "links": 0,
+        "scan": {
+          "finding_count": 0,
+          "fingerprints": [],
+          "scanner_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+          "sensitive_entries": [],
+          "sensitive_paths": [],
+          "status": "PASS",
+          "submitted_files": 2
+        },
+        "sensitive_names": 0,
+        "special": 0
+      }
+    ],
+    "qualified": false,
+    "reason": "sensitive-name-review-required",
+    "schema": "v2-image-layer-scan/1",
+    "scope": "docker-save-config-and-all-referenced-layers-scanner-coverage",
+    "secret_absence_proved": false,
+    "sensitive_names": 4,
+    "status": "INCONCLUSIVE"
+  },
+  "smoke": {
+    "attestation_sha256": "b6baafeafd9f4d2b360e164e54eb27530d081cae3dd7978bd4cd69071744b868",
+    "role": "helper",
+    "status": "PASS"
+  }
+}

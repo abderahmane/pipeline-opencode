@@ -7,6 +7,8 @@ n8n. Réécriture Python d'un workflow n8n d'origine, en conservant sa logique
 métier mais avec un état local (pas de hack `staticData` global), zéro
 interpolation shell, et une suite de tests formalisée.
 
+> **Runtime R12.2 :** ce guide décrit V1. Les commandes historiques `build`, `agent-up`, `run-agent` et `check-agent` exigent désormais `RUNTIME=v1` (ou les alias `*-v1`). V2 reste le défaut ; voir [installation V2](docs/v2/R120-installation.md).
+
 ## Fonctionnalités
 
 - Verrou anti-exécution concurrente (fichier), avec détection de verrou périmé
@@ -204,10 +206,10 @@ Les types se répartissent sur **deux images d'agent** qu'on ne mélange pas dan
 
 | Type | Image de l'agent | Outils de test | Commande |
 |---|---|---|---|
-| `node` | Alpine (`Dockerfile`) | `npm` | `make run-agent` |
-| `angular` | Alpine | `npm`, Chromium headless (Karma) ; E2E de tâche optionnel (`TASK_E2E_ENABLED`) | `make run-agent` |
-| `spring` | Alpine | OpenJDK 21, `mvn test` | `make run-agent` |
-| `flutter` | Debian (`Dockerfile.agent-flutter`, SDK Flutter) | `flutter analyze --no-pub`, `flutter test --no-pub --concurrency=1` | `make run-agent FLUTTER=1` |
+| `node` | Alpine (`Dockerfile`) | `npm` | `make run-agent RUNTIME=v1` |
+| `angular` | Alpine | `npm`, Chromium headless (Karma) ; E2E de tâche optionnel (`TASK_E2E_ENABLED`) | `make run-agent RUNTIME=v1` |
+| `spring` | Alpine | OpenJDK 21, `mvn test` | `make run-agent RUNTIME=v1` |
+| `flutter` | Debian (`Dockerfile.agent-flutter`, SDK Flutter) | `flutter analyze --no-pub`, `flutter test --no-pub --concurrency=1` | `make run-agent RUNTIME=v1 FLUTTER=1` |
 
 Un projet qui mélange Flutter et les autres types utilise **deux fichiers d'environnement** et deux passages ; posez `REPO_SCOPE_SKIP=true` pour qu'un run ignore (sans erreur) les issues des repos de l'autre run.
 
@@ -222,8 +224,8 @@ cp .env.example .env && cp .env.agent.example .env.agent         # puis remplir 
 # dans .env : GITLAB_TOKEN, GITLAB_NAMESPACE, GITLAB_TASKS_PROJECT, GITLAB_REPOS=<nom>:<type>,
 #             ALLOWED_AUTHORS, AGENT_RUNNER_TOKEN, DRY_RUN=true (premier essai), DEV_MODE=true
 make cgroup-setup            # une fois par démarrage de l'hôte (sudo)
-make check-agent             # valide la config, l'agent, le cgroup, les outils : attendu tout vert
-make run-agent               # un passage (DRY_RUN=true : aucun push, aucune MR)
+make check-agent RUNTIME=v1             # valide la config, l'agent, le cgroup, les outils : attendu tout vert
+make run-agent RUNTIME=v1               # un passage (DRY_RUN=true : aucun push, aucune MR)
 ```
 
 Sur **Docker Desktop (macOS, Windows)** le cgroup v2 délégable n'existe pas : posez `PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`. Le filet de sécurité est alors réduit (arrêt des processus par groupe) : réservez ce choix aux essais locaux.
@@ -261,8 +263,8 @@ openssl rand -hex 32                            # valeur de AGENT_RUNNER_TOKEN
 ```bash
 echo 'FLUTTER_VERSION=3.x.y'        >> .env.flutter
 echo 'FLUTTER_SHA256_AMD64=<sha256>' >> .env.flutter
-install -m 600 .env.flutter .env && make build && make build-agent-flutter
-make check-agent FLUTTER=1          # tout doit passer avant le premier passage
+install -m 600 .env.flutter .env && make build RUNTIME=v1 && make build-agent-flutter
+make check-agent RUNTIME=v1 FLUTTER=1          # tout doit passer avant le premier passage
 ```
 
 Après un changement de `FLUTTER_VERSION`, supprimez le volume du SDK : `docker volume rm opencode-pipeline_opencode-flutter-sdk`, sinon l'ancien SDK reste utilisé.
@@ -387,7 +389,7 @@ python debug_task.py 9 --force   # lance même si le repo a des modifications no
 
 ## Guide des commandes (make et Docker Compose)
 
-Toutes les cibles du `Makefile`, dans l'ordre du fichier, de `make build` à `make
+Toutes les cibles du `Makefile`, dans l'ordre du fichier, de `make build RUNTIME=v1` à `make
 logs-up` (plus `logs-down` et `viewer-test`, qui complètent le cycle logs et les tests
 Node). La plupart reconstruisent l'image au besoin : après un changement de code ou de
 `Dockerfile`, relancer la cible suffit. L'image s'appelle `opencode-pipeline` par défaut
@@ -395,7 +397,7 @@ Node). La plupart reconstruisent l'image au besoin : après un changement de cod
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `make build` | Construit l'image de prod (BuildKit). Options : `make build ECC_SHIELD_BUILD=warn` (AgentShield consigne sans bloquer), `make build PERMISSIONS_PROBE=warn` |
+| `make build RUNTIME=v1` | Construit l'image de prod (BuildKit). Options : `make build RUNTIME=v1 ECC_SHIELD_BUILD=warn` (AgentShield consigne sans bloquer), `make build RUNTIME=v1 PERMISSIONS_PROBE=warn` |
 | `make test-image` | Construit l'image de prod **puis** l'image de test (`Dockerfile.test`), sans lancer les tests |
 | `make test` | `test-image` + suite complète dans l'image de test : `pytest --tb=short -q`, `mypy`, `node --check log-viewer.js` et `node --test tests/test_*.cjs` |
 | `make smoke` | `smoke_test.py` dans l'image de prod, conteneur durci — aucun token requis |
@@ -406,10 +408,10 @@ Node). La plupart reconstruisent l'image au besoin : après un changement de cod
 | `make egress-reset` | Purge l'état compose du projet par labels (conteneurs puis réseaux, `disconnect -f` des résidus — jamais les volumes nommés) ; tolérante, à lancer aussi à la main |
 | `make run-egress` | Un run du pipeline dans le réseau filtré (reconstruit l'image, démarre le proxy) |
 | `make check-egress` | `--check-config` dans le réseau filtré — sonde le proxy |
-| `make agent-up` | Construit l'image, démarre le proxy **et** le service `agent` (conteneur IA séparé) |
-| `make run-agent` | Un run du pipeline qui délègue opencode, npm et mvn au service `agent`. `ARGS="…"` passe des arguments à `main.py` (ex. `make run-agent ARGS="--task-file /data/tasks/api-node.md --publish"`) |
-| `make check-agent` | `--check-config` avec le service `agent` : joignable et sans secret ; lot 97 : refuse aussi un service qui refusera TOUTE commande (filet cgroup absent, contrat `/health` v3) |
-| `make cgroup-setup` | Lot 97 : le geste hôte du filet cgroup en une commande — crée le sous-arbre délégué (`CGROUP_DELEGUE` lu dans l'environnement puis `.env`, défaut `/sys/fs/cgroup/opencode-agent`) et le rend à l'UID du conteneur (`chown 1000:1000`, sudo requis, idempotent) ; à lancer une fois avant le premier `run-agent`, puis vérifier avec `make check-agent`. Lot 98 : honore `PIPELINE_CGROUP_ROOT` (environnement puis `.env`, défaut `/sys/fs/cgroup`) et nomme un hôte sans cgroup v2 — cas cgroup v1 détecté (hiérarchies memory/pids/systemd) — avec la sortie de secours (`PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`) dans le message |
+| `make agent-up RUNTIME=v1` | Construit l'image, démarre le proxy **et** le service `agent` (conteneur IA séparé) |
+| `make run-agent RUNTIME=v1` | Un run du pipeline qui délègue opencode, npm et mvn au service `agent`. `ARGS="…"` passe des arguments à `main.py` (ex. `make run-agent RUNTIME=v1 ARGS="--task-file /data/tasks/api-node.md --publish"`) |
+| `make check-agent RUNTIME=v1` | `--check-config` avec le service `agent` : joignable et sans secret ; lot 97 : refuse aussi un service qui refusera TOUTE commande (filet cgroup absent, contrat `/health` v3) |
+| `make cgroup-setup` | Lot 97 : le geste hôte du filet cgroup en une commande — crée le sous-arbre délégué (`CGROUP_DELEGUE` lu dans l'environnement puis `.env`, défaut `/sys/fs/cgroup/opencode-agent`) et le rend à l'UID du conteneur (`chown 1000:1000`, sudo requis, idempotent) ; à lancer une fois avant le premier `run-agent`, puis vérifier avec `make check-agent RUNTIME=v1`. Lot 98 : honore `PIPELINE_CGROUP_ROOT` (environnement puis `.env`, défaut `/sys/fs/cgroup`) et nomme un hôte sans cgroup v2 — cas cgroup v1 détecté (hiérarchies memory/pids/systemd) — avec la sortie de secours (`PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent`) dans le message |
 | `make npm-lock-check` | Recalcule le lockfile npm avec le vrai npm (comme le job CI) et vérifie les `ARG *_VERSION` du `Dockerfile` |
 | `make logs-up` | Démarre le visualiseur de logs sécurisé (`docker-compose.logs.yml`, service séparé) |
 | `make logs-down` | Arrête le visualiseur (compose down) |
@@ -422,7 +424,7 @@ Notes :
   `make smoke HARDEN=`.
 - `make check-env` et `make viewer-test` ne construisent rien : ils tournent sur
   l'hôte, sans Docker.
-- **`make check-config` et `make check-agent` en local (projet Flutter).** Ces deux commandes valident la config
+- **`make check-config` et `make check-agent RUNTIME=v1` en local (projet Flutter).** Ces deux commandes valident la config
   *telle que le job GitHub la rencontre* ; sur un poste, des échecs sont attendus tant que l'environnement n'est pas
   monté, et ne signalent pas un défaut du code :
   - `❌ DATA_DIR accessible en écriture — Read-only file system: '/data'` et `❌ Repos présents dans DATA_DIR —
@@ -432,7 +434,7 @@ Notes :
     dossier contenant les repos clonés sur `/data`, ou ignorez ces deux lignes.
   - `❌ Outil 'flutter' installé` / `❌ Outil 'dart' installé` : Flutter n'est que dans l'image Debian de l'agent
     (voir « Projets Flutter »), jamais dans l'image Alpine de `check-config`. Pour `check-agent` :
-    `FLUTTER_VERSION=… FLUTTER_SHA256_AMD64=… make build-agent-flutter` puis `make check-agent FLUTTER=1`
+    `FLUTTER_VERSION=… FLUTTER_SHA256_AMD64=… make build-agent-flutter` puis `make check-agent RUNTIME=v1 FLUTTER=1`
     (sur Mac, `PIPELINE_CGROUP_REQUIRED=false` dans `.env.agent` pour ce test local).
   - La validation qui fait foi pour un projet Flutter est le workflow `pipeline-flutter` (`workflow_dispatch` en
     `dry_run`) : il clone les repos, construit l'image Debian et lance ce même `--check-config` dans l'agent.
@@ -486,7 +488,7 @@ docker compose -f docker-compose.egress.yml run --rm pipeline python3 main.py --
 ```
 
 Vérifications préalables : `make check-env` (hôte), puis `make check-egress` ou
-`make check-agent` (dans le réseau). Le verrou anti-chevauchement, le cron et le
+`make check-agent RUNTIME=v1` (dans le réseau). Le verrou anti-chevauchement, le cron et le
 watchdog sont décrits dans « Automatiser (cron) ».
 
 ## Que devient une issue ? (labels `status::`)
@@ -569,7 +571,7 @@ séparément :
 - AgentShield (`ecc-agentshield`, version figée par `ARG AGENTSHIELD_VERSION`, `1.6.0` par défaut) est installé aussi ; image sans lui : `--build-arg AGENTSHIELD_VERSION=`.
 - Image sans ECC : `docker build --build-arg ECC_VERSION= .`
 - **Paquets npm figés par lockfile** : `opencode-ai`, `ecc-universal`, `ecc-agentshield` et toutes leurs dépendances (84 paquets) sont figés par `docker/npm-tools/package-lock.json` (version et empreinte de chaque archive) et installés par `npm ci` dans `/opt/npm-tools` (propriété de root). Les scripts d'installation sont désactivés, sauf celui d'`opencode-ai` (binaire de la plateforme). `docker/npm-tools/check-lock.js` fait échouer le build si le lockfile ne correspond pas aux `ARG *_VERSION` / `*_SHA512`. Changer de version : modifier `docker/npm-tools/package.json` et les ARG, puis `cd docker/npm-tools && npm install --package-lock-only --ignore-scripts`.
-- **AgentShield au build** : la config ECC de l'image (`/opt/ecc/opencode`) est scannée. Depuis le lot 26, seules les fausses « clés Azure » qui sont des empreintes SHA-512 npm **prouvées** sont neutralisées : ligne `integrity`, empreinte complète canonique de 64 octets, lockfile non modifié et identique au fichier du paquet ECC installé par `npm ci` avec intégrité vérifiée. Un lockfile modifié, une preuve tronquée ou une autre règle ne bénéficie pas de cette exception. Les autres critiques et toute erreur/incohérence de scan restent bloquantes en strict. Rapport brut : `/opt/ecc/agentshield-report.raw.json` ; rapport dérivé et trace des exceptions : `/opt/ecc/agentshield-report.json`. Le score/grade reste celui du rapport brut, non recalculé. `make build` utilise strict par défaut ; `make build ECC_SHIELD_BUILD=warn` reste un mode diagnostic, `off` désactive le scan. Cette politique d'exceptions est **limitée au build ECC**. Le correctif avant-tests bloque aussi les scans runtime indisponibles quand `ECC_AGENTSHIELD_BLOCKING=true`.
+- **AgentShield au build** : la config ECC de l'image (`/opt/ecc/opencode`) est scannée. Depuis le lot 26, seules les fausses « clés Azure » qui sont des empreintes SHA-512 npm **prouvées** sont neutralisées : ligne `integrity`, empreinte complète canonique de 64 octets, lockfile non modifié et identique au fichier du paquet ECC installé par `npm ci` avec intégrité vérifiée. Un lockfile modifié, une preuve tronquée ou une autre règle ne bénéficie pas de cette exception. Les autres critiques et toute erreur/incohérence de scan restent bloquantes en strict. Rapport brut : `/opt/ecc/agentshield-report.raw.json` ; rapport dérivé et trace des exceptions : `/opt/ecc/agentshield-report.json`. Le score/grade reste celui du rapport brut, non recalculé. `make build RUNTIME=v1` utilise strict par défaut ; `make build RUNTIME=v1 ECC_SHIELD_BUILD=warn` reste un mode diagnostic, `off` désactive le scan. Cette politique d'exceptions est **limitée au build ECC**. Le correctif avant-tests bloque aussi les scans runtime indisponibles quand `ECC_AGENTSHIELD_BLOCKING=true`.
 - **Permissions vérifiées au build** : `smoke_test.py --permissions` lance `opencode debug config` sur un faux repo, sans config puis avec un `opencode.json` hostile, et vérifie que `git push --force`, `git push` et `git commit` sont refusés, et que `agent_rules.md` est chargé. `--build-arg PERMISSIONS_PROBE=warn` ou `off`. Si `opencode debug config` ne répond pas, le cas est signalé « non vérifiable » sans échouer.
 - Il reste à activer ECC dans `.env` (`ECC_ENABLED=true`, puis chaque capacité).
 
@@ -996,7 +998,7 @@ est maintenant inclus dans les mêmes sources que les lots 1/2 et avant-tests.
 
 ### Docker Compose (recommandé)
 
-Construire l'image actualisée (`make build`), puis créer `.env.logs` depuis
+Construire l'image actualisée (`make build RUNTIME=v1`), puis créer `.env.logs` depuis
 `.env.logs.example` et remplacer le mot de passe. Ce fichier ne doit contenir
 **que** les identifiants du viewer, jamais ceux de GitLab/Telegram/IA :
 ```sh
@@ -1813,7 +1815,7 @@ acceptés, aucune route directe. En cas de collision du sous-réseau, ajustez l'
 `squid.conf` ensemble.
 
 ```bash
-make build
+make build RUNTIME=v1
 make egress-up        # construit et démarre seulement le proxy Squid
 make check-egress     # --check-config dans le réseau filtré (sondes du proxy)
 make run-egress       # un run du pipeline dans le réseau filtré
@@ -1839,7 +1841,7 @@ L'overlay `docker-compose.omniroute.yml` ajoute OmniRoute et Redis au réseau fi
 sur `http://omniroute:20128/v1` ; OmniRoute (.50) sort uniquement via Squid avec
 `docker/egress-proxy/allowlist-omniroute.txt`. Redis est placé sur un réseau interne privé partagé
 uniquement avec OmniRoute. Le dashboard est publié sur `127.0.0.1:20128` (port hôte configurable
-avec `OMNIROUTE_DASHBOARD_HOST_PORT`). `make run-agent OMNIROUTE=1` et `make check-agent OMNIROUTE=1` chargent cet overlay
+avec `OMNIROUTE_DASHBOARD_HOST_PORT`). `make run-agent RUNTIME=v1 OMNIROUTE=1` et `make check-agent RUNTIME=v1 OMNIROUTE=1` chargent cet overlay
 à la demande ; sans `OMNIROUTE=1`, l’agent reste indépendant. `make omniroute-up` démarre seulement la passerelle.
 
 Préparer `.env.omniroute` depuis `.env.omniroute.example` (secrets serveur) et renseigner
@@ -1853,7 +1855,7 @@ après observation des refus `TCP_DENIED` ; ne pas réutiliser l'allowlist compl
 
 > **Lot 1 — état hors du volume de l'agent.** Le service `agent` monte `/data` (les repos) en écriture.
 > Le verrou, le heartbeat, l'historique et la liste des issues rejetées sont donc rangés dans `/state`
-> (`STATE_DIR`), monté **uniquement** dans le service `pipeline`. Avant le premier `make run-agent` :
+> (`STATE_DIR`), monté **uniquement** dans le service `pipeline`. Avant le premier `make run-agent RUNTIME=v1` :
 > `mkdir -p state && sudo chown 1000:1000 state` (ou `STATE_HOST_DIR=/chemin/hors/des/repos`).
 > L'historique existant peut être déplacé : `mv data/.pipeline-history.jsonl state/`. Le visualiseur de
 > logs doit alors recevoir `HISTORY_FILE=/state/.pipeline-history.jsonl`. Les logs restent dans
@@ -1874,9 +1876,9 @@ le même conteneur que le pipeline, qui détient ce token. `docker-compose.agent
 ```bash
 echo "AGENT_RUNNER_TOKEN=$(openssl rand -hex 32)" >> .env
 cp .env.agent.example .env.agent   # clés IA seulement, PAS le token GitLab
-make agent-up                      # construit l'image et démarre le service agent
-make check-agent                   # --check-config : service joignable et sans secret
-make run-agent
+make agent-up RUNTIME=v1                      # construit l'image et démarre le service agent
+make check-agent RUNTIME=v1                   # --check-config : service joignable et sans secret
+make run-agent RUNTIME=v1
 ```
 
 **Hooks et config git.** L'agent peut écrire dans `.git/` : un hook, un filtre `filter.*.clean`
@@ -1906,7 +1908,7 @@ node docker/npm-tools/sync-args.js docker/npm-tools/package-lock.json Dockerfile
 Pour automatiser cette montée de version : `scripts/upgrade-opencode.sh` choisit la dernière version
 stable publiée depuis au moins 7 jours (même garde-fou que Renovate), met à jour
 `docker/npm-tools/package.json`, le lockfile et les `ARG` du Dockerfile, puis enchaîne
-`make npm-lock-check` et `make build`. `--same-minor` reste sur la version mineure courante,
+`make npm-lock-check` et `make build RUNTIME=v1`. `--same-minor` reste sur la version mineure courante,
 `--version X.Y.Z` cible une version précise, `--dry-run` ne modifie rien ;
 `--auth-dir-only --dedicated-auth-dir` se contente de sauvegarder les identifiants opencode et de
 réserver un dossier dédié (la base SQLite n'est alors plus partagée avec l'opencode de la machine,
@@ -2778,7 +2780,7 @@ fichier), 0/3 APRÈS.
 
 ## Un état Docker Compose obsolète ne bloque plus egress-up (lot 96)
 
-**Le constat.** `make check-agent` a échoué après le WARN bénin « Found orphan
+**Le constat.** `make check-agent RUNTIME=v1` a échoué après le WARN bénin « Found orphan
 containers (opencode-pipeline-agent-1) » — bénin car l'agent est défini par
 l'invocation fusionnée (`docker-compose.egress.yml` + `docker-compose.agent.yml`,
 même projet compose `opencode-pipeline`) et l'invocation egress seule ne le
@@ -2874,7 +2876,7 @@ automatisé.**
    posé `PIPELINE_CGROUP_REQUIRED=false` (décision explicite, tracée), et
    refuse un service v2 ou mal formé — l'image du pipeline et celle de
    l'agent avancent ensemble. `config_check.check_agent_isolation` fait le
-   même travail pour `make check-agent`, et `agent_server.main()` annonce
+   même travail pour `make check-agent RUNTIME=v1`, et `agent_server.main()` annonce
    l'état dès le démarrage dans les logs du conteneur agent lui-même.
 4. **`make cgroup-setup`** : le geste hôte que nomme le détail est devenu UNE
    commande — création du sous-arbre délégué (`CGROUP_DELEGUE` lu dans `.env`,
@@ -2927,7 +2929,7 @@ réellement dans la phase de non-régression (sa sortie atteint le log).
 
 **Le constat.** Sur un hôte SANS cgroup v2 délégable — cas réel : conteneur
 k8s en cgroup v1, `/sys/fs/cgroup` tmpfs monté en lecture seule — l'opérateur
-qui suit le chemin prévu échoue deux fois : `make check-agent` refuse
+qui suit le chemin prévu échoue deux fois : `make check-agent RUNTIME=v1` refuse
 (confinement indisponible, lot 84 : comportement voulu) en renvoyant à
 `make cgroup-setup`, et `make cgroup-setup` répond « cgroup v2 indisponible
 sur l'hôte — cf. GUIDE_EXPLOITATION.md § 7 » : un renvoi à la doc, sans le
@@ -2954,7 +2956,7 @@ GUIDE ne mettaient en face du cas.
    exit 1 dans les deux branches, rien n'est créé, sudo jamais atteint.
 3. **La sortie de secours est visible au bon endroit** : `.env.agent.example`
    documente `PIPELINE_CGROUP_REQUIRED=false` (quand la poser, ce qu'elle
-   coûte, ce que `make check-agent` affichera alors), et
+   coûte, ce que `make check-agent RUNTIME=v1` affichera alors), et
    GUIDE_EXPLOITATION.md § 7 gagne l'entrée « make cgroup-setup échoue
    cgroup v2 indisponible / hôte cgroup v1 détecté ».
 
@@ -2978,7 +2980,7 @@ du message, sortie de secours absente de `.env.agent.example` et du GUIDE),
 
 **Le constat.** La règle posée au lot 88 — « tag 1.0.0 après validation sur
 vraies issues » — est désormais remplie : le run opérateur en mode agent
-(`AGENT_RUNNER_URL` posé, `make run-agent`) est allé au bout du traitement
+(`AGENT_RUNNER_URL` posé, `make run-agent RUNTIME=v1`) est allé au bout du traitement
 tests/commit/push/MR sur une vraie issue. Ce passage est rendu possible par
 les lots 97-98 : le filet cgroup est vérifié AVANT le premier run (l'issue
 n'est plus brûlée sur un échec annoncé), la raison d'un refus du service
@@ -3705,7 +3707,7 @@ déployée : relancer `make cgroup-setup` (crée `opencode-agent.slice`,
 contrôleurs racine + sous-arbre, chown 1000) — si vous aviez posé
 `CGROUP_DELEGUE=/sys/fs/cgroup/opencode-agent` dans `.env`/`.env.agent`,
 alignez-le sur `/sys/fs/cgroup/opencode-agent.slice` (ou `CGROUP_PARENT`).
-Vérification : `make check-agent` doit afficher « attach vérifié ... filet
+Vérification : `make check-agent RUNTIME=v1` doit afficher « attach vérifié ... filet
 opérationnel ».
 
 ## Le placement du conteneur dans le sous-arbre est prouvé, pas présumé (lot 113)
@@ -3779,7 +3781,7 @@ placement) ; si vous aviez un `/etc/docker/daemon.json`, la clé
 `cgroup-parent` y est ajoutée sans toucher aux autres — redémarrez docker
 (`sudo systemctl restart docker`) puis vérifiez DANS un conteneur :
 `cat /proc/self/cgroup` doit montrer `.../opencode-agent.slice/...`.
-Vérification : `make check-agent` doit afficher « attach vérifié ... filet
+Vérification : `make check-agent RUNTIME=v1` doit afficher « attach vérifié ... filet
 opérationnel ».
 
 ## La preuve de l'attach lit la config résolue avec le profil activé (lot 114)
@@ -4078,7 +4080,7 @@ prouvée au build (import réel depuis `tools/`) et au `make smoke` (échec ferm
 manque, y compris avec un dossier hôte monté sans `node_modules`). Image sans ECC
 (`ECC_VERSION=` vide) : sans effet.
 
-**Geste opérateur** : reconstruire l'image (`make build`), puis `make smoke`. Version
+**Geste opérateur** : reconstruire l'image (`make build RUNTIME=v1`), puis `make smoke`. Version
 installée : celle du lockfile ECC de référence (voir `/opt/ecc/deps/package-lock.json`).
 
 ## Projets Flutter : `flutter test` (lot 119)
@@ -4098,7 +4100,7 @@ l'image Alpine (un test refuse toute divergence).
 
 ```
 FLUTTER_VERSION=<x.y.z> FLUTTER_SHA256_AMD64=<sha256> make build-agent-flutter
-make check-agent FLUTTER=1      # puis : make run-agent FLUTTER=1
+make check-agent RUNTIME=v1 FLUTTER=1      # puis : make run-agent RUNTIME=v1 FLUTTER=1
 ```
 
 `<x.y.z>` : version du canal stable (`flutter --version`). `<sha256>` : champ `sha256` de cette version dans
@@ -4273,7 +4275,7 @@ des répertoires de traces. Le lot 2 purge aussi les répertoires `task-e2e-*` e
 Reconstruire puis exécuter les validations réelles :
 
 ```sh
-make build ECC_SHIELD_BUILD=strict
+make build RUNTIME=v1 ECC_SHIELD_BUILD=strict
 make test ECC_SHIELD_BUILD=strict
 make lint ECC_SHIELD_BUILD=strict
 ```
@@ -4339,7 +4341,7 @@ sont authentiques. La revue humaine des critères/assertions reste nécessaire.
 Aucune suppression automatique des captures locales ni des uploads GitLab ; appliquer
 une politique de rétention séparée. Pas de navigateur/MCP installé par ce lot, aucune
 modification de réseau, permissions ou `--no-sandbox`. Vérifier réellement une première
-exécution échouée avec navigateur après `make build/test/lint ECC_SHIELD_BUILD=strict`.
+exécution échouée avec navigateur après `make build RUNTIME=v1/test/lint ECC_SHIELD_BUILD=strict`.
 ## Correctif audit — lot 2
 
 - `GIT_TIMEOUT_SEC=300` borne chaque commande Git. Le push fait au plus trois essais
@@ -4909,7 +4911,7 @@ Les formats d'historique, de log, les endpoints et la configuration restent
 inchangés. Reconstruire l'image commune puis recréer le viewer autonome :
 
 ```sh
-make build
+make build RUNTIME=v1
 docker compose -f docker-compose.logs.yml up -d --force-recreate logs
 ```
 
@@ -5033,11 +5035,11 @@ des tâches (`MODEL_DEV`), et `/build-fix` le modèle de correction (`MODEL_FIX`
 Cinq variables permettent désormais de leur donner à chacune le modèle voulu :
 
 ```dotenv
-ECC_MODEL=opencode/deepseek-v4.1-flash-free           # modèle de TOUTES les actions ECC (repli commun)
-ECC_MODEL_SECURITY=opencode/deepseek-v4.1-flash-free  # revue de sécurité /security
-ECC_MODEL_REVIEW=opencode/glm-5.3-flash-free          # relecture /code-review
-ECC_MODEL_COMMIT_MESSAGE=opencode/glm-5.3-flash-free  # message de commit Conventional Commits
-ECC_MODEL_BUILD_FIX=opencode/deepseek-v4.1-flash-free # /build-fix dans l'auto-correction des tests
+ECC_MODEL=opencode/big-pickle           # modèle de TOUTES les actions ECC (repli commun)
+ECC_MODEL_SECURITY=opencode/big-pickle  # revue de sécurité /security
+ECC_MODEL_REVIEW=opencode/big-pickle          # relecture /code-review
+ECC_MODEL_COMMIT_MESSAGE=opencode/big-pickle  # message de commit Conventional Commits
+ECC_MODEL_BUILD_FIX=opencode/big-pickle # /build-fix dans l'auto-correction des tests
 ```
 
 - **Priorité par action** : variable dédiée (`ECC_MODEL_SECURITY`...) >
@@ -5268,7 +5270,7 @@ ne change **rien** au code : seuls des manques de documentation ont été combl�
 
 - **`scripts/upgrade-opencode.sh` documenté** (il ne l'était nulle part) : voir la section
   « Lockfile npm et Renovate ».
-- **Cibles Makefile secondaires documentées** : `make egress-up` (proxy seul), `make agent-up`
+- **Cibles Makefile secondaires documentées** : `make egress-up` (proxy seul), `make agent-up RUNTIME=v1`
   (service agent seul), `make logs-down` (arrêt du viewer), `make test-image` (images sans
   exécution des tests).
 - **Variables ajoutées à la table `.env`** : `OPENCODE_FAIL_FAST` (portée du retry) et
@@ -6528,7 +6530,7 @@ Les outils ne tournent **ni dans le pipeline ni dans le conteneur de l'IA** : un
 Mise en route :
 
 1. Dans `.env` : `SCANNER_RUNNER_TOKEN` (`openssl rand -hex 32`, différent d'`AGENT_RUNNER_TOKEN`, jamais dans `.env.agent`), `SEMGREP_VERSION`, `TRIVY_VERSION`, `TRIVY_SHA256_AMD64` (ou `_ARM64`), puis `SEMGREP_ENABLED=true` et/ou `TRIVY_ENABLED=true`. Aucune version n'est fixée par défaut : choisis-les sur PyPI et sur la page des releases de Trivy ; l'image refuse de se construire sans elles ni sans somme sha256 valide.
-2. `make check-agent SCANNER=1` construit et démarre `scanner`, puis vérifie qu'il est joignable, que les outils sont présents et qu'il ne détient aucun secret. `make run-agent SCANNER=1 ...` pour un passage.
+2. `make check-agent RUNTIME=v1 SCANNER=1` construit et démarre `scanner`, puis vérifie qu'il est joignable, que les outils sont présents et qu'il ne détient aucun secret. `make run-agent RUNTIME=v1 SCANNER=1 ...` pour un passage.
 
 Règles :
 

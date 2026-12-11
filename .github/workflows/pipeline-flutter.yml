@@ -706,7 +706,7 @@ jobs:
       - name: Construit l'image durcie (opencode + ECC + agentshield épinglés)
         if: ${{ steps.sonde.outputs.todo != 'false' }}
         run: |
-          make build
+          make build RUNTIME=v1
           make build-agent-flutter
 
       - name: Amorce la config ECC de l'agent depuis l'image (montée en lecture seule par le compose agent)
