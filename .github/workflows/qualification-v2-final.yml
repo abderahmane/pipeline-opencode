@@ -10,6 +10,10 @@ on:
       - scripts/v2_actions_prepare.py
       - scripts/v2_actions.py
       - opencode_pipeline/v2_semantic_scope.py
+      - opencode_pipeline/v2_response_protocol.py
+      - opencode_pipeline/v2_phase_services.py
+      - opencode_pipeline/v2_real_git.py
+      - tests/test_v2_scope_protocol.py
       - tests/test_v2_semantic_scope.py
       - opencode_pipeline/v2_issue_criteria.py
       - opencode_pipeline/v2_review_policy.py

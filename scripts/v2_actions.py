@@ -440,6 +440,28 @@ def run_with_progress(args: list, monitor: Path, timeout: int):
             return result
 
 
+def final_gate_statuses(rows: list[dict]) -> dict:
+    """Summarize final gates without confusing scope policy with review policy.
+
+    Scope uses an explicit textual policy; ordinary ECC findings use a mapping.
+    This must not raise after a successful commit/publication.
+    """
+    result={}
+    for entry in rows:
+        kind=entry.get('kind')
+        if kind not in ('review','security','shield','acceptance_controller','scope_review'):
+            continue
+        if kind=='acceptance_controller':
+            ok=entry.get('status')=='PASS'
+        else:
+            ok=entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS'
+            if kind!='scope_review':
+                policy=entry.get('policy',{})
+                ok=ok and isinstance(policy,dict) and not policy.get('blocking')
+        result[kind]='PASS' if ok else 'NOT_PASS'
+    return result
+
+
 def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[bytes,...]) -> tuple[list[dict], list[str]]:
     from opencode_pipeline.v2_review_reports import TITLES, clean_text
     from opencode_pipeline.v2_test_sandbox import scan_output
@@ -475,7 +497,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns','policy','critical','high') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -828,7 +850,12 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             acceptance_batches = (len(criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
             # At most one extra baseline session for generic AGENTS compliance.
             acceptance_batches += int(bool(acceptance_batches))
-            review_time = max(0,int(review['seconds']))*((6+int(bool(review.get('scope_review')))+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
+            # Each acceptance batch can get one format-only retry. Scope has
+            # bounded complete evidence packets, one synthesis and one retry.
+            acceptance_batches *= 2
+            from opencode_pipeline.v2_semantic_scope import MAX_SCOPE_SEGMENTS
+            scope_sessions = MAX_SCOPE_SEGMENTS + 2 if review.get('scope_review') else 0
+            review_time = max(0,int(review['seconds']))*((9+scope_sessions+len(review.get('extra_commands',[]))+acceptance_batches)*review_rounds+design_rounds+int(bool(review.get('tdd_refactor') and review.get('tdd')))) if unqualified else 0
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
@@ -851,12 +878,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         candidate_digest = result.get('acceptance_candidate_sha256')
         if isinstance(candidate_digest,str) and re.fullmatch(r'[a-f0-9]{64}',candidate_digest):
             report['acceptance_candidate_sha256']=candidate_digest
-        final_gates = {}
-        for entry in result.get('review_reports',[]):
-            if entry.get('kind') in ('review','security','shield','acceptance_controller','scope_review'):
-                k=entry['kind']
-                final_gates[k] = ('PASS' if (entry.get('status')=='PASS' if k=='acceptance_controller' else
-                    entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS' and not entry.get('policy',{}).get('blocking')) else 'NOT_PASS')
+        final_gates = final_gate_statuses(result.get('review_reports',[]))
         if final_gates:
             report['final_gates']=final_gates
         if review.get('scope_review') and unqualified and not recovering:
@@ -871,6 +893,19 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             for k in ('requests','successful'):
                 if type(scope.get(k)) is int and scope[k]>=0:
                     report['semantic_scope'][k]=scope[k]
+            from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA, MAX_SCOPE_SEGMENTS
+            segments=scope.get('segment_sha256')
+            if scope.get('schema')==SCOPE_SCHEMA:
+                # Retain the version even if auxiliary proof is invalid, so
+                # the verifier cannot mistake it for an older valid report.
+                report['semantic_scope']['schema']=SCOPE_SCHEMA
+            if (scope.get('schema')==SCOPE_SCHEMA and scope.get('policy') in ('DIFFERENTIAL','ADDITIVE_ONLY')
+                    and all(isinstance(scope.get(k),str) and re.fullmatch(r'[a-f0-9]{64}',scope[k]) for k in ('objective_sha256','contract_sha256'))
+                    and isinstance(segments,list) and 1<=len(segments)<=MAX_SCOPE_SEGMENTS
+                    and all(isinstance(v,str) and re.fullmatch(r'[a-f0-9]{64}',v) for v in segments)
+                    and len(set(segments))==len(segments)
+                    and (scope.get('synthesis_sha256') is None or isinstance(scope['synthesis_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',scope['synthesis_sha256']))):
+                report['semantic_scope'].update({k:scope.get(k) for k in ('schema','policy','objective_sha256','contract_sha256','segment_sha256','synthesis_sha256')})
         if isinstance(result.get('tested_candidate_sha256'),str) and re.fullmatch(r'[a-f0-9]{64}',result['tested_candidate_sha256']):
             report['tested_candidate_sha256']=result['tested_candidate_sha256']
         report_file_inventory(result,report,scanner,(token.encode(),key.encode(),*native_keys,env.get('V2_CHECKPOINT_KEY','').encode()))

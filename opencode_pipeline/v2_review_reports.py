@@ -27,7 +27,7 @@ from .v2_output_guard import validate_archive, manifest
 from .v2_progress import emit
 from .v2_failure_detail import failure_detail, safe_diagnostics
 
-TITLES = {'scope_review':'Contrôle différentiel du périmètre fonctionnel', 'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
+TITLES = {'review_format_retry':'Relecture ECC — réponse non structurée', 'security_format_retry':'Sécurité ECC — réponse non structurée', 'scope_segment':'Périmètre — segment', 'scope_synthesis':'Périmètre — synthèse', 'scope_format_retry':'Périmètre — réponse non structurée', 'scope_review':'Contrôle différentiel du périmètre fonctionnel', 'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
           'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
@@ -98,11 +98,20 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
     role = role_override or AGENTS[kind][1]
     if recipe['agent'] and recipe['agent'] != role:
         raise ValueError('ecc-review-agent-mismatch')
-    cfg = review_config(model, role, recipe['agent_guidance'], calls, seconds)
+    # Native ECC templates often request a general code-review conclusion.
+    # A task-specific machine protocol must also be present at the trusted
+    # system/command layer, not only at the end of a long user prompt.
+    stage_protocol = {
+        'scope_segment': 'This is a functional differential packet review, not a generic code review. The controller requires exactly one final SCOPE_RESULT: JSON object with the exact evidence SHA256 and per-path source quotes and proof. Never replace it with a generic APPROVE or VERDICT. Preserve FAIL or UNVERIFIABLE when warranted.',
+        'scope_synthesis': 'This is the global functional scope synthesis. Follow the exact SCOPE_RESULT JSON protocol and packet identity supplied by the controller. Never substitute a general code-review verdict. Preserve FAIL or UNVERIFIABLE when warranted.',
+        'acceptance': 'Evaluate only the supplied criterion IDs. Finish with exactly one VERDICT_CRITERES: JSON object containing all and only those IDs with statut and preuve. Never substitute a general code review verdict.',
+        'acceptance_baseline': 'Evaluate only the supplied criterion IDs on the original baseline. Finish with exactly one VERDICT_CRITERES: JSON object containing all and only those IDs with statut and preuve.',
+    }.get(kind, '')
+    cfg = review_config(model, role, recipe['agent_guidance']+'\n\n'+stage_protocol, calls, seconds)
     command = recipe.get('command')
     if command:
         from .v2_ecc_commands import register
-        cfg = register(cfg, recipe, role, stage_instruction='Read-only advisory review. The controller alone executes tests and applies changes. Report only actual findings. For plan commands, follow the controller plan protocol: no routine confirmation, explicit DECISION_REQUIRED only for a genuine operator decision.')
+        cfg = register(cfg, recipe, role, stage_instruction='Read-only advisory review. The controller alone executes tests and applies changes. Report only actual findings. For plan commands, follow the controller plan protocol: no routine confirmation, explicit DECISION_REQUIRED only for a genuine operator decision. '+stage_protocol)
     scan_output(prompt.encode(), scanner, scanner_sha, forbidden=forbidden)
     docker = Docker()
     if parallel_slot is None:

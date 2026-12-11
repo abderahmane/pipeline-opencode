@@ -69,7 +69,8 @@ def classify(text: str, kind: str) -> ReviewPolicy:
     # A PASS cannot override an explicit nonzero high/critical summary count.
     counts = re.findall(r'(?im)^\s*[-*# ]*(?:CRITICAL|HIGH|CRITIQUES?|ÉLEVÉS?)(?:\s+ISSUES?)?\**\s*:\s*\**\s*(\d+)\b',text)
     hard = max(hard, sum(int(n) for n in counts))
-    return ReviewPolicy(verdict == 'FAIL' or bool(hard) or explicit_blocking,
+    from .v2_response_protocol import explicit_negative
+    return ReviewPolicy(verdict == 'FAIL' or explicit_negative(text) or bool(hard) or explicit_blocking,
                         tuple(fixes), advisory, medium, hard)
 
 

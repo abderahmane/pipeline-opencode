@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from opencode_pipeline import v2_phase_services as svc, v2_real_git as real
-from opencode_pipeline.v2_semantic_scope import differential, file_inventory, verdict
+from opencode_pipeline.v2_semantic_scope import file_inventory
+from opencode_pipeline import v2_semantic_scope as scope
 from opencode_pipeline.v2_output_guard import validate_archive, manifest, file_modes
 from tests.test_v2_review_policy import archive
 from tests.test_v2_live_anomalies import service
@@ -17,6 +18,28 @@ GREEN=BASE|{'src/app.js':BASE['src/app.js']+'function remove(id) { return Number
 BAD=GREEN|{'src/app.js':'function patch(id) { return /^\\d+$/.test(id) ? Number(id) : null; }\nfunction remove(id) { return Number(id); }\n'}
 
 
+def packet_response(packet,paths,value='PASS',proof='concrete comparison: original behavior unchanged'):
+    findings=[]
+    for path in paths:
+        row={'path':path,'proof':proof}
+        if 'changed_files' in packet:
+            for side in ('before','after'):
+                contents=[r[side] for r in packet['changed_files'] if r['path']==path and r[side] is not None]
+                row[side+'_quote']=next((t[:100] for t in contents if t.strip()),contents[0][:100] if contents else None)
+        findings.append(row)
+    return 'SCOPE_RESULT: '+json.dumps({'verdict':value,'evidence_sha256':scope.digest(scope.encoded(packet)),'findings':findings})
+
+
+def response(prompt, value='PASS', proof='concrete comparison: original behavior unchanged'):
+    example=json.loads(prompt.split('Expected structure: SCOPE_RESULT: ',1)[1].split('\nPacket:',1)[0])
+    packet=json.JSONDecoder().raw_decode(prompt.split('\nPacket: ',1)[1])[0]
+    return packet_response(packet,[f['path'] for f in example['findings']],value,proof)
+
+
+def native_row(kind,prompt,value='PASS'):
+    return {'kind':kind,'status':'COMPLETED','text':response(prompt,value),'model':'opencode/big-pickle','requests':3,'successful':3}
+
+
 def state(raw):
     entries=validate_archive(raw)
     return {'manifest':manifest(entries),'modes':file_modes(entries)}
@@ -24,40 +47,27 @@ def state(raw):
 
 def test_full_differential_preserves_old_and_new_bytes_and_inventory():
     a,b=archive(BASE),archive(BAD)
-    text,binding=differential(a,b,'Add DELETE only',['PATCH unchanged'])
-    rows={r['path']:r for r in json.loads(text)['changed_files']}
+    objective,packets=scope.scope_plan(a,b)
+    rows={r['path']:r for r in packets[0]['changed_files']}
     assert rows['src/app.js']['before']==BASE['src/app.js']
     assert rows['src/app.js']['after']==BAD['src/app.js']
     assert rows['test/delete.test.js']['before'] is None
     assert 'test/old.test.js' not in rows
+    binding=scope.plan_binding(a,b,objective,packets,scope.digest(scope.encoded({'task':'Add DELETE only','criteria':['PATCH unchanged']})))
     assert binding['candidate_sha256']==hashlib.sha256(b).hexdigest()
-    assert binding['scope_evidence_sha256']==hashlib.sha256(text.encode()).hexdigest()
     assert file_inventory(state(a),state(b))=={'added':['test/delete.test.js'],'modified':['src/app.js'],'removed':[],'added_tests':['test/delete.test.js']}
 
 
-@pytest.mark.parametrize('change',[BASE|{'src/app.js':'x'*24001}, BASE|{'src/app.js':'x\0z'}, {'test/old.test.js':'gone'}])
+@pytest.mark.parametrize('change',[BASE|{'src/app.js':'x'*200001}, BASE|{'src/app.js':'x\0z'}, {'test/old.test.js':'gone'}])
 def test_incomplete_evidence_never_passes(change):
-    with pytest.raises(ValueError,match='scope-evidence-unavailable'):
-        differential(archive(BASE),archive(change),'task',[])
-
-
-@pytest.mark.parametrize('text,expected',[
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js PATCH unchanged','PASS'),
-    ('SCOPE_VERDICT: FAIL\nSCOPE_EVIDENCE: src/app.js PATCH changed','FAIL'),
-    ('VERDICT: PASS','UNVERIFIABLE'),
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js PATCH unchanged\nSCOPE_VERDICT: FAIL','UNVERIFIABLE'),
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js PATCH unchanged\nVERDICT: FAIL','UNVERIFIABLE'),
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: ok','UNVERIFIABLE'),
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE:\nVERDICT: PASS','UNVERIFIABLE'),
-])
-def test_verdict_contract(text,expected):
-    assert verdict(text)[0]==expected
+    with pytest.raises(ValueError,match='scope-(evidence-unavailable|objective-violation|segment-budget)'):
+        scope.scope_plan(archive(BASE),archive(change))
 
 
 @pytest.mark.parametrize('answer,expected',[
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: src/app.js PATCH unchanged',None),
-    ('SCOPE_VERDICT: FAIL\nSCOPE_EVIDENCE: src/app.js PATCH accepted hex before; now rejected','semantic-scope-out-of-scope'),
-    ('SCOPE_VERDICT: PASS\nSCOPE_EVIDENCE: tests pass, nothing else','semantic-scope-inconclusive'),
+    ('PASS',None),
+    ('FAIL','semantic-scope-out-of-scope'),
+    ('MISSING_PATH','semantic-scope-inconclusive'),
     ('VERDICT: PASS','semantic-scope-inconclusive'),
 ])
 def test_scope_gate_runs_after_green_even_when_general_review_passes(tmp_path,monkeypatch,answer,expected):
@@ -67,10 +77,14 @@ def test_scope_gate_runs_after_green_even_when_general_review_passes(tmp_path,mo
     (tmp_path/'baseline.tar').write_bytes(base)
     monkeypatch.setattr(svc,'git',lambda *a,**k:b'ordinary diff')
     def call(raw,kind,prompt,**kw):
-        if kind=='scope_review':
+        if kind=='scope_segment':
             assert 'A shared helper' in prompt and 'Tests passing do NOT prove this' in prompt
             assert '"before"' in prompt and '"after"' in prompt and 'Add DELETE only' in prompt
-            return {'kind':kind,'status':'COMPLETED','text':answer,'model':'opencode/big-pickle','requests':3,'successful':3}
+            row=native_row(kind,prompt,answer) if answer in ('PASS','FAIL') else native_row(kind,prompt)
+            if answer=='MISSING_PATH':
+                obj=json.loads(row['text'].split(': ',1)[1]); obj['findings']=obj['findings'][1:]; row['text']='SCOPE_RESULT: '+json.dumps(obj)
+            elif answer not in ('PASS','FAIL'): row['text']=answer
+            return row
         return {'kind':kind,'status':'COMPLETED','text':'VERDICT: PASS'}
     monkeypatch.setattr(s,'call_row',call)
     report={'test_exit':0,'file_inventory':file_inventory(state(base),state(raw))}
@@ -87,15 +101,22 @@ def test_real_git_requires_bound_scope_proof_before_commit(tmp_path,monkeypatch,
     monkeypatch.setattr(real,'load_lock',lambda *a:{'images':{}})
     monkeypatch.setattr(real,'Docker',lambda:SimpleNamespace())
     monkeypatch.setattr(real,'run_tests_v2',lambda *a,**kw:SimpleNamespace(exit_code=0))
+    contract={'task':'change value','criteria':[]}
     def after(repo,raw,report):
         if proof_mode=='missing': return {}
-        _,binding=differential((out/'baseline.tar').read_bytes(),raw,'change value',[])
+        base=(out/'baseline.tar').read_bytes()
+        objective,packets=scope.scope_plan(base,raw)
+        binding=scope.plan_binding(base,raw,objective,packets,scope.digest(scope.encoded(contract)))
         if proof_mode=='stale': binding['candidate_sha256']='a'*64
         session={'model':'opencode/big-pickle','requests':3,'successful':3}
-        report['semantic_scope']={'status':'PASS',**binding,**session}
-        return {'reports':[{'kind':'scope_review','status':'COMPLETED','verdict':'PASS',**binding,**session}]}
+        report['semantic_scope']={'status':'PASS',**binding,**session,'synthesis_sha256':None}
+        packet=packets[0]; sha=scope.digest(scope.encoded(packet))
+        text=packet_response(packet,scope.packet_paths(packet),proof='original value changed within task')
+        segment={'kind':'scope_segment','status':'COMPLETED','verdict':'PASS','packet_sha256':sha,'text':text,**binding,**session}
+        aggregate={'kind':'scope_review','status':'COMPLETED','verdict':'PASS',**binding,**session,'synthesis_sha256':None}
+        return {'reports':[segment,aggregate]}
     result=real.qualify(out,path,('app.py',),out/'lock',out/'seccomp',out/'scanner','a'*64,
-                        scope_review_required=True,after_tests=after)
+                        scope_review_required=True,scope_contract=contract,after_tests=after)
     assert result['status']==('PASS' if proof_mode=='valid' else 'BLOCKED')
     assert result['file_inventory']=={'added':[],'modified':['app.py'],'removed':[],'added_tests':[]}
     if proof_mode!='valid':

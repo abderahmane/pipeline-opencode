@@ -141,7 +141,7 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
             max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
             after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None, tests_only: bool = False,
-            scope_review_required: bool = False) -> dict[str, Any]:
+            scope_review_required: bool = False, scope_contract: dict | None = None) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
@@ -293,16 +293,13 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                         continue
                     message = decision.get('commit_message')
                 if scope_review_required:
+                    from .v2_semantic_scope import verify_scope, digest, encoded, additive_policy
                     scope=report.get('semantic_scope',{})
-                    reviews=[r for r in report.get('review_reports',[]) if r.get('kind')=='scope_review']
-                    if (not reviews or reviews[-1].get('status')!='COMPLETED' or reviews[-1].get('verdict')!='PASS'
-                            or any(reviews[-1].get(k)!=scope.get(k) for k in ('baseline_sha256','candidate_sha256','scope_evidence_sha256'))
-                            or type(reviews[-1].get('successful')) is not int or type(reviews[-1].get('requests')) is not int
-                            or not 0<reviews[-1]['successful']<=reviews[-1]['requests']
-                            or any(reviews[-1].get(k)!=scope.get(k) for k in ('model','requests','successful'))
-                            or scope.get('status')!='PASS' or scope.get('baseline_sha256')!=row['archive_sha256']
-                            or scope.get('candidate_sha256')!=hashlib.sha256(raw).hexdigest()
-                            or not re.fullmatch(r'[a-f0-9]{64}',str(scope.get('scope_evidence_sha256','')))):
+                    task=(scope_contract or {}).get('task')
+                    description=task.get('description','') if isinstance(task,dict) else task or ''
+                    if (scope_contract is None or scope.get('contract_sha256')!=digest(encoded(scope_contract))
+                            or scope.get('policy')!=additive_policy(description)
+                            or not verify_scope(raw_base,raw,scope,report.get('review_reports',[]))):
                         report.update(status='BLOCKED',reason='semantic-scope-proof-missing')
                         break
                 emit(progress, 'COMMIT')

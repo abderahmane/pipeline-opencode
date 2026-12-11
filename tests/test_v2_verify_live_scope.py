@@ -47,3 +47,17 @@ def test_resume_requires_new_scope_gate_and_exact_digest():
     assert resume_check(blocked,resumed,TREE,multifournisseur=True)['status']=='PASS_REPORT_CONSISTENCY'
     resumed['tested_candidate_sha256']='9'*64
     assert resume_check(blocked,resumed,TREE,multifournisseur=True)['status']=='BLOCKED'
+
+
+@pytest.mark.parametrize('mutation',['valid','missing','bad_digest','missing_synthesis','duplicates','stale_contract'])
+def test_segmented_summary_proof_required(mutation):
+    from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA, digest, encoded
+    row=summary();scope=row['semantic_scope']
+    binding={'schema':SCOPE_SCHEMA,'baseline_sha256':scope['baseline_sha256'],'candidate_sha256':scope['candidate_sha256'],
+             'objective_sha256':'c'*64,'contract_sha256':'d'*64,'policy':'ADDITIVE_ONLY','segment_sha256':['1'*64,'2'*64]}
+    if mutation!='missing': scope.update(binding,scope_evidence_sha256=digest(encoded(binding)),synthesis_sha256='3'*64)
+    if mutation=='bad_digest': scope['scope_evidence_sha256']='f'*64
+    if mutation=='missing_synthesis': scope['synthesis_sha256']=None
+    if mutation=='duplicates': scope['segment_sha256']=['1'*64,'1'*64]
+    if mutation=='stale_contract': scope['contract_sha256']='f'*64
+    assert (check(row,TREE,require_segmented=True)['status']=='PASS_REPORT_CONSISTENCY')==(mutation=='valid')

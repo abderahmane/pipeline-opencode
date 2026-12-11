@@ -80,7 +80,7 @@ def test_baseline_does_not_waive_candidate_noncompliance(tmp_path,monkeypatch,ba
 def test_missing_baseline_evidence_fails_closed(tmp_path,monkeypatch,output):
     s,green,calls,report=setup_service(tmp_path,monkeypatch,baseline_output=output)
     assert s.after_tests(tmp_path,green,report,None)['blocked']=='acceptance-baseline-incomplete'
-    assert [c[0] for c in calls]==['acceptance_baseline']
+    assert [c[0] for c in calls]==(['acceptance_baseline']*2 if output=='truncated' else ['acceptance_baseline'])
 
 
 def test_baseline_binding_and_reuse(tmp_path,monkeypatch):
@@ -215,9 +215,11 @@ def test_live_158_resume_tdd_criterion_and_scope_gate(tmp_path,monkeypatch,tdd,s
     monkeypatch.setattr(svc,'shield_one',lambda *a,**k:{'kind':'shield','status':'COMPLETED','verdict':'PASS'})
     scope_calls=[]
     def call_row(raw,kind,prompt,**kw):
-        if kind=='scope_review':
+        if kind=='scope_segment':
+            from tests.test_v2_semantic_scope import response
             scope_calls.append(raw)
-            return {'kind':kind,'status':'COMPLETED','text':scope_answer,'model':'opencode/big-pickle','requests':2,'successful':2}
+            text=(response(prompt,'FAIL' if 'SCOPE_VERDICT: FAIL' in scope_answer else 'PASS') if 'SCOPE_VERDICT:' in scope_answer else scope_answer)
+            return {'kind':kind,'status':'COMPLETED','text':text,'model':'opencode/big-pickle','requests':2,'successful':2}
         return {'kind':kind,'status':'COMPLETED','text':'VERDICT: PASS'}
     monkeypatch.setattr(s,'call_row',call_row)
     batches=[]
@@ -239,5 +241,5 @@ def test_live_158_resume_tdd_criterion_and_scope_gate(tmp_path,monkeypatch,tdd,s
     if tdd=='RED_OBSERVED':
         assert gate['status']=='FAIL' and not scope_calls
     else:
-        assert gate['status']=='PASS' and scope_calls==[raw]
+        assert gate['status']=='PASS' and scope_calls==([raw,raw] if scope_answer=='VERDICT: PASS' else [raw])
         assert report['semantic_scope']['candidate_sha256']==hashlib.sha256(raw).hexdigest()

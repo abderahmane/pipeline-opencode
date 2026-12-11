@@ -16,7 +16,7 @@ def sha(value, n=64):
     return isinstance(value,str) and bool(re.fullmatch(r'[a-f0-9]{'+str(n)+'}',value))
 
 
-def check(row: dict, tree: str, *, multifournisseur: bool=False) -> dict:
+def check(row: dict, tree: str, *, multifournisseur: bool=False, require_segmented: bool=False) -> dict:
     errors=[]
     def need(ok, reason):
         if not ok: errors.append(reason)
@@ -39,6 +39,21 @@ def check(row: dict, tree: str, *, multifournisseur: bool=False) -> dict:
          bool(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+',scope['model'])) and
          type(scope.get('successful')) is int and type(scope.get('requests')) is int and
          0<scope['successful']<=scope['requests'],'scope-proof-not-bound')
+    # Legacy summaries remain readable; a v2 proof must also bind its
+    # complete deterministic segment list and global synthesis.
+    if require_segmented:
+        from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA
+        need(isinstance(scope,dict) and scope.get('schema')==SCOPE_SCHEMA,'segmented-scope-not-proven')
+    if isinstance(scope,dict) and 'schema' in scope:
+        from opencode_pipeline.v2_semantic_scope import SCOPE_SCHEMA, MAX_SCOPE_SEGMENTS, digest, encoded
+        segments=scope.get('segment_sha256')
+        valid=(scope.get('schema')==SCOPE_SCHEMA and scope.get('policy') in ('DIFFERENTIAL','ADDITIVE_ONLY')
+               and sha(scope.get('objective_sha256')) and sha(scope.get('contract_sha256'))
+               and isinstance(segments,list) and 1<=len(segments)<=MAX_SCOPE_SEGMENTS
+               and all(sha(v) for v in segments) and len(set(segments))==len(segments)
+               and (sha(scope.get('synthesis_sha256')) if len(segments)>1 else scope.get('synthesis_sha256') is None))
+        keys=('schema','baseline_sha256','candidate_sha256','objective_sha256','contract_sha256','policy','segment_sha256')
+        need(valid and all(k in scope for k in keys) and digest(encoded({k:scope[k] for k in keys}))==scope.get('scope_evidence_sha256'),'scope-segment-proof-not-bound')
     files=row.get('actual_file_inventory',{})
     keys=('added','modified','removed','added_tests')
     valid_files=(isinstance(files,dict) and set(files)==set(keys) and all(
@@ -80,12 +95,13 @@ def main():
     p.add_argument('--summary',type=Path,required=True)
     p.add_argument('--engine-tree',required=True)
     p.add_argument('--require-multifournisseur',action='store_true')
+    p.add_argument('--require-segmented',action='store_true')
     args=p.parse_args()
     try:
         if args.summary.stat().st_size>4*1024**2: raise ValueError('summary-too-large')
         row=json.loads(args.summary.read_bytes())
         if not isinstance(row,dict): raise ValueError('summary-not-object')
-        result=check(row,args.engine_tree,multifournisseur=args.require_multifournisseur)
+        result=check(row,args.engine_tree,multifournisseur=args.require_multifournisseur,require_segmented=args.require_segmented)
     except (OSError,ValueError,TypeError,KeyError):
         result={'status':'BLOCKED','reason':'invalid-summary','production_ready':False,'pilot_only':True}
     print(json.dumps(result,sort_keys=True))
