@@ -352,11 +352,11 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
     os.umask(0o077)
     out.mkdir(mode=0o700)
     report: dict[str, Any] = {'schema': 'v2-external-native-pilot/1', 'status': 'BLOCKED', 'gateway': route.gateway,
-        'route': route.identity, 'synthetic': True, 'pilot_only': True, 'production_ready': False,
+        'route': route.identity, 'pilot_role': pilot_role, 'synthetic': True, 'pilot_only': True, 'production_ready': False,
         'live_admission': False, 'free_proven': False, 'upstream_attempts_proven': False, 'published': False,
         'transport_mode': 'FIXTURE' if fixture else 'LIVE_SYNTHETIC'}
     if spec is not None:
-        report.update(pilot_role=pilot_role, ecc_agent=spec.agent, audit_independence_proven=False,
+        report.update(ecc_agent=spec.agent, audit_independence_proven=False,
                       role_scope='synthetic-read-only-not-ecc-command')
     stage = 'catalog'
     runtime: dict[str, str] = {}

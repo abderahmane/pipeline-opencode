@@ -240,18 +240,36 @@ def test_runtime_unknown_exception_is_redacted(route, tmp_path, monkeypatch):
     assert 'test-secret' not in (tmp_path / 'out' / 'summary.json').read_text()
 
 
-def test_qualified_freellmapi_catalog_and_wire(tmp_path):
-    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001,
+@pytest.mark.parametrize('model', ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'])
+def test_qualified_freellmapi_catalog_and_wire(tmp_path, model):
+    route = gate.Route('freellmapi', 'groq', model, model, 3001,
                        qualified_dispatch=True)
     rows = [{'id': 'auto', 'available': True},
-            {'id': 'gpt-oss-20b', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'},
+            {'id': model.split('/')[1], 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'},
             {'id': 'other', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'exhausted'}]
     send = Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': rows}).encode()), reply(route)])
     post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True, send=send)
     result, close = post({'model': route.request_model, 'messages': [], 'stream': False}, 'private-key', 20)
     close()
-    assert send.call_args.args[2]['model'] == 'groq:openai/gpt-oss-20b'
+    assert send.call_args.args[2]['model'] == 'groq:' + model
     assert json.loads(result.raw)['model'] == route.request_model
+
+
+@pytest.mark.parametrize('mismatch', ['header', 'model'])
+def test_large_model_refuses_silent_switch(tmp_path, mismatch):
+    model = 'openai/gpt-oss-120b'
+    other = 'openai/gpt-oss-20b'
+    route = gate.Route('freellmapi', 'groq', model, model, 3001, qualified_dispatch=True)
+    rows = [{'id': 'gpt-oss-120b', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'}]
+    response = (gate.Reply(200, {'x-routed-via': 'groq/' + other}, reply(route).raw)
+                if mismatch == 'header' else reply(route, model=other))
+    send = Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': rows}).encode()), response])
+    quota = gate.ProbeQuota(tmp_path / 'private')
+    post = live.native_transport(route, quota, confirmed=True, send=send)
+    with pytest.raises(ValueError, match='external-live-identity' if mismatch == 'header' else 'external-live-model'):
+        post({'model': model}, 'private-key', 20)
+    assert send.call_count == 2
+    assert quota.summary(route)['by_status'] == {'REFUSED': 1}
 
 
 @pytest.mark.parametrize('rows', [[], [{'id': 'auto', 'available': True}],

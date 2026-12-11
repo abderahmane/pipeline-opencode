@@ -24,6 +24,7 @@ from pathlib import Path
 from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
 from opencode_pipeline.v2_recovery import durable
+from opencode_pipeline.v2_role_routes import select_role_route
 from scripts.v2_external_live import run
 from scripts.v2_freellmapi_bootstrap import Admin, configure, prepare
 
@@ -41,6 +42,8 @@ BOOTSTRAP_REASONS = frozenset({
     'bootstrap-unified-key',
     'sidecar-image-user', 'sidecar-port-or-identity', 'sidecar-bootstrap-user',
     'sidecar-not-ready-or-model-unlisted', 'sidecar-image-identity',
+    'role-route-role', 'role-route-bootstrap-required', 'role-route-size',
+    'role-route-schema', 'role-route-unreviewed', 'bootstrap-unreviewed-route-or-image',
 })
 
 
@@ -145,6 +148,7 @@ def main() -> int:
     key = os.environ.pop('V2_GATEWAY_API_KEY', '')
     config = os.environ.pop('V2_GATEWAY_ENV_FILE', '')
     state = os.environ.pop('V2_GATEWAY_STATE_B64', '')
+    role_routes = os.environ.pop('V2_FREELLMAPI_ROLE_ROUTES', '')
     os.umask(0o077)
     name = 'v2-external-upstream-' + secrets.token_hex(8)
     stage = 'configuration'
@@ -160,6 +164,8 @@ def main() -> int:
         image = validate_image(args.gateway, os.environ['V2_GATEWAY_IMAGE'])
         route = Route(args.gateway, os.environ['V2_GATEWAY_PROVIDER'], os.environ['V2_GATEWAY_MODEL'],
                       os.environ['V2_GATEWAY_REQUEST_MODEL'], PORTS[args.gateway])
+        stage = 'role-route'
+        route = select_role_route(role_routes, args.pilot_role, route, bootstrap=bootstrap)
         password = ''
         if bootstrap:
             stage = 'bootstrap-config'
@@ -215,7 +221,7 @@ def main() -> int:
                     admin = Admin(route.port)
                     admin.login(password)
                     stage = 'bootstrap-route'
-                    key = configure(admin)
+                    key = configure(admin, route.model)
                     route = replace(route, qualified_dispatch=True)
                     del admin, password
                 # Readiness probes query the model catalog only, not inference.

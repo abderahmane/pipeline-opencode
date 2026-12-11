@@ -117,7 +117,7 @@ def test_admin_http_redirect_rejected(monkeypatch):
     client.close.assert_called_once()
 
 
-@pytest.mark.parametrize('mode', ['success', 'admin-failure', 'wrong-uid', 'wrong-container-user'])
+@pytest.mark.parametrize('mode', ['success', 'large-model', 'admin-failure', 'wrong-uid', 'wrong-container-user'])
 def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
     out = tmp_path / 'report'
     for name, value in {
@@ -128,7 +128,17 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
         monkeypatch.setenv(name, value)
     for name in ('V2_GATEWAY_API_KEY', 'V2_GATEWAY_STATE_B64'):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(sys, 'argv', ['sidecar', 'freellmapi', '--confirm-isolated-free-account', '--out', str(out)])
+    monkeypatch.delenv('V2_FREELLMAPI_ROLE_ROUTES', raising=False)
+    argv = ['sidecar', 'freellmapi', '--confirm-isolated-free-account', '--out', str(out)]
+    selected = boot.MODEL
+    if mode == 'large-model':
+        selected = 'openai/gpt-oss-120b'
+        routes = {role: {'gateway': 'freellmapi', 'provider': 'groq',
+                         'model': selected if role == 'auditor' else boot.MODEL}
+                  for role in ('developer', 'auditor', 'orchestrator')}
+        monkeypatch.setenv('V2_FREELLMAPI_ROLE_ROUTES', json.dumps(routes))
+        argv += ['--pilot-role', 'auditor']
+    monkeypatch.setattr(sys, 'argv', argv)
     monkeypatch.setattr(sidecar.os, 'umask', Mock())
     docker = Mock()
     docker.command.side_effect = lambda *args, **kwargs: (
@@ -155,7 +165,7 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
     monkeypatch.setattr(sidecar, 'catalog', lambda route, key: {'status': 'LISTED'})
     native = Mock(return_value={'status': 'SYNTHETIC_NATIVE_PASS'})
     monkeypatch.setattr(sidecar, 'run', native)
-    assert sidecar.main() == (0 if mode == 'success' else 2)
+    assert sidecar.main() == (0 if mode in ('success', 'large-model') else 2)
     probes = [c.args for c in docker.command.call_args_list if '--entrypoint' in c.args]
     assert len(probes) == 2
     for args in probes:
@@ -175,9 +185,12 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
         assert '--cap-add' not in args and '--privileged' not in args
         assert chown.call_args_list[0].args[0][4] == '1000:1000'
         docker.remove.assert_called_once()
-    if mode == 'success':
+    if mode in ('success', 'large-model'):
         native.assert_called_once()
-        assert native.call_args.args[0].wire_model == 'groq:openai/gpt-oss-20b'
+        configure.assert_called_once_with(admin, selected)
+        assert native.call_args.args[0].wire_model == 'groq:' + selected
+        assert native.call_args.kwargs['pilot_role'] == ('auditor' if mode == 'large-model' else 'developer')
+        assert native.call_args.args[0].request_model == selected
     else:
         native.assert_not_called()
         configure.assert_not_called()

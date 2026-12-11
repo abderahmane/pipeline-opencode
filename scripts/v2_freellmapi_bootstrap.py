@@ -8,7 +8,11 @@ import secrets
 import time
 from typing import Any
 
-from opencode_pipeline.v2_external_gateway import Route
+from opencode_pipeline.v2_external_gateway import (
+    BOOTSTRAP_MODELS,
+    Route,
+    bootstrap_route,
+)
 
 IMAGE = ('ghcr.io/tashfeenahmed/freellmapi@sha256:'
          '46faeda9902a9d6bcbf31d5a45d89b4f4b396e3a9657e135d5b5a69be1cd2b27')
@@ -29,9 +33,7 @@ def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def prepare(raw: str, route: Route, image: str) -> tuple[str, str]:
-    if image != IMAGE or (route.gateway, route.provider, route.model, route.request_model, route.port) != (
-        'freellmapi', 'groq', MODEL, MODEL, 3001
-    ):
+    if image != IMAGE or not bootstrap_route(route) or route.qualified_dispatch:
         raise ValueError('bootstrap-unreviewed-route-or-image')
     if len(raw.encode()) > 48000 or '\x00' in raw:
         raise ValueError('bootstrap-config-size')
@@ -130,7 +132,10 @@ def rows(admin: Admin) -> list[dict[str, Any]]:
     return data
 
 
-def configure(admin: Admin) -> str:
+def configure(admin: Admin, model: str = MODEL) -> str:
+    if model not in BOOTSTRAP_MODELS:
+        raise ValueError('bootstrap-unreviewed-route-or-image')
+    caps = {**CAPS, 'modelScope': [model]}
     initial = rows(admin)
     real = [row for row in initial if not row['keyless']]
     if len(real) != 1 or real[0]['platform'] != 'groq' or not real[0]['enabled']:
@@ -139,11 +144,11 @@ def configure(admin: Admin) -> str:
     for row in initial:
         if row['keyless'] and row['enabled']:
             admin.call('PATCH', '/api/keys/' + str(row['id']), {'enabled': False})
-    admin.call('PATCH', '/api/keys/' + str(chosen), CAPS)
+    admin.call('PATCH', '/api/keys/' + str(chosen), caps)
     admin.call('PUT', '/api/settings/guardrails', GUARDRAILS)
     active = [row for row in rows(admin) if row['enabled']]
     if (len(active) != 1 or active[0]['id'] != chosen or active[0]['platform'] != 'groq'
-            or active[0]['keyless'] or any(active[0].get(k) != v for k, v in CAPS.items())):
+            or active[0]['keyless'] or any(active[0].get(k) != v for k, v in caps.items())):
         raise ValueError('bootstrap-route-readback')
     guards = admin.call('GET', '/api/settings/guardrails')
     unify = admin.call('GET', '/api/settings/unify')
@@ -159,7 +164,7 @@ def configure(admin: Admin) -> str:
     models = admin.call('GET', '/api/models')
     if not isinstance(models, list) or any(not isinstance(row, dict) for row in models):
         raise ValueError('bootstrap-model-readback')
-    target = [row for row in models if row.get('platform') == 'groq' and row.get('modelId') == MODEL]
+    target = [row for row in models if row.get('platform') == 'groq' and row.get('modelId') == model]
     if (len(target) != 1 or target[0].get('enabled') is not True
             or target[0].get('supportsTools') is not True or target[0].get('hasProvider') is not True
             or type(target[0].get('keyCount')) is not int or target[0]['keyCount'] != 1

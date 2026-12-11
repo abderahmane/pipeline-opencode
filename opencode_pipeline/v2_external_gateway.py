@@ -24,6 +24,7 @@ from .v2_contract import parse_json
 
 GATEWAYS = frozenset({'freellmapi', 'omniroute'})
 PORTS = {'freellmapi': 3001, 'omniroute': 20128}
+BOOTSTRAP_MODELS = frozenset({'openai/gpt-oss-20b', 'openai/gpt-oss-120b'})
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_OUTPUT = 256
 RESERVATION = 2048  # Local accounting unit, not a provider token guarantee.
@@ -65,9 +66,7 @@ class Route:
             raise ValueError('gateway-model-pin')
         if type(self.port) is not int or not 1024 <= self.port <= 65535:
             raise ValueError('gateway-port')
-        if type(self.qualified_dispatch) is not bool or (self.qualified_dispatch and (
-            self.gateway, self.provider, self.model, self.request_model, self.port
-        ) != ('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001)):
+        if type(self.qualified_dispatch) is not bool or (self.qualified_dispatch and not bootstrap_route(self)):
             raise ValueError('gateway-qualified-dispatch')
 
     @property
@@ -100,6 +99,12 @@ class Route:
                     'required': ['value'], 'additionalProperties': False}}}]
             body['tool_choice'] = {'type': 'function', 'function': {'name': 'canary'}}
         return body
+
+
+def bootstrap_route(route: Route) -> bool:
+    return (route.gateway == 'freellmapi' and route.provider == 'groq'
+            and route.model in BOOTSTRAP_MODELS and route.request_model == route.model
+            and route.port == PORTS['freellmapi'])
 
 
 @dataclass(frozen=True)
