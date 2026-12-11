@@ -1,11 +1,13 @@
 """Offline tests for the exact FreeLLMAPI administrative contract."""
 import json
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from opencode_pipeline.v2_external_gateway import Route
 from scripts import v2_freellmapi_bootstrap as boot
+from scripts import v2_gateway_sidecar as sidecar
 
 ROUTE = Route('freellmapi', 'groq', boot.MODEL, boot.MODEL, 3001)
 RAW = ('ENCRYPTION_KEY=' + 'a' * 64 + '\nFREEAPI_CONFIG_JSON=' + json.dumps({
@@ -109,3 +111,86 @@ def test_admin_http_redirect_rejected(monkeypatch):
         admin.call('GET', '/api/keys')
     connect.assert_called_once_with('127.0.0.1', 3001, timeout=5)
     client.close.assert_called_once()
+
+
+@pytest.mark.parametrize('mode', ['success', 'admin-failure', 'wrong-uid', 'wrong-container-user'])
+def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
+    out = tmp_path / 'report'
+    for name, value in {
+        'GITHUB_ACTIONS': 'true', 'V2_GATEWAY_IMAGE': boot.IMAGE,
+        'V2_GATEWAY_PROVIDER': 'groq', 'V2_GATEWAY_MODEL': boot.MODEL,
+        'V2_GATEWAY_REQUEST_MODEL': boot.MODEL, 'V2_GATEWAY_ENV_FILE': RAW,
+    }.items():
+        monkeypatch.setenv(name, value)
+    for name in ('V2_GATEWAY_API_KEY', 'V2_GATEWAY_STATE_B64'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, 'argv', ['sidecar', 'freellmapi', '--confirm-isolated-free-account', '--out', str(out)])
+    monkeypatch.setattr(sidecar.os, 'umask', Mock())
+    docker = Mock()
+    docker.command.side_effect = lambda *args, **kwargs: (
+        b'0' if mode == 'wrong-uid' else b'1000'
+    ) if '--entrypoint' in args else b''
+    image = {'Id': 'test-id', 'RepoDigests': [boot.IMAGE]}
+    container = {
+        'Image': 'test-id', 'Config': {'User': 'root' if mode == 'wrong-container-user' else 'node', 'Env': [RAW]},
+        'HostConfig': {'PortBindings': {'3001/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '3001'}]}},
+        'State': {'Running': False, 'OOMKilled': False, 'ExitCode': 1, 'Error': RAW},
+    }
+    docker.inspect.side_effect = lambda *args: image if args[0] == 'image' else container
+    docker.result.return_value = (0, b'')
+    monkeypatch.setattr(sidecar, 'Docker', lambda: docker)
+    chown = Mock()
+    monkeypatch.setattr(sidecar.subprocess, 'run', chown)
+    monkeypatch.setattr(sidecar, 'host_env', lambda: {})
+    admin = Mock()
+    if mode == 'admin-failure':
+        admin.login.side_effect = ValueError('bootstrap-not-ready')
+    monkeypatch.setattr(sidecar, 'Admin', lambda port: admin)
+    configure = Mock(return_value='private-unified-key')
+    monkeypatch.setattr(sidecar, 'configure', configure)
+    monkeypatch.setattr(sidecar, 'catalog', lambda route, key: {'status': 'LISTED'})
+    native = Mock(return_value={'status': 'SYNTHETIC_NATIVE_PASS'})
+    monkeypatch.setattr(sidecar, 'run', native)
+    assert sidecar.main() == (0 if mode == 'success' else 2)
+    probes = [c.args for c in docker.command.call_args_list if '--entrypoint' in c.args]
+    assert len(probes) == 2
+    for args in probes:
+        assert args[args.index('--user') + 1] == 'node'
+        assert args[args.index('--cap-drop') + 1] == 'ALL'
+    starts = [c.args for c in docker.command.call_args_list if '-d' in c.args]
+    if mode == 'wrong-uid':
+        assert starts == []
+        chown.assert_not_called()
+    else:
+        assert len(starts) == 1
+        args = starts[0]
+        assert args[args.index('--user') + 1] == 'node'
+        assert args[args.index('--cap-drop') + 1] == 'ALL'
+        assert args[args.index('--security-opt') + 1] == 'no-new-privileges:true'
+        assert args[args.index('--publish') + 1] == '127.0.0.1:3001:3001'
+        assert '--cap-add' not in args and '--privileged' not in args
+        assert chown.call_args_list[0].args[0][4] == '1000:1000'
+        docker.remove.assert_called_once()
+    if mode == 'success':
+        native.assert_called_once()
+    else:
+        native.assert_not_called()
+        configure.assert_not_called()
+        report = json.loads((out / 'summary.json').read_text())
+        assert report['status'] == 'BLOCKED'
+        assert report['pilot_only'] is True
+        assert report['production_ready'] is False
+        if mode == 'admin-failure':
+            assert report['failure_reason'] == 'bootstrap-not-ready'
+            assert report['container_state'] == {'Running': False, 'OOMKilled': False, 'ExitCode': 1}
+        else:
+            assert report['failure_reason'] == 'sidecar-bootstrap-user'
+    logs = capsys.readouterr()
+    assert RAW not in logs.out + logs.err
+    assert 'gsk_' not in logs.out + logs.err
+
+
+def test_sidecar_diagnostic_never_echoes_exception():
+    assert sidecar.failure_reason(ValueError('secret-key-value')) == 'validation-failed'
+    assert sidecar.failure_reason(ValueError('bootstrap-admin-token')) == 'bootstrap-admin-token'
+    assert sidecar.failure_reason(OSError('secret-key-value')) == 'os-error'

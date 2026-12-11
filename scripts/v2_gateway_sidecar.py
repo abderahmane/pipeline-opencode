@@ -30,6 +30,53 @@ IMAGES = {'freellmapi': 'ghcr.io/tashfeenahmed/freellmapi',
           'omniroute': 'cheaperinference/omniroute'}
 DATA_DIR = {'freellmapi': '/app/server/data', 'omniroute': '/app/data'}
 MAX_STATE = 16 * 1024 * 1024
+# Only fixed, reviewed error identifiers can enter public diagnostics.
+BOOTSTRAP_REASONS = frozenset({
+    'bootstrap-not-ready', 'bootstrap-admin-http', 'bootstrap-admin-size',
+    'bootstrap-admin-transport', 'bootstrap-admin-token', 'bootstrap-admin-path',
+    'bootstrap-duplicate-json-key', 'bootstrap-key-list', 'bootstrap-key-schema',
+    'bootstrap-unexpected-provider', 'bootstrap-route-readback',
+    'bootstrap-guardrails-readback', 'bootstrap-unified-key',
+    'sidecar-image-user', 'sidecar-port-or-identity', 'sidecar-bootstrap-user',
+    'sidecar-not-ready-or-model-unlisted', 'sidecar-image-identity',
+})
+
+
+def failure_reason(exc: Exception) -> str:
+    if type(exc) is ValueError and len(exc.args) == 1:
+        reason = exc.args[0]
+        if isinstance(reason, str) and reason in BOOTSTRAP_REASONS:
+            return reason
+    if isinstance(exc, json.JSONDecodeError):
+        return 'invalid-json'
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return 'subprocess-timeout'
+    if isinstance(exc, subprocess.SubprocessError):
+        return 'subprocess-failed'
+    if isinstance(exc, OSError):
+        return 'os-error'
+    if isinstance(exc, ValueError):
+        return 'validation-failed'
+    if isinstance(exc, KeyError):
+        return 'missing-field'
+    return 'runtime-error'
+
+
+def container_state(docker: Docker, name: str) -> dict[str, bool | int]:
+    # Inspect may contain credentials in Config.Env; never serialize it.
+    try:
+        state = docker.inspect('inspect', name).get('State', {})
+        result: dict[str, bool | int] = {}
+        for field in ('Running', 'OOMKilled'):
+            value = state.get(field)
+            if isinstance(value, bool):
+                result[field] = value
+        code = state.get('ExitCode')
+        if type(code) is int and 0 <= code <= 255:
+            result['ExitCode'] = code
+        return result
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return {}
 
 
 def validate_image(gateway: str, image: str) -> str:
@@ -98,6 +145,7 @@ def main() -> int:
     os.umask(0o077)
     name = 'v2-external-upstream-' + secrets.token_hex(8)
     stage = 'configuration'
+    observed: dict[str, bool | int] = {}
     if args.out.resolve() != args.out or args.out.exists():
         parser.error('fresh absolute output directory required')
     try:
@@ -118,15 +166,20 @@ def main() -> int:
         expected = image.split('@', 1)[1]
         if not any(ref.endswith('@' + expected) for ref in info.get('RepoDigests', [])):
             raise ValueError('sidecar-image-identity')
-        # Resolve the actual image user without secrets or network. Do not add
-        # capabilities to make an incompatible image start.
+        # Reviewed FreeLLMAPI image declares USER root; its entrypoint then
+        # chowns and setprivs to node. Neither can work under cap-drop ALL.
+        # Start the documented unprivileged user directly, with matching volume
+        # ownership. Scope this override to the pinned bootstrap image.
+        user_args = ('--user', 'node') if bootstrap else ()
         ids = []
         for flag in ('-u', '-g'):
             value = docker.command('run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
-                                   '--cap-drop', 'ALL', '--entrypoint', 'id', image, flag, timeout=20).decode().strip()
+                                   '--cap-drop', 'ALL', *user_args, '--entrypoint', 'id', image, flag, timeout=20).decode().strip()
             if not re.fullmatch(r'[0-9]{1,8}', value):
                 raise ValueError('sidecar-image-user')
             ids.append(value)
+        if bootstrap and ids != ['1000', '1000']:
+            raise ValueError('sidecar-bootstrap-user')
         with tempfile.TemporaryDirectory(prefix='v2-gateway-state-') as temp:
             root = Path(temp)
             cfg, data = root / 'service.env', root / 'data'
@@ -140,7 +193,7 @@ def main() -> int:
             try:
                 stage = 'startup'
                 docker.command('run', '-d', '--name', name, '--pull', 'never', '--cap-drop', 'ALL',
-                               '--security-opt', 'no-new-privileges:true', '--log-driver', 'none',
+                               '--security-opt', 'no-new-privileges:true', '--log-driver', 'none', *user_args,
                                '--pids-limit', '256', '--memory', '3g', '--memory-swap', '3g',
                                '--publish', f'127.0.0.1:{route.port}:{route.port}', '--env-file', str(cfg),
                                '--env', f'PORT={route.port}', '--mount', f'type=bind,src={data},dst={DATA_DIR[args.gateway]}',
@@ -151,6 +204,8 @@ def main() -> int:
                         or ports != {f'{route.port}/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(route.port)}]}):
                     raise ValueError('sidecar-port-or-identity')
                 if bootstrap:
+                    if container.get('Config', {}).get('User') != 'node':
+                        raise ValueError('sidecar-bootstrap-user')
                     stage = 'bootstrap-admin'
                     admin = Admin(route.port)
                     admin.login(password)
@@ -173,19 +228,27 @@ def main() -> int:
                 result = run(route, key, args.out, confirmed=True)
                 print(json.dumps(result, sort_keys=True))
                 return 0 if result['status'] == 'SYNTHETIC_NATIVE_PASS' else 2
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+                if bootstrap:
+                    observed = container_state(docker, name)
+                raise
             finally:
                 if docker.result('inspect', name, timeout=10)[0] == 0:
                     docker.remove(name)
                 subprocess.run(['sudo', 'chown', '-hR', '--', f'{os.getuid()}:{os.getgid()}', str(data)], env=host_env(),
                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, binascii.Error, tarfile.TarError):
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, binascii.Error, tarfile.TarError) as exc:
         if not args.out.exists():
             args.out.mkdir(mode=0o700)
-            durable(args.out / 'summary.json', json.dumps({
+            report = {
                 'schema': 'v2-external-native-pilot/1', 'gateway': args.gateway, 'status': 'BLOCKED',
                 'failed_stage': stage, 'synthetic': True, 'pilot_only': True, 'production_ready': False,
                 'free_proven': False, 'live_admission': False, 'published': False,
-            }, sort_keys=True).encode())
+                'failure_reason': failure_reason(exc), 'container_state': observed,
+            }
+            encoded = json.dumps(report, sort_keys=True)
+            durable(args.out / 'summary.json', encoded.encode())
+            print(encoded)
         print('external-sidecar-refused', file=sys.stderr)
         return 2
 
