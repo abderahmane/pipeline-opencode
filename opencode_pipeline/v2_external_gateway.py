@@ -266,10 +266,10 @@ def _perform_probe(route: Route, key: str, report: dict[str, Any], *, tools: boo
         usage = data.get('usage')
         if not isinstance(usage, dict):
             raise ValueError('gateway-usage-missing')
-        counts = [usage.get(k) for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')]
-        if any(type(n) is not int or n < 0 for n in counts):
+        prompt, completion, total = (usage.get(k) for k in ('prompt_tokens', 'completion_tokens', 'total_tokens'))
+        if (type(prompt) is not int or type(completion) is not int or type(total) is not int
+                or min(prompt, completion, total) < 0):
             raise ValueError('gateway-usage-invalid')
-        prompt, completion, total = counts
         if total != prompt + completion or completion > MAX_OUTPUT or total > RESERVATION:
             raise ValueError('gateway-usage-bound')
         report['usage'] = dict(prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)

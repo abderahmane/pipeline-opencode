@@ -702,8 +702,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
     review = review_options(env, model)
-    from opencode_pipeline.v2_native_provider import ROUTES
     from opencode_pipeline.v2_external_gateway import external_model
+    from opencode_pipeline.v2_native_provider import ROUTES
     chosen_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str)),
                      *review['agent_models'].values()]
     require(not any(external_model(chosen) for chosen in chosen_models), 'external-gateway-not-qualified')

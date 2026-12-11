@@ -8,7 +8,14 @@ import os
 import sys
 from pathlib import Path
 
-from opencode_pipeline.v2_external_gateway import GATEWAYS, PORTS, ProbeQuota, Route, catalog, probe
+from opencode_pipeline.v2_external_gateway import (
+    GATEWAYS,
+    PORTS,
+    ProbeQuota,
+    Route,
+    catalog,
+    probe,
+)
 
 
 def main() -> int:

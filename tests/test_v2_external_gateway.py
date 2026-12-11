@@ -98,6 +98,10 @@ def test_fallback_or_missing_identity_refused(route, tmp_path, headers):
 
 @pytest.mark.parametrize('changes', [{'model': 'other'}, {'usage': None},
     {'usage': {'prompt_tokens': 1, 'completion_tokens': True, 'total_tokens': 2}},
+    {'usage': {'prompt_tokens': 1, 'completion_tokens': None, 'total_tokens': 2}},
+    {'usage': {'prompt_tokens': 1, 'completion_tokens': 1}},
+    {'usage': {'prompt_tokens': 1.0, 'completion_tokens': 1, 'total_tokens': 2}},
+    {'usage': {'prompt_tokens': -1, 'completion_tokens': 2, 'total_tokens': 1}},
     {'usage': {'prompt_tokens': 1, 'completion_tokens': 257, 'total_tokens': 258}},
     {'usage': {'prompt_tokens': 2048, 'completion_tokens': 1, 'total_tokens': 2049}},
     {'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 9}},
