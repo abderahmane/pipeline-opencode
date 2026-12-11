@@ -42,7 +42,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
         streaming = outbound.pop('stream', False)
         outbound.pop('stream_options', None)
         outbound.pop('max_completion_tokens', None)
-        outbound.update(stream=False, max_tokens=NATIVE_OUTPUT)
+        outbound.update(model=route.wire_model, stream=False, max_tokens=NATIVE_OUTPUT)
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:

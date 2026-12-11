@@ -52,6 +52,7 @@ class Route:
     model: str
     request_model: str
     port: int
+    qualified_dispatch: bool = False
 
     def __post_init__(self) -> None:
         if self.gateway not in GATEWAYS or not PROVIDER.fullmatch(self.provider):
@@ -64,6 +65,16 @@ class Route:
             raise ValueError('gateway-model-pin')
         if type(self.port) is not int or not 1024 <= self.port <= 65535:
             raise ValueError('gateway-port')
+        if type(self.qualified_dispatch) is not bool or (self.qualified_dispatch and (
+            self.gateway, self.provider, self.model, self.request_model, self.port
+        ) != ('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001)):
+            raise ValueError('gateway-qualified-dispatch')
+
+    @property
+    def wire_model(self) -> str:
+        # Only the reviewed ephemeral bootstrap sets this flag after exact
+        # administrative route readback. Native OpenCode keeps its own ID.
+        return self.provider + ':' + self.model if self.qualified_dispatch else self.request_model
 
     @property
     def identity(self) -> str:
@@ -78,7 +89,7 @@ class Route:
     def body(self, *, tools: bool) -> dict[str, Any]:
         # Fixed, public canary only. No arbitrary caller prompt or code.
         body: dict[str, Any] = {
-            'model': self.request_model, 'stream': False, 'max_tokens': MAX_OUTPUT,
+            'model': self.wire_model, 'stream': False, 'max_tokens': MAX_OUTPUT,
             'messages': [{'role': 'user', 'content': 'Reply exactly: GATEWAY_OK'}],
         }
         if tools:
@@ -217,7 +228,19 @@ def catalog(route: Route, key: str, *, transport: Transport = request) -> dict[s
     data = parse_json(reply.raw)
     if not isinstance(data, dict) or not isinstance(data.get('data'), list):
         raise ValueError('gateway-catalog')
-    matches = [row for row in data['data'] if isinstance(row, dict) and row.get('id') == route.request_model]
+    if route.qualified_dispatch:
+        # The pinned FreeLLMAPI catalog advertises group slugs, not literal
+        # platform:model IDs. The admin already proved the sole eligible key
+        # and exact model row. Require one ready real group, never select its
+        # slug for inference. Virtual entries omit execution_status.
+        ready = [row for row in data['data'] if isinstance(row, dict) and row.get('execution_status') == 'ready']
+        matches = [row for row in ready if row.get('available') is True
+                   and row.get('owned_by') == 'freellmapi' and isinstance(row.get('id'), str)
+                   and _exact_id(row['id'])] if len(ready) == 1 else []
+        if matches and sum(isinstance(row, dict) and row.get('id') == matches[0]['id'] for row in data['data']) != 1:
+            matches = []
+    else:
+        matches = [row for row in data['data'] if isinstance(row, dict) and row.get('id') == route.request_model]
     return {'status': 'LISTED' if len(matches) == 1 else 'NOT_UNIQUE', 'gateway': route.gateway,
             'requested_model': route.request_model, 'inference_calls': 0, 'free_proven': False}
 

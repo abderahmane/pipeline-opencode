@@ -18,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from opencode_pipeline.v2_docker import Docker, host_env
@@ -36,7 +37,8 @@ BOOTSTRAP_REASONS = frozenset({
     'bootstrap-admin-transport', 'bootstrap-admin-token', 'bootstrap-admin-path',
     'bootstrap-duplicate-json-key', 'bootstrap-key-list', 'bootstrap-key-schema',
     'bootstrap-unexpected-provider', 'bootstrap-route-readback',
-    'bootstrap-guardrails-readback', 'bootstrap-unified-key',
+    'bootstrap-guardrails-readback', 'bootstrap-unify-readback', 'bootstrap-model-readback',
+    'bootstrap-unified-key',
     'sidecar-image-user', 'sidecar-port-or-identity', 'sidecar-bootstrap-user',
     'sidecar-not-ready-or-model-unlisted', 'sidecar-image-identity',
 })
@@ -211,6 +213,7 @@ def main() -> int:
                     admin.login(password)
                     stage = 'bootstrap-route'
                     key = configure(admin)
+                    route = replace(route, qualified_dispatch=True)
                     del admin, password
                 # Readiness probes query the model catalog only, not inference.
                 stage = 'catalog'

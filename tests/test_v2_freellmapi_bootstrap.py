@@ -48,7 +48,7 @@ def row(id=1, **kwargs):
     return {'id': id, 'platform': 'groq', 'enabled': True, 'keyless': False} | kwargs
 
 
-def admin_mock(initial, final, guards=None, unify=None, key=None):
+def admin_mock(initial, final, guards=None, unify=None, key=None, models=None):
     admin = Mock(spec=boot.Admin)
     def call(method, path, body=None):
         if path == '/api/keys':
@@ -58,7 +58,11 @@ def admin_mock(initial, final, guards=None, unify=None, key=None):
         if path == '/api/settings/guardrails':
             return boot.GUARDRAILS if guards is None else guards
         if path == '/api/settings/unify':
-            return {'enabled': False} if unify is None else unify
+            return {'enabled': True, 'overrides': boot.EMPTY_OVERRIDES} if unify is None else unify
+        if path == '/api/models':
+            return [{'platform': 'groq', 'modelId': boot.MODEL, 'enabled': True,
+                     'supportsTools': True, 'hasProvider': True, 'keyCount': 1,
+                     'keyId': None}] if models is None else models
         if path == '/api/settings/api-key':
             return {'apiKey': 'freellmapi-' + 'c' * 48 if key is None else key}
         raise AssertionError(path)
@@ -86,7 +90,7 @@ def test_refuses_bad_route(initial, final):
     assert not any(c.args[1] == '/api/settings/api-key' for c in admin.call.call_args_list)
 
 
-@pytest.mark.parametrize('options', [{'guards': {}}, {'unify': {'enabled': True}}, {'key': 'gsk_invalid'}])
+@pytest.mark.parametrize('options', [{'guards': {}}, {'unify': {'enabled': False, 'overrides': boot.EMPTY_OVERRIDES}}, {'key': 'gsk_invalid'}])
 def test_bad_guardrail_or_key(options):
     with pytest.raises(ValueError):
         boot.configure(admin_mock([row()], [row(**boot.CAPS)], **options))
@@ -173,6 +177,7 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
         docker.remove.assert_called_once()
     if mode == 'success':
         native.assert_called_once()
+        assert native.call_args.args[0].wire_model == 'groq:openai/gpt-oss-20b'
     else:
         native.assert_not_called()
         configure.assert_not_called()
@@ -194,3 +199,33 @@ def test_sidecar_diagnostic_never_echoes_exception():
     assert sidecar.failure_reason(ValueError('secret-key-value')) == 'validation-failed'
     assert sidecar.failure_reason(ValueError('bootstrap-admin-token')) == 'bootstrap-admin-token'
     assert sidecar.failure_reason(OSError('secret-key-value')) == 'os-error'
+
+
+@pytest.mark.parametrize('guards', [{'requestMaxTokensBudget': 32768, 'maxConsecutiveUpstreamFails': True},
+    {'requestMaxTokensBudget': 32767, 'maxConsecutiveUpstreamFails': 1},
+    {'requestMaxTokensBudget': 32768, 'maxConsecutiveUpstreamFails': 0}])
+def test_guardrails_strict_readback(guards):
+    admin = admin_mock([row()], [row(**boot.CAPS)], guards=guards)
+    with pytest.raises(ValueError, match='bootstrap-guardrails-readback'):
+        boot.configure(admin)
+    assert not any(c.args[1] == '/api/settings/api-key' for c in admin.call.call_args_list)
+
+
+@pytest.mark.parametrize('unify', [{'enabled': False, 'overrides': boot.EMPTY_OVERRIDES},
+    {'enabled': True, 'overrides': {'merges': [{'into': 'other', 'keys': ['groq']}], 'splits': []}},
+    {'enabled': True}])
+def test_unify_exact_pinned_contract(unify):
+    admin = admin_mock([row()], [row(**boot.CAPS)], unify=unify)
+    with pytest.raises(ValueError, match='bootstrap-unify-readback'):
+        boot.configure(admin)
+
+
+@pytest.mark.parametrize('change', [{'platform': 'other'}, {'modelId': 'other'}, {'enabled': False},
+    {'supportsTools': False}, {'keyCount': 2}, {'keyId': 2}, {'hasProvider': False}])
+def test_exact_admin_model_required(change):
+    model = {'platform': 'groq', 'modelId': boot.MODEL, 'enabled': True, 'supportsTools': True,
+             'hasProvider': True, 'keyCount': 1, 'keyId': None} | change
+    admin = admin_mock([row()], [row(**boot.CAPS)], models=[model])
+    with pytest.raises(ValueError, match='bootstrap-model-readback'):
+        boot.configure(admin)
+    assert not any(c.args[1] == '/api/settings/api-key' for c in admin.call.call_args_list)

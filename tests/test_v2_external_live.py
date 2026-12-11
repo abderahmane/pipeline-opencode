@@ -238,3 +238,42 @@ def test_runtime_unknown_exception_is_redacted(route, tmp_path, monkeypatch):
     assert report['runtime_step'] == 'docker-context'
     assert report['runtime_reason'] == 'runtime-error-unclassified'
     assert 'test-secret' not in (tmp_path / 'out' / 'summary.json').read_text()
+
+
+def test_qualified_freellmapi_catalog_and_wire(tmp_path):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001,
+                       qualified_dispatch=True)
+    rows = [{'id': 'auto', 'available': True},
+            {'id': 'gpt-oss-20b', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'},
+            {'id': 'other', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'exhausted'}]
+    send = Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': rows}).encode()), reply(route)])
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True, send=send)
+    result, close = post({'model': route.request_model, 'messages': [], 'stream': False}, 'private-key', 20)
+    close()
+    assert send.call_args.args[2]['model'] == 'groq:openai/gpt-oss-20b'
+    assert json.loads(result.raw)['model'] == route.request_model
+
+
+@pytest.mark.parametrize('rows', [[], [{'id': 'auto', 'available': True}],
+    [{'id': 'auto', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'}],
+    [{'id': 'gpt-oss-20b', 'owned_by': 'freellmapi', 'available': False, 'execution_status': 'ready'}],
+    [{'id': 'one', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'},
+     {'id': 'two', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'}],
+    [{'id': 'one', 'owned_by': 'freellmapi', 'available': True, 'execution_status': 'ready'}, {'id': 'one'}]])
+def test_qualified_catalog_fail_closed(rows, tmp_path):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001,
+                       qualified_dispatch=True)
+    send = Mock(return_value=gate.Reply(200, {}, json.dumps({'data': rows}).encode()))
+    quota = gate.ProbeQuota(tmp_path / 'private')
+    post = live.native_transport(route, quota, confirmed=True, send=send)
+    with pytest.raises(ValueError, match='external-live-catalog'):
+        post({'model': route.request_model}, 'private-key', 20)
+    assert send.call_count == 1
+    assert quota.summary(route)['attempts'] == 0
+
+
+def test_qualified_dispatch_refuses_other_provider_or_model():
+    with pytest.raises(ValueError, match='gateway-qualified-dispatch'):
+        gate.Route('freellmapi', 'groq', 'model', 'model', 3001, qualified_dispatch=True)
+    with pytest.raises(ValueError, match='gateway-qualified-dispatch'):
+        gate.Route('omniroute', 'groq', 'model', 'groq/model', 20128, qualified_dispatch=True)

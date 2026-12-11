@@ -16,6 +16,7 @@ MODEL = 'openai/gpt-oss-20b'
 EMAIL = 'pilot@example.invalid'
 GUARDRAILS = {'requestMaxTokensBudget': 32768, 'maxConsecutiveUpstreamFails': 1}
 CAPS = {'modelScope': [MODEL], 'monthlyRequestCap': 6, 'monthlyTokenCap': 196608}
+EMPTY_OVERRIDES: dict[str, list[Any]] = {'merges': [], 'splits': []}
 
 
 def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -139,7 +140,6 @@ def configure(admin: Admin) -> str:
         if row['keyless'] and row['enabled']:
             admin.call('PATCH', '/api/keys/' + str(row['id']), {'enabled': False})
     admin.call('PATCH', '/api/keys/' + str(chosen), CAPS)
-    admin.call('PUT', '/api/settings/unify', {'enabled': False})
     admin.call('PUT', '/api/settings/guardrails', GUARDRAILS)
     active = [row for row in rows(admin) if row['enabled']]
     if (len(active) != 1 or active[0]['id'] != chosen or active[0]['platform'] != 'groq'
@@ -147,8 +147,24 @@ def configure(admin: Admin) -> str:
         raise ValueError('bootstrap-route-readback')
     guards = admin.call('GET', '/api/settings/guardrails')
     unify = admin.call('GET', '/api/settings/unify')
-    if guards != GUARDRAILS or not isinstance(unify, dict) or unify.get('enabled') is not False:
+    if (not isinstance(guards, dict) or set(guards) != set(GUARDRAILS)
+            or any(type(guards[k]) is not int or guards[k] != v for k, v in GUARDRAILS.items())):
         raise ValueError('bootstrap-guardrails-readback')
+    # Pinned upstream 3251ddd: isUnifyEnabled() always returns true, even
+    # after PUT enabled=false. The provider-qualified request ID bypasses
+    # group expansion; a single scoped key and empty overrides are mandatory.
+    if (not isinstance(unify, dict) or unify.get('enabled') is not True
+            or unify.get('overrides') != EMPTY_OVERRIDES):
+        raise ValueError('bootstrap-unify-readback')
+    models = admin.call('GET', '/api/models')
+    if not isinstance(models, list) or any(not isinstance(row, dict) for row in models):
+        raise ValueError('bootstrap-model-readback')
+    target = [row for row in models if row.get('platform') == 'groq' and row.get('modelId') == MODEL]
+    if (len(target) != 1 or target[0].get('enabled') is not True
+            or target[0].get('supportsTools') is not True or target[0].get('hasProvider') is not True
+            or type(target[0].get('keyCount')) is not int or target[0]['keyCount'] != 1
+            or target[0].get('keyId') not in (None, chosen)):
+        raise ValueError('bootstrap-model-readback')
     data = admin.call('GET', '/api/settings/api-key')
     key = data.get('apiKey') if isinstance(data, dict) else None
     if not isinstance(key, str) or not re.fullmatch(r'freellmapi-[A-Za-z0-9_-]{16,256}', key):
