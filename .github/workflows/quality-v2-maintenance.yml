@@ -72,7 +72,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py
+          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py
           --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
@@ -164,12 +164,34 @@ jobs:
           path: ${{ runner.temp }}/gateway-ecc/summary.json
           retention-days: 7
           if-no-files-found: warn
+  gateway-native-cycle-fixture:
+    if: github.ref_name == 'opencode-v2-freellmapi'
+    needs: [static-quality, gateway-regression, gateway-native-ecc-fixture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Staged native ECC cycle with scripted child edits and controller assertions
+        run: python -m scripts.v2_external_cycle --out "$RUNNER_TEMP/gateway-cycle"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gateway-native-cycle-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway-cycle/summary.json
+          retention-days: 7
+          if-no-files-found: warn
   gateway-native-live:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
       && ((inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute'))
       || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))
-    needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture]
+    needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     concurrency:

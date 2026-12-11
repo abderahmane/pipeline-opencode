@@ -42,11 +42,19 @@ FIXTURE_CALLS = 12
 
 
 class DelegationTransport:
-    def __init__(self, case: str, nonce: str, outside: str, directory: Path):
+    def __init__(self, case: str, nonce: str, outside: str, directory: Path, *, cycle_stage: str | None = None):
         if case not in CASES:
             raise ValueError('external-delegation-case')
         self.phase, self.child = CASES[case]
         self.fixture = NativeFixture(case, nonce, outside)
+        if cycle_stage is not None:
+            from scripts.v2_external_cycle import case_for, contents
+
+            if case != case_for(cycle_stage):
+                raise ValueError('external-cycle-case')
+            before, after = contents(cycle_stage)
+            self.fixture.before = before.rstrip('\n')
+            self.fixture.after = after.rstrip('\n')
         self.quota = ProbeQuota(directory)
         self.routes = {role: Route('freellmapi', 'fixture-' + role, 'fixture-model-' + role,
                                   'fixture-model-' + role, PORTS['freellmapi'])
@@ -121,10 +129,11 @@ class DelegationTransport:
 class ExternalFixtureGateway:
     """Same private gateway interface as GatewayRun, using the external adapter."""
     def __init__(self, docker: Docker, helper: str, rid: str, token: str, nonce: str, seccomp: Path,
-                 directory: Path, *, probe: str, phase: str, outside: str):
+                 directory: Path, *, probe: str, phase: str, outside: str, cycle_stage: str | None = None):
         if probe not in CASES or CASES[probe][0] != phase:
             raise ValueError('external-delegation-case')
-        self.transport = DelegationTransport(probe, nonce, outside, directory / 'external-quota')
+        self.transport = DelegationTransport(probe, nonce, outside, directory / 'external-quota',
+                                             cycle_stage=cycle_stage)
         self.budget = Budget(directory / 'external-budget.db', rid, Limits(FIXTURE_CALLS, 240, 1))
         self.ledger = Ledger(directory / 'external-ledger.db', rid, phase)
         routes = self.transport.routes

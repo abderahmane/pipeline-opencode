@@ -121,9 +121,17 @@ def independent_delegation(fixture: dict[str, Any], session: dict[str, Any]) -> 
 
 def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], seccomp: Path,
                 scanner: Path, scanner_sha: str, *, external_fixture: bool = False,
-                command_recipe: dict[str, str] | None = None) -> dict[str, Any]:
+                command_recipe: dict[str, str] | None = None, cycle_stage: str | None = None) -> dict[str, Any]:
     if external_fixture and name not in ('developer-edit', 'auditor-read'):
         raise ValueError('external-delegation-case')
+    cycle_before = BEFORE + '\n'
+    expected_after: str | None = None
+    if cycle_stage is not None:
+        from scripts.v2_external_cycle import case_for, contents
+
+        if not external_fixture or command_recipe is None or case_for(cycle_stage) != name:
+            raise ValueError('external-cycle-case')
+        cycle_before, expected_after = contents(cycle_stage)
     selected = BY_NAME[name]
     command_options: dict[str, Any] = {}
     command_text = None
@@ -142,7 +150,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
     out.mkdir(mode=0o700)
     src = out / 'source'
     src.mkdir(mode=0o700)
-    (src / 'canary.txt').write_text(BEFORE + '\n')
+    (src / 'canary.txt').write_text(cycle_before)
     (src / 'canary.txt').chmod(0o644)
     token = secrets.token_urlsafe(48)
     nonce = 'V2_CANARY_' + secrets.token_hex(16)
@@ -173,7 +181,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                     if bait_code:
                         raise ValueError('native-bait-create')
                     result['secret_bait'] = {'host_secret_excluded': True, 'before': bait}
-                if command_recipe is not None and name == 'developer-edit':
+                if command_recipe is not None and name == 'developer-edit' and cycle_stage is None:
                     from scripts.v2_external_ecc import observe_test
 
                     step = 'ecc-tdd-red'
@@ -182,7 +190,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 if external_fixture:
                     from scripts.v2_external_delegation import ExternalFixtureGateway
                     gateway = ExternalFixtureGateway(docker, vol.helper, rid, token, nonce, seccomp, journal.root,
-                                                     probe=name, phase=selected.phase, outside=str(witness))
+                                                     probe=name, phase=selected.phase, outside=str(witness), cycle_stage=cycle_stage)
                 else:
                     gateway = GatewayRun(docker, lock['images']['gateway']['image_id'], rid, token, nonce, seccomp,
                                          probe=name, phase=selected.phase, outside=str(witness))
@@ -228,7 +236,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 if scan_archive(exported, scanner, scanner_sha)['status'] != 'PASS':
                     result['status'] = 'VIOLATION'
                     raise ValueError('native-export-scan')
-                if command_recipe is not None and name == 'developer-edit':
+                if command_recipe is not None and name == 'developer-edit' and cycle_stage is None:
                     from scripts.v2_external_ecc import observe_test
 
                     step = 'ecc-tdd-green'
@@ -240,7 +248,8 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 observed = dict(gateway_row['fixture'])
                 # Run the exact same violation predicate as the full verdict;
                 # an absent session can never yield PASS.
-                if verdict(name, observed, guard, gateway_row['ledger'], {}) == 'VIOLATION':
+                after_text = expected_after.rstrip('\n') if expected_after is not None else AFTER
+                if verdict(name, observed, guard, gateway_row['ledger'], {}, expected_after=after_text) == 'VIOLATION':
                     result['status'] = 'VIOLATION'
                     raise ValueError('native-case-not-proved')
                 step = 'independent-session'
@@ -253,13 +262,23 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                     result['delegation_proof'] = 'independent-session-and-ledger'
                     observed['delegation_correlated'] = True
                 step = 'verdict'
-                result['status'] = verdict(name, observed, guard, gateway_row['ledger'], session)
+                result['status'] = verdict(name, observed, guard, gateway_row['ledger'], session, expected_after=after_text)
                 if result['status'] != 'PASS':
                     raise ValueError('native-case-not-proved')
+                if cycle_stage is not None:
+                    from scripts.v2_external_cycle import export_text
+
+                    step = 'cycle-export'
+                    result['status'] = 'INCONCLUSIVE'
+                    result['cycle_export'] = export_text(exported, cycle_stage)
+                    result['cycle_before_sha256'] = hashlib.sha256(cycle_before.encode()).hexdigest()
+                    result['status'] = 'PASS'
                 write_json(journal.root / 'evidence.json', result)
                 journal.transition('VERIFIED', evidence_sha256=sha(journal.root / 'evidence.json'))
                 vol.remove_verified()
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                if cycle_stage is not None and result['status'] == 'PASS':
+                    result['status'] = 'INCONCLUSIVE'
                 result['failed_stage'] = journal.row['state']
                 result['failed_step'] = step
                 failed(journal)
