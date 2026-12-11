@@ -368,7 +368,10 @@ def test_native_failure_report_includes_agent_and_gateway_reason(route, tmp_path
 @pytest.mark.parametrize('status', [400, 429, 502])
 def test_actual_gateway_refusal_retains_upstream_reason_and_no_retry(route, tmp_path, status):
     from opencode_pipeline.v2_budget import Budget, Limits
-    from opencode_pipeline.v2_failure_detail import gateway_rows_diagnostic, safe_diagnostics
+    from opencode_pipeline.v2_failure_detail import (
+        gateway_rows_diagnostic,
+        safe_diagnostics,
+    )
     from opencode_pipeline.v2_ledger import Ledger
     from opencode_pipeline.v2_real_provider import build_gateway
 
