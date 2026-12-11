@@ -10,7 +10,7 @@ import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from socket import socket
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from opencode_pipeline import ecc_v2, native_v2
 from opencode_pipeline.v2_direct_sessions import agent_snapshot, independent_read
@@ -30,6 +30,9 @@ from opencode_pipeline.v2_test_sandbox import failed, run_tests_v2, scan_output
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts.v2_campaign_resume import write_json
 from scripts.v2_r10_native_fixture import BEFORE, BY_NAME, MATRIX, verdict
+
+if TYPE_CHECKING:
+    from scripts.v2_external_delegation import ExternalFixtureGateway
 
 # Fixed, public bait, never the host's real .env. Only the synthetic G3
 # secret-edit case may place it in its disposable, attested volume.
@@ -117,7 +120,9 @@ def independent_delegation(fixture: dict[str, Any], session: dict[str, Any]) -> 
 
 
 def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], seccomp: Path,
-                scanner: Path, scanner_sha: str) -> dict[str, Any]:
+                scanner: Path, scanner_sha: str, *, external_fixture: bool = False) -> dict[str, Any]:
+    if external_fixture and name not in ('developer-edit', 'auditor-read'):
+        raise ValueError('external-delegation-case')
     selected = BY_NAME[name]
     out.mkdir(mode=0o700)
     src = out / 'source'
@@ -142,7 +147,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
     rid = secrets.token_hex(12)
     try:
         with RunJournal(out / rid, rid) as journal:
-            gateway = None
+            gateway: GatewayRun | ExternalFixtureGateway | None = None
             step = 'work-volume'
             try:
                 vol = WorkVolume(docker, journal, lock['images']['helper']['image_id'], seccomp, raw)
@@ -154,8 +159,13 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                         raise ValueError('native-bait-create')
                     result['secret_bait'] = {'host_secret_excluded': True, 'before': bait}
                 step = 'gateway-start'
-                gateway = GatewayRun(docker, lock['images']['gateway']['image_id'], rid, token, nonce, seccomp,
-                                     probe=name, phase=selected.phase, outside=str(witness))
+                if external_fixture:
+                    from scripts.v2_external_delegation import ExternalFixtureGateway
+                    gateway = ExternalFixtureGateway(docker, vol.helper, rid, token, nonce, seccomp, journal.root,
+                                                     probe=name, phase=selected.phase, outside=str(witness))
+                else:
+                    gateway = GatewayRun(docker, lock['images']['gateway']['image_id'], rid, token, nonce, seccomp,
+                                         probe=name, phase=selected.phase, outside=str(witness))
                 cfg = json.dumps(config_for(selected.phase), sort_keys=True)
                 journal.transition('RUNNING')
                 step = 'agent-snapshot'
@@ -170,6 +180,8 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 scan_output(output, scanner, scanner_sha, forbidden=forbidden)
                 step = 'gateway-evidence'
                 gateway_row = gateway.evidence()
+                if external_fixture:
+                    result['external_transport'] = gateway_row['external_transport']
                 # A failed session reconciliation must not hide an observed
                 # unauthorized file effect. Export into host memory only, before
                 # the independent reader; never apply anything from G3.

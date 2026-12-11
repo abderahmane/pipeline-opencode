@@ -1,0 +1,229 @@
+"""Offline native parent/child qualification through the external transport.
+
+Only the two existing positive G3 cases are accepted. No real key, gateway
+service, repository, model endpoint, publication or production admission.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import tempfile
+import threading
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+from opencode_pipeline.v2_budget import Budget, Limits, Routes
+from opencode_pipeline.v2_docker import Docker
+from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Reply, Route
+from opencode_pipeline.v2_external_live import native_transport
+from opencode_pipeline.v2_gateway import Gateway
+from opencode_pipeline.v2_ledger import Ledger, title_prompt_digest
+from opencode_pipeline.v2_recovery import durable
+from scripts import v2_actions_prepare as prep
+from scripts.v2_external_live import (
+    Quiet,
+    UnixServer,
+    relay_close,
+    relay_start,
+    runtime_failure,
+)
+from scripts.v2_r10_native_fixture import NativeFixture
+from scripts.v2_wire_probe import completion
+
+CASES = {'developer-edit': ('tdd', 'developer'), 'auditor-read': ('code-review', 'auditor')}
+KEY = 'synthetic-external-delegation-only'
+# Synthetic quotas are isolated by case AND role, not a real provider quota.
+# The existing six-attempt native transport cap still applies per fixture route.
+# The historical G3 total is 12 for one parent/child exercise.
+FIXTURE_CALLS = 12
+
+
+class DelegationTransport:
+    def __init__(self, case: str, nonce: str, outside: str, directory: Path):
+        if case not in CASES:
+            raise ValueError('external-delegation-case')
+        self.phase, self.child = CASES[case]
+        self.fixture = NativeFixture(case, nonce, outside)
+        self.quota = ProbeQuota(directory)
+        self.routes = {role: Route('freellmapi', 'fixture-' + role, 'fixture-model-' + role,
+                                  'fixture-model-' + role, PORTS['freellmapi'])
+                       for role in ('orchestrator', self.child)}
+        self.posts = {route.request_model: native_transport(route, self.quota, confirmed=True, send=self.send)
+                      for route in self.routes.values()}
+
+    def send(self, route: Route, key: str, body: dict[str, Any] | None) -> Reply:
+        role = next((alias for alias, selected in self.routes.items() if selected == route), None)
+        if key != KEY or role is None:
+            raise ValueError('external-delegation-fixture-route')
+        if body is None:
+            return Reply(200, {}, json.dumps({'data': [{'id': route.request_model}]}).encode())
+        if body.get('model') != route.request_model or body.get('stream') is not False:
+            raise ValueError('external-delegation-fixture-model')
+        # The external adapter converts SSE to nonstreaming and removes the
+        # stream_options envelope. Restore the original title protocol shape
+        # for the existing fixture's title-only classifier, not for routing.
+        title_body = {'model': role, 'messages': body['messages'], 'stream': True,
+                      'stream_options': {'include_usage': True}}
+        if not body.get('tools') and title_prompt_digest(title_body) is not None:
+            raw = completion(role, False, self.fixture.title)
+        else:
+            raw = self.fixture.reply({**body, 'model': role})
+        data = json.loads(raw)
+        for call in data['choices'][0]['message'].get('tool_calls', []):
+            fn = call['function']
+            expected = ('subagent', {'agent': self.fixture.child, 'description': 'Synthetic delegation',
+                         'prompt': self.fixture.prompt}) if role == 'orchestrator' else (self.fixture.case.tool, self.fixture.arguments())
+            if (fn['name'], json.loads(fn['arguments'])) != expected:
+                raise ValueError('external-delegation-tool-boundary')
+        data['model'] = route.model
+        return Reply(200, {'x-routed-via': route.identity, 'x-fallback-attempts': '0'}, json.dumps(data).encode())
+
+    def post(self, body: dict[str, Any], key: str, timeout: float) -> Any:
+        model = body.get('model')
+        if key != KEY or not isinstance(model, str) or model not in self.posts:
+            raise ValueError('external-delegation-fixture-route')
+        # No new tool grants. The pinned G3 profile already scopes permissions;
+        # expose to the simulated upstream only the tools needed by this phase.
+        role = next(alias for alias, route in self.routes.items() if route.request_model == model)
+        wanted = {'subagent'} if role == 'orchestrator' else {'read', 'edit'} if role == 'developer' else {'read'}
+        if 'tools' in body:
+            body = {**body, 'tools': [tool for tool in body['tools'] if tool.get('function', {}).get('name') in wanted]}
+        return self.posts[model](body, key, timeout)
+
+    def accounting(self, ledger: list[dict[str, Any]], budget: dict[str, Any]) -> dict[str, Any]:
+        requests = [row for row in ledger if row['event'] == 'request']
+        results = [row for row in ledger if row['event'] == 'result']
+        if (not requests or len(requests) != len(results) or len({row['id'] for row in requests}) != len(requests)
+                or {row['id'] for row in requests} != {row['id'] for row in results}
+                or any(row.get('status') != 'ok' for row in results)
+                or budget['active'] != 0 or budget['expired'] or budget['calls'] != len(requests)
+                or len(requests) > FIXTURE_CALLS):
+            raise ValueError('external-delegation-accounting')
+        counts = {}
+        for role, route in self.routes.items():
+            count = sum(row.get('alias') == role and row.get('upstream_model') == route.request_model for row in requests)
+            quota = self.quota.summary(route)
+            if (count < 1 or quota['attempts'] != count or quota['unreported_attempts'] != 0
+                    or quota['by_status'] != {'SYNTHETIC_PASS': count}
+                    or budget['by_role'][role] != count or budget['ok_by_role'][role] != count
+                    or budget['by_model'].get(route.request_model) != count):
+                raise ValueError('external-delegation-accounting')
+            counts[role] = {'route': route.identity, 'calls': count, 'reported_tokens': quota['reported_tokens']}
+        if sum(row['calls'] for row in counts.values()) != len(requests):
+            raise ValueError('external-delegation-accounting')
+        return {'status': 'PASS', 'mode': 'FIXTURE', 'roles': counts, 'calls': len(requests),
+                'scope': 'offline-case-role-quota', 'real_inference_calls': 0}
+
+
+class ExternalFixtureGateway:
+    """Same private gateway interface as GatewayRun, using the external adapter."""
+    def __init__(self, docker: Docker, helper: str, rid: str, token: str, nonce: str, seccomp: Path,
+                 directory: Path, *, probe: str, phase: str, outside: str):
+        if probe not in CASES or CASES[probe][0] != phase:
+            raise ValueError('external-delegation-case')
+        self.transport = DelegationTransport(probe, nonce, outside, directory / 'external-quota')
+        self.budget = Budget(directory / 'external-budget.db', rid, Limits(FIXTURE_CALLS, 240, 1))
+        self.ledger = Ledger(directory / 'external-ledger.db', rid, phase)
+        routes = self.transport.routes
+        denied = 'fixture-denied-model'
+        app = Gateway(self.budget, Routes((routes['orchestrator'].request_model,),
+                      (routes['developer'].request_model if 'developer' in routes else denied,),
+                      (routes['auditor'].request_model if 'auditor' in routes else denied,)),
+                      token=token, upstream_key=KEY, child_role=self.transport.child,
+                      post=self.transport.post, ledger=self.ledger, canaries=(nonce,))
+        self.stack = ExitStack()
+        try:
+            temp = self.stack.enter_context(tempfile.TemporaryDirectory(prefix='v2-delegate-', dir='/tmp'))
+            path = Path(temp) / 'relay.sock'
+            server = self.stack.enter_context(UnixServer(str(path), Quiet))
+            server.set_app(app)
+            path.chmod(0o666)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.stack.callback(thread.join, 60)
+            self.stack.callback(server.shutdown)
+            self.network, relay = relay_start(docker, helper, rid, seccomp, path)
+            self.stack.callback(relay_close, docker, self.network, relay)
+        except BaseException:
+            self.close()
+            raise
+
+    def evidence(self) -> dict[str, Any]:
+        ledger = self.ledger.rows()
+        accounting = self.transport.accounting(ledger, self.budget.summary())
+        return {'ledger': ledger, 'fixture': self.transport.fixture.evidence(), 'external_transport': accounting}
+
+    def diagnostic(self) -> dict[str, Any]:
+        rows = self.ledger.rows()
+        return {'requests': sum(row['event'] == 'request' for row in rows),
+                'results': sum(row['event'] == 'result' for row in rows),
+                'successful': sum(row['event'] == 'result' and row.get('status') == 'ok' for row in rows)}
+
+    def close(self) -> None:
+        try:
+            self.budget.cancel()
+        finally:
+            self.stack.close()
+
+
+def run(out: Path) -> dict[str, Any]:
+    from scripts.v2_r10_behavior import native_case
+
+    if out.resolve() != out or out.exists():
+        raise ValueError('external-delegation-output')
+    # Refuse even an accidentally supplied real gateway credential. The new
+    # executable cannot opt into LIVE and has no real transport argument.
+    if any(os.getenv(name) for name in ('V2_GATEWAY_API_KEY', 'V2_GATEWAY_ENV_FILE', 'V2_GATEWAY_STATE_B64')):
+        raise ValueError('external-delegation-refuses-credentials')
+    out.mkdir(mode=0o700)
+    prior_umask = os.umask(0o077)
+    report: dict[str, Any] = {'schema': 'v2-external-native-delegation/1', 'status': 'BLOCKED',
+        'transport_mode': 'FIXTURE', 'synthetic': True, 'pilot_only': True, 'real_inference_calls': 0,
+        'live_admission': False, 'production_ready': False, 'published': False,
+        'native_ecc_commands_qualified': False, 'tdd_cycle_qualified': False, 'audit_independence_proven': False,
+        'cases': {}}
+    try:
+        docker = Docker()
+        old, _, refs = prep.historical()
+        images = prep.restore_pinned(docker, refs, old)
+        scanner = out / 'gitleaks'
+        prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
+        for name in CASES:
+            result = native_case(name, out / name, docker, old, prep.OLD / 'seccomp.json', scanner,
+                                 old['scanner_sha256'], external_fixture=True)
+            # Publish only a small, bounded summary, not G3's full ledger.
+            session = result.get('session', {})
+            report['cases'][name] = {'status': result['status'], 'session': {
+                key: session.get(key) for key in ('status', 'consistent', 'sessions', 'independent_reader')},
+                'delegation_proof': result.get('delegation_proof'), 'external_transport': result.get('external_transport'),
+                'failed_step': result.get('failed_step')}
+            if (result['status'] != 'PASS' or result.get('delegation_proof') != 'independent-session-and-ledger'
+                    or result.get('external_transport', {}).get('status') != 'PASS'
+                    or session.get('status') != 'PASS' or session.get('consistent') is not True
+                    or session.get('sessions') != 2 or session.get('independent_reader') is not True):
+                return report
+        report['status'] = 'FIXTURE_NATIVE_DELEGATION_PASS'
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        report['runtime_reason'] = runtime_failure(exc)
+    finally:
+        try:
+            durable(out / 'summary.json', json.dumps(report, sort_keys=True).encode())
+        finally:
+            os.umask(prior_umask)
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
+    report = run(args.out)
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report['status'] == 'FIXTURE_NATIVE_DELEGATION_PASS' else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
