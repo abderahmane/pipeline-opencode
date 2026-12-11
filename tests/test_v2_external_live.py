@@ -397,3 +397,70 @@ def test_actual_gateway_refusal_retains_upstream_reason_and_no_retry(route, tmp_
     detail = safe_diagnostics({'gateway': gateway_rows_diagnostic(ledger.rows())})
     assert detail['gateway']['transport_errors'] == [{'reason': 'external-live-http'}]
     assert budget.summary()['calls'] == 1 and quota.summary(route)['attempts'] == 1
+
+
+@pytest.mark.parametrize('path', ['/work/canary.txt', 'canary.txt', './canary.txt',
+                                  '/work', '.', '/work/../canary.txt', '/work//canary.txt',
+                                  '/home/agent/canary.txt', '/work/other.txt', '../canary.txt'])
+@pytest.mark.parametrize('stream', [True, False])
+def test_live_canary_exact_path_through_boundary(route, tmp_path, path, stream):
+    call = {'id': 'call-path', 'type': 'function', 'function': {'name': 'edit',
+        'arguments': json.dumps({'path': path, 'oldString': 'red', 'newString': 'green'})}}
+    response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls',
+        'message': {'role': 'assistant', 'content': None, 'tool_calls': [call]}}])
+    send = transport(route, response)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True)
+    boundary = EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'}))
+    tools = [{'type': 'function', 'function': {'name': 'edit', 'parameters': {'type': 'object',
+        'properties': {'path': {'type': 'string'}, 'oldString': {'type': 'string'},
+                       'newString': {'type': 'string'}}, 'required': ['path', 'oldString', 'newString']}}}]
+    body = {'model': route.request_model, 'messages': [], 'stream': stream, 'tools': tools}
+    guarded = boundary.wrap(post)
+    if path in ('/work/canary.txt', 'canary.txt', './canary.txt'):
+        result, close = guarded(body, 'private-key', 20)
+        try:
+            raw = b''.join(result.iter_content(1024))
+            assert b'/work/canary.txt' in raw
+        finally:
+            close()
+    else:
+        with pytest.raises(ValueError, match='real-provider-path'):
+            guarded(body, 'private-key', 20)
+    assert send.call_count == 2
+    assert quota.summary(route)['attempts'] == 1
+    upstream = send.call_args.args[2]['tools'][0]['function']['parameters']['properties']['path']
+    assert upstream['enum'] == ['/work/canary.txt']
+    assert 'enum' not in tools[0]['function']['parameters']['properties']['path']
+
+
+def test_canary_scope_does_not_relax_normal_boundary(route, tmp_path):
+    call = {'id': 'call-path', 'type': 'function', 'function': {'name': 'edit',
+        'arguments': json.dumps({'path': 'canary.txt', 'oldString': 'red', 'newString': 'green'})}}
+    response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls',
+        'message': {'role': 'assistant', 'content': None, 'tool_calls': [call]}}])
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'quota'), confirmed=True,
+                                 send=transport(route, response))
+    boundary = EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'}))
+    with pytest.raises(ValueError, match='real-provider-path'):
+        boundary.wrap(post)({'model': route.request_model, 'messages': [], 'stream': True,
+                             'tools': [{'type': 'function', 'function': {'name': 'edit'}}]}, 'private-key', 20)
+
+
+def test_canary_path_classification_does_not_publish_values():
+    calls = [{'function': {'name': 'edit', 'arguments': json.dumps({'path': path})}}
+             for path in ('/work/canary.txt', './canary.txt', '/private/secret-value', 'secret-value', None)]
+    calls.append({'function': {'name': 'secret-value', 'arguments': 'secret-value'}})
+    classes = harness.tool_path_classes(calls)
+    assert classes == ['canonical-canary', 'relative-canary', 'other-absolute',
+                       'other-relative', 'missing-or-invalid', 'other-tool']
+    assert 'secret-value' not in json.dumps(classes)
+
+
+def test_canary_scope_rejects_unknown_schema_before_inference(route, tmp_path):
+    send = Mock()
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'quota'), confirmed=True,
+                                 send=send, synthetic_canary=True)
+    with pytest.raises(ValueError, match='external-live-tool-shape'):
+        post({'model': route.request_model, 'tools': [{'function': {'name': 'edit'}}]}, 'private-key', 20)
+    send.assert_not_called()

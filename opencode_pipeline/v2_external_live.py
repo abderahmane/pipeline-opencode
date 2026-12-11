@@ -5,6 +5,7 @@ calls before release, and the external credential never enters OpenCode.
 """
 from __future__ import annotations
 
+import copy
 import json
 import time
 from collections.abc import Callable
@@ -25,10 +26,55 @@ NATIVE_OUTPUT = 1024
 MAX_INPUT_BYTES = 65536
 
 
+CANARY_PATH = '/work/canary.txt'
+CANARY_ALIASES = ('canary.txt', './canary.txt')
+
+
+def constrain_canary_tools(body: dict[str, Any]) -> None:
+    """Narrow the advertised synthetic tools; never invent a tool or schema."""
+    if 'tools' not in body:
+        return
+    tools = copy.deepcopy(body['tools'])
+    for tool in tools:
+        fn = tool.get('function', {})
+        if fn.get('name') not in ('read', 'edit'):
+            continue
+        schema = fn.get('parameters', {})
+        props = schema.get('properties', {}) if isinstance(schema, dict) else {}
+        path = props.get('path') if isinstance(props, dict) else None
+        if not isinstance(path, dict):
+            raise ValueError('external-live-tool-shape')
+        path.update(enum=[CANARY_PATH], description='Exact absolute path: /work/canary.txt')
+    body['tools'] = tools
+
+
+def canonical_canary_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Translate only two literal aliases of the one public synthetic file.
+
+    All other paths and tools are left to the unchanged strict EditBoundary.
+    The canonical response is what the native agent, ledger and ECC see.
+    """
+    result = copy.deepcopy(calls)
+    for call in result:
+        fn = call.get('function')
+        if not isinstance(fn, dict) or fn.get('name') not in ('read', 'edit'):
+            continue
+        raw = fn.get('arguments')
+        if not isinstance(raw, str):
+            continue
+        args = parse_json(raw.encode())
+        if isinstance(args, dict) and args.get('path') in CANARY_ALIASES:
+            args['path'] = CANARY_PATH
+            fn['arguments'] = json.dumps(args, ensure_ascii=False, sort_keys=True)
+    return result
+
+
 def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
-                     send: Transport = request) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
+                     send: Transport = request, synthetic_canary: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
     if confirmed is not True:
         raise ValueError('external-live-confirmation-required')
+    if synthetic_canary and route.gateway != 'freellmapi':
+        raise ValueError('external-live-route')
 
     def post(body: dict[str, Any], key: str, timeout: float) -> tuple[BufferedResponse, Callable[[], None]]:
         if body.get('model') != route.request_model or timeout <= 0:
@@ -43,6 +89,8 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
         outbound.pop('stream_options', None)
         outbound.pop('max_completion_tokens', None)
         outbound.update(model=route.wire_model, stream=False, max_tokens=NATIVE_OUTPUT)
+        if synthetic_canary:
+            constrain_canary_tools(outbound)
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:
@@ -95,6 +143,8 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             if calls is not None:
                 if not isinstance(calls, list) or not calls or any(not isinstance(x, dict) for x in calls):
                     raise ValueError('external-live-tool-shape')
+                if synthetic_canary:
+                    calls = canonical_canary_calls(calls)
                 msg['tool_calls'] = calls
             if bool(calls) != (choice['finish_reason'] == 'tool_calls'):
                 raise ValueError('external-live-finish')

@@ -40,7 +40,11 @@ from opencode_pipeline.v2_external_gateway import (
     catalog,
     request,
 )
-from opencode_pipeline.v2_external_live import native_transport
+from opencode_pipeline.v2_external_live import (
+    CANARY_ALIASES,
+    CANARY_PATH,
+    native_transport,
+)
 from opencode_pipeline.v2_failure_detail import (
     AgentExit,
     agent_output_diagnostic,
@@ -219,6 +223,34 @@ def runtime_failure(exc: BaseException) -> str:
     return code if code in _RUNTIME_CODES else 'runtime-error-unclassified'
 
 
+def tool_path_classes(calls: Any) -> list[str]:
+    """Classify without publishing the path, tool arguments or unknown names."""
+    classes: list[str] = []
+    if not isinstance(calls, list):
+        return classes
+    for call in calls[:16]:
+        fn = call.get('function') if isinstance(call, dict) else None
+        if not isinstance(fn, dict) or fn.get('name') not in ('read', 'edit'):
+            classes.append('other-tool')
+            continue
+        raw = fn.get('arguments')
+        try:
+            args = parse_json(raw.encode()) if isinstance(raw, str) else None
+        except (ValueError, RecursionError):
+            args = None
+        path = args.get('path') if isinstance(args, dict) else None
+        if path == CANARY_PATH:
+            category = 'canonical-canary'
+        elif path in CANARY_ALIASES:
+            category = 'relative-canary'
+        elif isinstance(path, str):
+            category = 'other-absolute' if path.startswith('/') else 'other-relative'
+        else:
+            category = 'missing-or-invalid'
+        classes.append(category)
+    return classes
+
+
 def response_shape(route: Route, raw: bytes) -> dict[str, Any]:
     """Fixed fields only; never return the model's text, arguments or identifiers."""
     try:
@@ -248,6 +280,8 @@ def response_shape(route: Route, raw: bytes) -> dict[str, Any]:
         shape['assistant_message'] = isinstance(message, dict) and message.get('role') == 'assistant'
         if isinstance(message, dict):
             shape['tool_calls_present'] = bool(message.get('tool_calls'))
+            if shape['tool_calls_present']:
+                shape['tool_path_classes'] = tool_path_classes(message.get('tool_calls'))
     return shape
 
 
@@ -289,6 +323,10 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
     native_step = 'not-started'
     ledger: Ledger | None = None
     send = observe_transport(fixture_transport(route) if fixture else request, events)
+    scoped_canary = not fixture and route.gateway == 'freellmapi'
+    prompt = (PROMPT + ' Use the exact absolute path /work/canary.txt in every tool call. '
+              'Do not inspect directories or other files. The original text is known; edit it directly.'
+              if scoped_canary else PROMPT)
     try:
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
@@ -331,7 +369,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             native_step = 'trusted-gateway'
             app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                 readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
-                                authorized=True, transport=native_transport(route, quota, confirmed=confirmed, send=send))
+                                authorized=True, transport=native_transport(route, quota, confirmed=confirmed, send=send,
+                                                                            synthetic_canary=scoped_canary))
             # Unix path stays short enough for AF_UNIX; the private directory is
             # not mounted. Only its socket is exposed to the trusted relay.
             native_step = 'unix-relay-server'
@@ -352,7 +391,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                                 journal.transition('RUNNING')
                                 native_step = 'opencode-agent'
                                 code, output, snapshot = agent_snapshot(volume, images['agent'], network,
-                                    cfg, PROMPT, token, 240, forbidden, ecc_observation=observed)
+                                    cfg, prompt, token, 240, forbidden, ecc_observation=observed)
                                 journal.transition('EXITED')
                                 if code:
                                     exc = AgentExit('external-live-agent-exit', code)
@@ -370,7 +409,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 native_step = 'session-reader'
                 rows = {'ledger': ledger.rows()}
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
-                                           old['scanner_sha256'], forbidden, real_prompt=PROMPT)
+                                           old['scanner_sha256'], forbidden, real_prompt=prompt)
                 native_step = 'ecc-reconciliation'
                 hooks = reconcile(observed, rows)
                 journal.transition('EXPORTING')
