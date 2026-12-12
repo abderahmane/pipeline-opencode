@@ -20,8 +20,11 @@ from typing import Any
 from opencode_pipeline.v2_budget import Budget, Limits, Routes
 from opencode_pipeline.v2_docker import Docker
 from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Reply, Route
-from opencode_pipeline.v2_failure_detail import gateway_rows_diagnostic, safe_diagnostics
 from opencode_pipeline.v2_external_live import native_transport
+from opencode_pipeline.v2_failure_detail import (
+    gateway_rows_diagnostic,
+    safe_diagnostics,
+)
 from opencode_pipeline.v2_gateway import Gateway
 from opencode_pipeline.v2_ledger import Ledger, title_prompt_digest
 from opencode_pipeline.v2_recovery import durable
