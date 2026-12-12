@@ -15,6 +15,8 @@ on:
       - tests/test_v2_qualified_runtime.py
       - tests/test_v2_release_qualification.py
       - scripts/v2_ci_checkout.sh
+      - scripts/v2_ci_regression.py
+      - tests/test_v2_ci_regression.py
       - tests/test_v2_ci_checkout.py
       - tests/test_lot99_publication_1_0_0.py
       - scripts/v2_image_scan.py
@@ -46,7 +48,7 @@ concurrency:
 jobs:
   local-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,16 +85,25 @@ jobs:
         working-directory: ${{ runner.temp }}/v2-reviewed
         run: |
           if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' ]]; then
-            python -m pytest tests scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+            python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v2-regression-diagnostics" \
+              --timeout 1200 --shutdown-grace 45 -- \
+              tests scripts/ecc_v2_port/test_*.py --tb=short --durations=30 --junitxml="$RUNNER_TEMP/v2-regression.xml"
           else
-            python -m pytest tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+            python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v2-regression-diagnostics" \
+              --timeout 1200 --shutdown-grace 45 -- \
+              tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --durations=30 --junitxml="$RUNNER_TEMP/v2-regression.xml"
           fi
       - name: Rapport des tests
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: v2-regression-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/v2-regression.xml
+          path: |
+            ${{ runner.temp }}/v2-regression.xml
+            ${{ runner.temp }}/v2-regression-diagnostics/result.json
+            ${{ runner.temp }}/v2-regression-diagnostics/session-finished.json
+            ${{ runner.temp }}/v2-regression-diagnostics/threads.txt
+            ${{ runner.temp }}/v2-regression-diagnostics/pytest.log
           if-no-files-found: warn
           retention-days: 7
   docker-ecc:
