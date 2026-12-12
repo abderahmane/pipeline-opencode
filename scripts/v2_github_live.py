@@ -23,7 +23,12 @@ from typing import Any
 import requests
 from requests.exceptions import RequestException
 
-from opencode_pipeline.v2_external_gateway import NATIVE_DAILY_CALLS, Reply, Route, Transport
+from opencode_pipeline.v2_external_gateway import (
+    NATIVE_DAILY_CALLS,
+    Reply,
+    Route,
+    Transport,
+)
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_install as install
 
