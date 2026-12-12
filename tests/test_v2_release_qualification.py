@@ -74,8 +74,8 @@ def test_refuse_existing_directory(local):
     q.live_run.assert_not_called()
 
 
-@pytest.fixture
-def sealed(tmp_path, monkeypatch):
+@pytest.fixture(params=['local', 'hosted'])
+def sealed(tmp_path, monkeypatch, request):
     import hashlib
 
     from opencode_pipeline.v2_external_gateway import ProbeQuota, Route
@@ -85,7 +85,16 @@ def sealed(tmp_path, monkeypatch):
     from opencode_pipeline.v2_worktree_guard import pack_tree
 
     monkeypatch.setenv('HOME', str(tmp_path))
-    quota = ProbeQuota(tmp_path / '.opencode-v2-gateway-probes')
+    quota_dir = tmp_path / '.opencode-v2-gateway-probes'
+    if request.param == 'hosted':
+        monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+        permit = {'metadata': {'day': '2026-12-12', 'budget': 7,
+                               'days': ['2026-12-12', '2026-12-13']}}
+        monkeypatch.setattr(q.hosted_live, 'require', Mock(return_value=permit))
+        quota = q.hosted_live.campaign_quota(quota_dir)
+    else:
+        monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+        quota = ProbeQuota(quota_dir)
     cid = 'a' * 24
     campaign = Campaign(quota, cid)
     out = tmp_path / 'cycle'
@@ -146,8 +155,14 @@ def test_reconciles_real_local_database_and_all_seven_proof_files(sealed):
     assert result['native_command_witnesses'] == 6
 
 
-@pytest.mark.parametrize('mutation', ['report', 'plan-file', 'audit-file', 'commands', 'missing-file'])
-def test_rejects_tampered_proofs(sealed, mutation):
+@pytest.mark.parametrize(('mutation', 'reason'), [
+    ('report', 'release-campaign-receipts'),
+    ('plan-file', 'release-evidence-digest'),
+    ('audit-file', 'release-evidence-digest'),
+    ('commands', 'release-command-evidence'),
+    ('missing-file', 'release-evidence-file'),
+])
+def test_rejects_tampered_proofs(sealed, mutation, reason):
     out, report = sealed
     if mutation == 'report':
         report['production_ready'] = True
@@ -160,7 +175,7 @@ def test_rejects_tampered_proofs(sealed, mutation):
             path.unlink()
         else:
             path.write_text('{}')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         q.verify_campaign(out, report, RUNTIME)
 
 
@@ -213,3 +228,15 @@ def test_hosted_release_refuses_over_budget(local, monkeypatch):
     assert report['status'] == 'BLOCKED'
     assert report['failed_step'] == 'reconcile-evidence'
     deliver.assert_not_called()
+
+
+def test_hosted_verifier_and_delivery_refuse_missing_permit(sealed, monkeypatch):
+    out, report = sealed
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.setattr(q.hosted_live, 'require', Mock(side_effect=ValueError('github-live-permit-started')))
+    with pytest.raises(ValueError, match='github-live-permit-started'):
+        q.verify_campaign(out, report, RUNTIME)
+    with pytest.raises(ValueError, match='github-live-permit-started'):
+        q.deliver_public_canary(out, report)
+    assert not (out / 'canary.txt').exists()
+    assert not (out / 'canary.patch').exists()
