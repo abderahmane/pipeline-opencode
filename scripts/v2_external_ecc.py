@@ -17,6 +17,7 @@ from typing import Any
 
 from opencode_pipeline.v2_docker import Docker, WorkVolume
 from opencode_pipeline.v2_ecc_commands import names, roles
+from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_actions_prepare as prep
 from scripts.ecc_v2_port.real_guidance import guidance
@@ -129,6 +130,9 @@ def checked_case(result: dict[str, Any], phase: str) -> dict[str, Any]:
             or not re.fullmatch('[a-f0-9]{64}', command['expanded_sha256'])
             or transport.get('status') != 'PASS'
             or transport.get('real_inference_calls') != 0):
+        diagnostic = safe_diagnostics(result)
+        if diagnostic:
+            row['failure_diagnostic'] = diagnostic
         return {**row, 'status': 'BLOCKED'}
     if phase == 'tdd':
         red, green = result.get('red', {}), result.get('green', {})

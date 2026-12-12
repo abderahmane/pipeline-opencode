@@ -136,3 +136,19 @@ def test_command_missing_terminal_row_is_not_a_pass():
     with pytest.raises(ValueError, match='ecc-native-command-not-succeeded') as exc:
         text_events(b'{"data":[{"type":"assistant","finish":"stop"}]}', 'planner', 'pipeline-budget/orchestrator')
     assert failure_detail(exc.value)['command']['first_type'] == 'assistant'
+
+
+def test_blocked_case_preserves_only_safe_failure_diagnostics():
+    result = {
+        'status': 'INCONCLUSIVE', 'failed_step': 'agent-snapshot',
+        'reason': 'ecc-native-command-not-succeeded',
+        'command': {'first_type': 'idle', 'first_outcome': 'failed',
+                    'row_count': 2, 'raw': 'SECRET-MARKER'},
+        'gateway': {'available': True, 'relay_http_statuses': [200, 429],
+                    'raw': 'SECRET-MARKER'},
+    }
+    row = ecc.checked_case(result, 'tdd')
+    assert row['status'] == 'BLOCKED'
+    assert row['failure_diagnostic']['command']['first_outcome'] == 'failed'
+    assert row['failure_diagnostic']['gateway']['relay_http_statuses'] == [200, 429]
+    assert 'SECRET-MARKER' not in json.dumps(row)
