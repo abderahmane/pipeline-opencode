@@ -38,14 +38,40 @@ def test_final_qualification_remains_pilot(local):
     assert json.loads((local / 'summary.json').read_text()) == result
 
 
-@pytest.mark.parametrize('reason', ['authorization', 'source', 'hosted'])
-def test_preflight_refuses_before_model(local, monkeypatch, reason):
-    if reason == 'hosted':
-        monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(('reason', 'expected'), [
+    ('authorization', 'release-preflight'),
+    ('source', 'release-source-tree'),
+    ('hosted-context', 'github-live-context'),
+    ('hosted-missing-directory', 'github-live-permit-missing'),
+    ('hosted-missing-receipt', 'github-live-permit-missing'),
+])
+def test_preflight_refuses_before_model(local, monkeypatch, reason, expected):
+    if reason.startswith('hosted-'):
+        # Reproduce a real manual dispatch, independently of the enclosing CI.
+        # Never read or write the runner's actual permit directory.
+        env = {
+            'GITHUB_ACTIONS': 'true',
+            'RUNNER_ENVIRONMENT': 'github-hosted',
+            'GITHUB_EVENT_NAME': 'push' if reason == 'hosted-context' else 'workflow_dispatch',
+            'GITHUB_REPOSITORY': 'owner/repo',
+            'GITHUB_REF': q.hosted_live.BRANCH,
+            'GITHUB_WORKFLOW_REF': 'owner/repo/.github/workflows/quality-v2-maintenance.yml@' + q.hosted_live.BRANCH,
+            'GITHUB_SHA': SOURCE['commit'],
+            'GITHUB_RUN_ID': '123',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'RUNNER_TEMP': str(local.parent),
+        }
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        permit = local.parent / 'v2-live-permit'
+        if reason == 'hosted-missing-receipt':
+            permit.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match=expected):
         q.run(local, 'c' * 40 if reason == 'source' else TREE, confirmed=reason != 'authorization')
     q.live_run.assert_not_called()
+    q.qualified.load.assert_not_called()
     assert not local.exists()
+    assert not (local.parent / 'v2-live-permit' / 'started').exists()
 
 
 def test_blocked_cycle_cannot_pass(local):

@@ -311,10 +311,13 @@ def install_receipt(receipt: dict[str, Any]) -> None:
 
 def _read() -> tuple[dict[str, Any], str]:
     directory = _directory()
-    _private(directory, directory=True)
     path = directory / 'receipt.json'
-    _private(path)
-    raw = path.read_bytes()
+    try:
+        _private(directory, directory=True)
+        _private(path)
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raise ValueError('github-live-permit-missing') from None
     row = json.loads(raw)
     if not isinstance(row, dict) or set(row) != {'sha', 'metadata'}:
         raise ValueError('github-live-permit')

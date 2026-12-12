@@ -142,6 +142,19 @@ def test_conflicting_append_does_not_overwrite_or_retry(context, monkeypatch):
     assert len(api.commits) == 3  # Orphaned losing commit never grants quota.
 
 
+@pytest.mark.parametrize('operation', ['begin', 'require'])
+@pytest.mark.parametrize('missing', ['directory', 'receipt'])
+def test_missing_permit_fails_closed(context, tmp_path, operation, missing):
+    directory = tmp_path / 'v2-live-permit'
+    if missing == 'receipt':
+        directory.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match='github-live-permit-missing'):
+        getattr(live, operation)()
+    assert not (directory / 'started').exists()
+    assert not (directory / 'receipt.json').exists()
+    assert directory.exists() is (missing == 'receipt')
+
+
 def test_verify_remote_and_consume_once(context):
     api = FakeApi()
     receipt = live.reserve(api)
