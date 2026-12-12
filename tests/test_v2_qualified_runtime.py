@@ -7,8 +7,14 @@ from unittest.mock import Mock
 import pytest
 
 from opencode_pipeline.v2_confinement import seccomp_digest
-from opencode_pipeline.v2_image_lock import digest, sha
+from opencode_pipeline.v2_image_lock import digest, load_lock, sha
 from scripts import v2_qualified_runtime as q
+from scripts.v2_ecc_evidence import import_proof
+
+
+def test_runtime_imports_validators_from_their_defining_modules():
+    assert q.load_lock is load_lock
+    assert q.import_proof is import_proof
 
 
 @pytest.fixture
@@ -27,7 +33,7 @@ def qualified(tmp_path, monkeypatch):
     monkeypatch.setattr(q.install, 'clean_commit', lambda: 'c' * 40)
     monkeypatch.setattr(q.install, 'git', lambda *args: '' if args[0] == 'status' else tree)
     monkeypatch.setattr(q.prep, 'historical', lambda: ({'scanner_sha256': pinned}, {}, {}))
-    monkeypatch.setattr(q.prep, 'import_proof', Mock())
+    monkeypatch.setattr(q, 'import_proof', Mock())
     monkeypatch.setattr(q.install, 'image_id', Mock(side_effect=lambda docker, ref: ref))
 
     def write(name, row):
@@ -79,7 +85,7 @@ def test_qualified_runtime_consumes_current_images_and_proof(qualified):
     assert result.ecc_source == resources / 'ecc-source.zip'
     assert result.identity == {'summary_sha256': spec.summary_sha256, 'lock': summary['lock'],
                                'policy_key': summary['source']['policy_key'], 'images': ids}
-    q.prep.import_proof.assert_called_once()
+    q.import_proof.assert_called_once()
     assert q.install.image_id.call_count == 5
     assert root.is_dir()
 

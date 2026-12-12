@@ -16,10 +16,11 @@ from typing import Any
 
 from opencode_pipeline.v2_contract import parse_json
 from opencode_pipeline.v2_docker import Docker
-from opencode_pipeline.v2_image_lock import ROLES, policy_key, sha
+from opencode_pipeline.v2_image_lock import ROLES, load_lock, policy_key, sha
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_actions_prepare as prep
 from scripts import v2_install as install
+from scripts.v2_ecc_evidence import import_proof
 
 ERRORS = frozenset({
     'qualification-directory', 'qualification-directory-private', 'qualification-source-directory',
@@ -125,7 +126,7 @@ def _load(spec: Qualification, docker: Docker) -> Runtime:
     scanner_sha = historical['scanner_sha256']
     scanner_identity(scanner, scanner_sha)
     seccomp = resources / 'seccomp.json'
-    lock = prep.load_lock(resources / 'agent-image.lock.json', seccomp, scanner, scanner_sha)
+    lock = load_lock(resources / 'agent-image.lock.json', seccomp, scanner, scanner_sha)
     if lock['content_key'] != summary.get('lock') or lock['policy_key'] != policy:
         raise ValueError('qualification-lock')
     build = obj(resources / 'build.json')
@@ -159,7 +160,7 @@ def _load(spec: Qualification, docker: Docker) -> Runtime:
             or catalog.get('source_sha256') != inventory['ecc-source.zip']):
         raise ValueError('qualification-cross-evidence')
     with tempfile.TemporaryDirectory(prefix='v2-qualified-ecc-') as temp:
-        prep.import_proof(ecc, inventory['ecc-joint-evidence.zip'], lock, Path(temp))
+        import_proof(ecc, inventory['ecc-joint-evidence.zip'], lock, Path(temp))
     for image in images.values():
         if install.image_id(docker, image) != image:
             raise ValueError('qualification-local-image')
