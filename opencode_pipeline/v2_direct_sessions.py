@@ -97,11 +97,20 @@ def normalize_snapshot(raw: bytes, forbidden: tuple[bytes, ...]) -> bytes:
 
 def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, Any]], active: Any,
                      evidence: dict[str, Any], *, agent: str = 'pipeline-edit', model: str = 'developer', real_prompt: str | None = None,
-                     read_only_text: str | None = None) -> dict[str, Any]:
+                     read_only_text: str | None = None, cycle_stage: str | None = None) -> dict[str, Any]:
     if read_only_text is not None:
         from .v2_external_roles import role_spec
         spec = role_spec(model)
-        if (agent, real_prompt, read_only_text) != (spec.agent, spec.prompt, spec.expected):
+        if cycle_stage is not None:
+            from .v2_live_cycle import stage_spec
+
+            stage = stage_spec(cycle_stage)
+            if stage.role != model or stage.expected is None:
+                raise ValueError('external-role-evidence')
+            expected = (stage.agent, stage.prompt, stage.expected)
+        else:
+            expected = (spec.agent, spec.prompt, spec.expected)
+        if (agent, real_prompt, read_only_text) != expected:
             raise ValueError('external-role-evidence')
         request_rows = [r for r in evidence['ledger'] if r.get('event') == 'request']
         result_rows = [r for r in evidence['ledger'] if r.get('event') == 'result']
@@ -181,8 +190,14 @@ def direct_reconcile(sessions: list[dict[str, Any]], messages: list[dict[str, An
                        and requests.get(r['id'], {}).get('title_prompt_sha256') == digest(real_prompt)]
             if len(matches) != 1:
                 raise ValueError('direct-unattributed-response')
-    return {'status': 'PASS', 'sessions': 1, 'tools': sum(calls.values()), 'independent_reader': True,
-            'scope': 'copied-agent-store-and-trusted-gateway-ledger', 'qualified': False}
+    report: dict[str, Any] = {'status': 'PASS', 'sessions': 1, 'tools': sum(calls.values()),
+                             'independent_reader': True,
+                             'scope': 'copied-agent-store-and-trusted-gateway-ledger', 'qualified': False}
+    if cycle_stage is not None:
+        report['cycle_stage'] = cycle_stage
+        if read_only_text is not None:
+            report['model_result_sha256'] = digest(read_only_text)
+    return report
 
 
 class _NativeCreate(TypedDict, total=False):
@@ -190,7 +205,7 @@ class _NativeCreate(TypedDict, total=False):
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False, external_cycle_stage: str | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
     from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
@@ -203,12 +218,29 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 or agent != 'pipeline-orchestrator' or model != 'pipeline-budget/orchestrator'):
             raise ValueError('external-ecc-command-profile')
         validate_profile(json.loads(cfg), native_command, prompt, role)
+    if external_cycle_stage is not None:
+        from .v2_live_cycle import stage_spec
+        from .v2_pilot_profile import edit_config
+
+        stage_specification = stage_spec(external_cycle_stage)
+        is_readonly = stage_specification.role != 'developer'
+        if (native or external_command_fixture or native_command is not None
+                or external_readonly != is_readonly or agent != stage_specification.agent
+                or model != 'pipeline-budget/' + stage_specification.role
+                or prompt != stage_specification.prompt or role != ('auditor' if is_readonly else 'developer')
+                or (not is_readonly and cfg != json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True))):
+            raise ValueError('external-cycle-agent-profile')
     if external_readonly:
         from .v2_external_roles import role_config, role_spec
         alias = model.removeprefix('pipeline-budget/')
         spec = role_spec(alias)
+        expected_prompt = spec.prompt
+        if external_cycle_stage is not None:
+            from .v2_live_cycle import stage_spec
+
+            expected_prompt = stage_spec(external_cycle_stage).prompt
         if (native or role != 'auditor' or model != 'pipeline-budget/' + alias
-                or agent != spec.agent or prompt != spec.prompt or cfg != role_config(alias)
+                or agent != spec.agent or prompt != expected_prompt or cfg != role_config(alias)
                 or ecc_observation is not None or native_command is not None):
             raise ValueError('agent-profile-not-allowed')
     elif not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
@@ -347,7 +379,15 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 
 def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, evidence: dict[str, Any],
                      scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None,
-                     external_role: str | None = None, expected_command_text: str | None = None) -> dict[str, Any]:
+                     external_role: str | None = None, expected_command_text: str | None = None,
+                     cycle_stage: str | None = None) -> dict[str, Any]:
+    if cycle_stage is not None:
+        from .v2_live_cycle import stage_spec
+
+        stage = stage_spec(cycle_stage)
+        if (native_phase is not None or parent_only or expected_command_text is not None
+                or real_prompt != stage.prompt or external_role != (stage.role if stage.expected is not None else None)):
+            raise ValueError('external-cycle-reader')
     if expected_command_text is not None and (native_phase is None or parent_only or external_role is not None):
         raise ValueError('external-ecc-command-reader')
     if external_role is not None and (native_phase is not None or parent_only):
@@ -405,13 +445,22 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                 elif external_role is not None:
                     from .v2_external_roles import role_spec
                     spec = role_spec(external_role)
+                    expected = spec.expected
+                    if cycle_stage is not None:
+                        from .v2_live_cycle import stage_spec
+
+                        cycle_expected = stage_spec(cycle_stage).expected
+                        if cycle_expected is None:
+                            raise ValueError('external-cycle-reader')
+                        expected = cycle_expected
                     report = direct_reconcile(sessions, messages[sessions[0]['id']], active, evidence,
                                               agent=spec.agent, model=external_role, real_prompt=real_prompt,
-                                              read_only_text=spec.expected)
+                                              read_only_text=expected, cycle_stage=cycle_stage)
                 else:
                     report = direct_reconcile(sessions, messages[sessions[0]['id']], active, evidence,
                                               agent='pipeline-orchestrator' if parent_only else 'pipeline-edit',
-                                              model='orchestrator' if parent_only else 'developer', real_prompt=real_prompt)
+                                              model='orchestrator' if parent_only else 'developer', real_prompt=real_prompt,
+                                              cycle_stage=cycle_stage)
                 docker.command('exec', name, 'touch', '/tmp/r10-reader-release')
                 docker.command('wait', name, timeout=15)
                 if docker.stopped(name) != 0:

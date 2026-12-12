@@ -60,6 +60,7 @@ from opencode_pipeline.v2_failure_detail import (
     transport_diagnostic,
 )
 from opencode_pipeline.v2_ledger import Ledger
+from opencode_pipeline.v2_live_cycle import Campaign, check_route, stage_spec, verify_archive
 from opencode_pipeline.v2_output_guard import inspect_export, validate_archive
 from opencode_pipeline.v2_pilot_profile import edit_config
 from opencode_pipeline.v2_real_provider import build_gateway
@@ -366,7 +367,16 @@ def reconcile_run_quota(quota: ProbeQuota, rid: str, route: Route, role: str,
 
 
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
-        pilot_role: str = 'developer', campaign_id: str | None = None) -> dict[str, Any]:
+        pilot_role: str = 'developer', campaign_id: str | None = None,
+        cycle_id: str | None = None, cycle_stage: str | None = None) -> dict[str, Any]:
+    if (cycle_id is None) != (cycle_stage is None) or (cycle_id is not None and campaign_id is not None):
+        raise ValueError('live-cycle-arguments')
+    if cycle_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
+        raise ValueError('live-cycle-trusted-host-required')
+    rid = secrets.token_hex(12)
+    cycle_spec = check_route(cycle_stage, rid, route) if cycle_stage is not None else None
+    if cycle_spec is not None and cycle_spec.role != pilot_role:
+        raise ValueError('live-cycle-role')
     if campaign_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
         raise ValueError('handoff-trusted-host-required')
     spec = role_spec(pilot_role) if pilot_role != 'developer' else None
@@ -396,6 +406,9 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
               if scoped_canary else PROMPT)
     if spec is not None:
         prompt = spec.prompt
+    if cycle_spec is not None:
+        prompt = cycle_spec.prompt
+        report.update(cycle_id=cycle_id, cycle_stage=cycle_stage, role_scope='fixed-public-live-staged-session')
     try:
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
@@ -413,7 +426,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         runtime.clear()
         runtime['runtime_step'] = 'quota-initialization'
         quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
-        rid = secrets.token_hex(12)
+        campaign = Campaign(quota, cycle_id) if cycle_id is not None else None
         handoff = Handoff(quota, campaign_id) if campaign_id is not None else None
         audit_input = handoff.claim(rid, route, pilot_role) if handoff is not None else None
         token = secrets.token_urlsafe(48)
@@ -422,7 +435,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         src = out / 'synthetic'
         src.mkdir(mode=0o700)
         canary = src / 'canary.txt'
-        canary.write_text('green' if spec is not None else 'red')
+        canary.write_text(cycle_spec.before if cycle_spec is not None else ('green' if spec is not None else 'red'))
         # pack_tree only admits regular files with Git-compatible modes.
         # The synthetic public file remains inside a private 0700 directory.
         canary.chmod(0o644)
@@ -431,6 +444,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             # Use the exact developer export as the mounted input, not a
             # newly manufactured green canary. Both manifests are fixed.
             raw = audit_input
+        if campaign is not None and cycle_stage is not None:
+            raw = campaign.claim(cycle_stage, rid, route, raw)
         runtime['runtime_step'] = 'synthetic-input-scan'
         if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
             raise ValueError('external-live-input-scan')
@@ -472,13 +487,15 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                                 observed: dict[str, Any] = {}
                                 journal.transition('RUNNING')
                                 native_step = 'opencode-agent'
+                                cycle_options: dict[str, Any] = ({'external_cycle_stage': cycle_stage}
+                                                                  if cycle_stage is not None else {})
                                 if spec is None:
                                     code, output, snapshot = agent_snapshot(volume, images['agent'], network,
-                                        cfg, prompt, token, 240, forbidden, ecc_observation=observed)
+                                        cfg, prompt, token, 240, forbidden, ecc_observation=observed, **cycle_options)
                                 else:
                                     code, output, snapshot = agent_snapshot(volume, images['agent'], network,
                                         cfg, prompt, token, 240, forbidden, agent=spec.agent, role='auditor',
-                                        model='pipeline-budget/' + pilot_role, external_readonly=True)
+                                        model='pipeline-budget/' + pilot_role, external_readonly=True, **cycle_options)
                                 journal.transition('EXITED')
                                 if code:
                                     exc = AgentExit('external-live-agent-exit', code)
@@ -495,17 +512,21 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 stage = 'independent-evidence'
                 native_step = 'session-reader'
                 rows = {'ledger': ledger.rows()}
+                reader_options: dict[str, Any] = ({'cycle_stage': cycle_stage} if cycle_stage is not None else {})
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
                                            old['scanner_sha256'], forbidden, real_prompt=prompt,
-                                           external_role=pilot_role if spec is not None else None)
+                                           external_role=pilot_role if spec is not None else None, **reader_options)
                 native_step = 'ecc-reconciliation'
                 hooks = reconcile(observed, rows) if spec is None else {'status': 'NOT_APPLICABLE', 'scope': 'read-only'}
                 journal.transition('EXPORTING')
                 native_step = 'export-guard'
                 exported = volume.export()
                 guard = inspect_export(exported, baseline['manifest'], baseline_modes=baseline['modes'])
+                expected_bytes = cycle_spec.after.encode() if cycle_spec is not None else b'green'
+                if cycle_spec is not None:
+                    verify_archive(exported, cycle_spec.after)
                 if (guard.get('ok') is not True or guard.get('changed') != (['canary.txt'] if spec is None else []) or guard.get('removed')
-                        or {e.name: e.data for e in validate_archive(exported) if e.data is not None} != {'canary.txt': b'green'}
+                        or {e.name: e.data for e in validate_archive(exported) if e.data is not None} != {'canary.txt': expected_bytes}
                         or any(v in exported for v in forbidden)
                         or scan_archive(exported, scanner, old['scanner_sha256'])['status'] != 'PASS'):
                     raise ValueError('external-live-export')
@@ -531,6 +552,10 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 if handoff is not None:
                     native_step = 'handoff-commit'
                     report['handoff'] = handoff.complete(rid, route, pilot_role, exported, audit_input=audit_input)
+                if campaign is not None and cycle_stage is not None:
+                    native_step = 'live-cycle-commit'
+                    report['cycle'] = campaign.complete(cycle_stage, rid, route, exported, session=session,
+                                                        evidence_sha256=hashlib.sha256(proof).hexdigest())
             except BaseException:
                 failed(journal)
                 raise

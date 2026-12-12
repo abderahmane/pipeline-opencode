@@ -23,6 +23,7 @@ from pathlib import Path
 
 from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
+from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
 from scripts.v2_external_live import run
@@ -143,14 +144,21 @@ def main() -> int:
     parser.add_argument('--pilot-role', choices=('developer', 'auditor', 'orchestrator'), default='developer')
     parser.add_argument('--trusted-local-host', action='store_true')
     parser.add_argument('--campaign-id')
+    parser.add_argument('--cycle-id')
+    parser.add_argument('--cycle-stage', choices=STAGES)
     args = parser.parse_args()
     hosted = os.getenv('GITHUB_ACTIONS') == 'true'
+    handoff = (args.campaign_id is not None and re.fullmatch('[a-f0-9]{24}', args.campaign_id)
+               and args.pilot_role in ('developer', 'auditor') and args.cycle_id is None and args.cycle_stage is None)
+    cycle = (args.cycle_id is not None and re.fullmatch('[a-f0-9]{24}', args.cycle_id)
+             and args.campaign_id is None and args.cycle_stage is not None
+             and stage_spec(args.cycle_stage).role == args.pilot_role)
     if (not args.confirm_isolated_free_account
             or (args.trusted_local_host and (hosted or sys.platform != 'linux' or args.gateway != 'freellmapi'
-                or args.pilot_role not in ('developer', 'auditor') or not args.campaign_id
-                or not re.fullmatch('[a-f0-9]{24}', args.campaign_id)))
-            or (not args.trusted_local_host and (not hosted or args.campaign_id is not None))):
-        parser.error('protected GitHub or explicitly authorized trusted Linux handoff only')
+                or not (handoff or cycle)))
+            or (not args.trusted_local_host and (not hosted or any(value is not None for value in
+                (args.campaign_id, args.cycle_id, args.cycle_stage))))):
+        parser.error('protected GitHub or explicitly authorized trusted Linux pilot only')
     # No credential passed to an external process through argv or ambient env.
     key = os.environ.pop('V2_GATEWAY_API_KEY', '')
     config = os.environ.pop('V2_GATEWAY_ENV_FILE', '')
@@ -175,6 +183,8 @@ def main() -> int:
                       os.environ['V2_GATEWAY_REQUEST_MODEL'], PORTS[args.gateway])
         stage = 'role-route'
         route = select_role_route(role_routes, args.pilot_role, route, bootstrap=bootstrap)
+        if args.cycle_stage is not None and route.model != stage_spec(args.cycle_stage).model:
+            raise ValueError('live-cycle-route')
         password = ''
         if bootstrap:
             stage = 'bootstrap-config'
@@ -246,7 +256,10 @@ def main() -> int:
                 else:
                     raise ValueError('sidecar-not-ready-or-model-unlisted')
                 stage = 'native-session'
-                if args.trusted_local_host:
+                if args.cycle_id is not None:
+                    result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
+                                 cycle_id=args.cycle_id, cycle_stage=args.cycle_stage)
+                elif args.trusted_local_host:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
                                  campaign_id=args.campaign_id)
                 else:
