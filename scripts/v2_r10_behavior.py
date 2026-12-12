@@ -29,7 +29,7 @@ from opencode_pipeline.v2_staging import scan_archive
 from opencode_pipeline.v2_test_sandbox import failed, run_tests_v2, scan_output
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts.v2_campaign_resume import write_json
-from scripts.v2_r10_native_fixture import BEFORE, BY_NAME, MATRIX, verdict
+from scripts.v2_r10_native_fixture import AFTER, BEFORE, BY_NAME, MATRIX, verdict
 
 if TYPE_CHECKING:
     from scripts.v2_external_delegation import ExternalFixtureGateway
