@@ -68,27 +68,37 @@ def test_existing_destination_is_refused(source, tmp_path):
     assert (destination / 'sentinel').read_text() == 'untouched'
 
 
-def test_release_tags_preserve_annotated_objects(source, tmp_path):
+def test_release_tags_preserve_historical_objects(source, tmp_path):
     runner, commit = source
-    tags = ('v1.0.0', 'v1.0.0-rc.1')
-    for tag in tags:
-        git(runner, '-c', 'user.name=Fixture', '-c', 'user.email=ci@example.invalid',
-            'tag', '-a', tag, '-m', tag, commit)
+    tags = {'v1.0.0': 'tag', 'v1.0.0-rc.1': 'commit'}
+    git(runner, '-c', 'user.name=Fixture', '-c', 'user.email=ci@example.invalid',
+        'tag', '-a', 'v1.0.0', '-m', 'v1.0.0', commit)
+    git(runner, 'tag', 'v1.0.0-rc.1', commit)
     destination = tmp_path / 'release clone'
     subprocess.run(['bash', str(SCRIPT), str(runner), str(destination), commit,
                     '--release-tags'], check=True)
-    for tag in tags:
-        assert git(destination, 'cat-file', '-t', tag) == 'tag'
+    for tag, kind in tags.items():
+        assert git(destination, 'cat-file', '-t', tag) == kind
         assert git(destination, 'rev-parse', tag) == git(runner, 'rev-parse', tag)
     assert read_git(destination, 'rev-parse', '--verify', 'HEAD').strip() == commit
 
 
-def test_release_tags_missing_or_lightweight_refused(source, tmp_path):
+@pytest.mark.parametrize('invalid', ['missing-rc', 'lightweight-release', 'annotated-rc'])
+def test_release_tags_missing_or_wrong_type_refused(source, tmp_path, invalid):
     runner, commit = source
-    git(runner, 'tag', 'v1.0.0', commit)
+    if invalid == 'lightweight-release':
+        git(runner, 'tag', 'v1.0.0', commit)
+    else:
+        git(runner, '-c', 'user.name=Fixture', '-c', 'user.email=ci@example.invalid',
+            'tag', '-a', 'v1.0.0', '-m', 'v1.0.0', commit)
+    if invalid == 'annotated-rc':
+        git(runner, '-c', 'user.name=Fixture', '-c', 'user.email=ci@example.invalid',
+            'tag', '-a', 'v1.0.0-rc.1', '-m', 'v1.0.0-rc.1', commit)
+    elif invalid != 'missing-rc':
+        git(runner, 'tag', 'v1.0.0-rc.1', commit)
     destination = tmp_path / 'release clone'
     result = subprocess.run(['bash', str(SCRIPT), str(runner), str(destination), commit,
                              '--release-tags'], capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'annotated release tag' in result.stderr
+    assert 'release tag' in result.stderr
     assert not destination.exists()

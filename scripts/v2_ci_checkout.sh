@@ -21,12 +21,20 @@ if [[ "$actual" != "$expected" ]]; then
   exit 2
 fi
 # Full regression also checks historical publication tags. Require the genuine
-# annotated objects in the trusted source; do not create or rewrite tags.
+# tag objects in the trusted source; do not create or rewrite tags.
+# v1.0.0 is annotated; the published historical RC is a lightweight tag.
 release_tags=(v1.0.0 v1.0.0-rc.1)
+release_tag_type() {
+  case "$1" in
+    v1.0.0) printf tag ;;
+    v1.0.0-rc.1) printf commit ;;
+    *) return 2 ;;
+  esac
+}
 if [[ "${4:-}" == --release-tags ]]; then
   for tag in "${release_tags[@]}"; do
-    if [[ "$(git -C "$source_dir" cat-file -t "refs/tags/$tag" 2>/dev/null)" != tag ]]; then
-      echo "Missing or non-annotated release tag: $tag" >&2
+    if [[ "$(git -C "$source_dir" cat-file -t "refs/tags/$tag" 2>/dev/null)" != "$(release_tag_type "$tag")" ]]; then
+      echo "Missing or wrong-type historical release tag: $tag" >&2
       exit 2
     fi
   done
@@ -38,7 +46,7 @@ if [[ "${4:-}" == --release-tags ]]; then
   git -C "$destination" -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules \
     -- "$source_dir" refs/tags/v1.0.0:refs/tags/v1.0.0 refs/tags/v1.0.0-rc.1:refs/tags/v1.0.0-rc.1
   for tag in "${release_tags[@]}"; do
-    [[ "$(git -C "$destination" cat-file -t "refs/tags/$tag")" == tag ]]
+    [[ "$(git -C "$destination" cat-file -t "refs/tags/$tag")" == "$(release_tag_type "$tag")" ]]
     [[ "$(git -C "$destination" rev-parse "refs/tags/$tag")" == "$(git -C "$source_dir" rev-parse "refs/tags/$tag")" ]]
   done
 fi

@@ -8,6 +8,9 @@ on:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_release_qualification.py
       - tests/test_v2_release_qualification.py
+      - scripts/v2_ci_checkout.sh
+      - tests/test_v2_ci_checkout.py
+      - tests/test_lot99_publication_1_0_0.py
       - scripts/v2_image_scan.py
       - scripts/v2_actions_prepare.py
       - scripts/v2_actions.py
@@ -37,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0  # Genuine historical annotated release tags for full regression.
+          fetch-depth: 0  # Genuine historical release refs for full regression.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
