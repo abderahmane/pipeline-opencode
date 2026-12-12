@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.v2_docker import Docker
 from opencode_pipeline.v2_external_gateway import (
     PORTS,
     ProbeQuota,
@@ -21,9 +22,11 @@ from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
+from scripts import v2_qualified_runtime as qualified
 
 
-def run(out: Path, *, confirmed: bool, native_ecc: bool = False) -> dict[str, Any]:
+def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
+        qualification: qualified.Qualification | None = None) -> dict[str, Any]:
     if (confirmed is not True or sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
             or out.resolve() != out or out.exists()):
         raise ValueError('live-cycle-trusted-host-required')
@@ -40,6 +43,9 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False) -> dict[str, An
             raise ValueError('live-cycle-route')
     if not os.getenv('V2_GATEWAY_IMAGE'):
         raise ValueError('live-cycle-bootstrap-config-required')
+    if qualification is None:
+        raise ValueError('live-cycle-qualified-resources-required')
+    current = qualified.load(qualification, Docker())
     quota = ProbeQuota(Path.home() / '.opencode-v2-gateway-probes')
     # A lower bound only; each actual attempt still reserves atomically.
     if quota.summary(base)['attempts'] + len(STAGES) > native_call_limit(base):
@@ -60,7 +66,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False) -> dict[str, An
                                      '--out', str(out / stage), '--confirm-isolated-free-account',
                                      '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
                                      '--cycle-id', campaign_id, '--cycle-stage', stage,
-                                     *(['--native-ecc'] if native_ecc else [])],
+                                     *qualification.arguments(), *(['--native-ecc'] if native_ecc else [])],
                                     check=False, timeout=1800)
         except (OSError, subprocess.SubprocessError):
             reason = 'stage-process-failed'
@@ -81,6 +87,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False) -> dict[str, An
                 break
         failed_stage = None
     report = campaign.summary()
+    report['qualified_runtime'] = current.identity
     if native_ecc:
         report['native_ecc_stage_commands'] = command_proofs
         report['native_ecc_stage_commands_observed'] = failed_stage is None and len(command_proofs) == 6
@@ -98,10 +105,13 @@ def main() -> int:
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
     parser.add_argument('--trusted-local-host', action='store_true')
     parser.add_argument('--native-ecc', action='store_true')
+    parser.add_argument('--qualification-dir', required=True, type=Path)
+    parser.add_argument('--qualification-sha256', required=True)
     args = parser.parse_args()
     try:
         report = run(args.out, confirmed=args.confirm_isolated_free_account and args.trusted_local_host,
-                     native_ecc=args.native_ecc)
+                     native_ecc=args.native_ecc,
+                     qualification=qualified.Qualification(args.qualification_dir, args.qualification_sha256))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         print('live-cycle-refused', file=sys.stderr)
         return 2

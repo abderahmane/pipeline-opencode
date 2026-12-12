@@ -12,9 +12,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from typing import Any
 
 from opencode_pipeline.v2_docker import CREDENTIALS, Docker, host_env
 from opencode_pipeline.v2_image_lock import policy_key, sha
@@ -71,14 +73,21 @@ def run(out: Path, profile: str) -> int:
     if profile not in PROFILES or out.resolve() != out or out == install.ROOT or install.ROOT in out.parents:
         raise ValueError('qualification-output-or-profile')
     out.mkdir(mode=0o700, exist_ok=False)
-    result = {'schema': 'v2-final-resource-qualification/1', 'status': 'BLOCKED',
+    result: dict[str, Any] = {'schema': 'v2-final-resource-qualification/1', 'status': 'BLOCKED',
               'scope': 'synthetic-resource-qualification', 'profile': profile,
               'production_ready': False, 'full_native_live_qualified': False,
-              'provider_called': False, 'published': False, 'pilot_only': True, 'phases': []}
+              'provider_called': False, 'published': False, 'pilot_only': True, 'phases': [],
+              'phase_seconds': {}}
     stage = 'preflight'
+    started = time.monotonic()
 
     def advance(name: str) -> None:
-        nonlocal stage
+        nonlocal stage, started
+        now = time.monotonic()
+        if result['phases']:
+            result['phase_seconds'][stage] = round(now - started, 3)
+            print(f"Qualification V2 | {stage} | {result['phase_seconds'][stage]:.1f}s", flush=True)
+        started = now
         stage = name
         result['phases'].append(name)
         write_json(out / 'summary.json', result)
@@ -135,6 +144,7 @@ def run(out: Path, profile: str) -> int:
         result['failed_phase'] = stage
         return 1 if result['status'] == 'FAIL' else 2
     finally:
+        result['phase_seconds'][stage] = round(time.monotonic() - started, 3)
         write_json(out / 'summary.json', result)
         print(json.dumps(result, sort_keys=True), flush=True)
 

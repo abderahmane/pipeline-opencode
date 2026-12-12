@@ -26,6 +26,7 @@ from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
 from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
+from scripts import v2_qualified_runtime as qualified
 from scripts.v2_external_live import run
 from scripts.v2_freellmapi_bootstrap import Admin, configure, prepare
 
@@ -45,7 +46,7 @@ BOOTSTRAP_REASONS = frozenset({
     'sidecar-not-ready-or-model-unlisted', 'sidecar-image-identity',
     'role-route-role', 'role-route-bootstrap-required', 'role-route-size',
     'role-route-schema', 'role-route-unreviewed', 'bootstrap-unreviewed-route-or-image',
-})
+}) | qualified.ERRORS
 
 
 def failure_reason(exc: Exception) -> str:
@@ -147,6 +148,8 @@ def main() -> int:
     parser.add_argument('--cycle-id')
     parser.add_argument('--cycle-stage', choices=STAGES)
     parser.add_argument('--native-ecc', action='store_true')
+    parser.add_argument('--qualification-dir', type=Path)
+    parser.add_argument('--qualification-sha256')
     args = parser.parse_args()
     hosted = os.getenv('GITHUB_ACTIONS') == 'true'
     handoff = (args.campaign_id is not None and re.fullmatch('[a-f0-9]{24}', args.campaign_id)
@@ -154,6 +157,13 @@ def main() -> int:
     cycle = (args.cycle_id is not None and re.fullmatch('[a-f0-9]{24}', args.cycle_id)
              and args.campaign_id is None and args.cycle_stage is not None
              and stage_spec(args.cycle_stage).role == args.pilot_role)
+    qualification = None
+    if cycle:
+        if args.qualification_dir is None or args.qualification_sha256 is None:
+            parser.error('current qualification required for staged LIVE cycle')
+        qualification = qualified.Qualification(args.qualification_dir, args.qualification_sha256)
+    elif args.qualification_dir is not None or args.qualification_sha256 is not None:
+        parser.error('qualification arguments require staged LIVE cycle')
     if args.native_ecc and not (cycle and args.trusted_local_host):
         parser.error('native ECC requires trusted local cycle')
     if (not args.confirm_isolated_free_account
@@ -194,6 +204,10 @@ def main() -> int:
             config, password = prepare(config, route, image)
         stage = 'pinned-image'
         docker = Docker()
+        if qualification is not None:
+            stage = 'qualified-evidence'
+            qualified.load(qualification, docker)
+            stage = 'pinned-image'
         docker.command('pull', '--platform=linux/amd64', image, timeout=900, limit=4*1024**2)
         info = docker.inspect('image', 'inspect', image)
         expected = image.split('@', 1)[1]
@@ -261,7 +275,8 @@ def main() -> int:
                 stage = 'native-session'
                 if args.cycle_id is not None:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
-                                 cycle_id=args.cycle_id, cycle_stage=args.cycle_stage, native_ecc=args.native_ecc)
+                                 cycle_id=args.cycle_id, cycle_stage=args.cycle_stage, native_ecc=args.native_ecc,
+                                 qualification=qualification)
                 elif args.trusted_local_host:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
                                  campaign_id=args.campaign_id)

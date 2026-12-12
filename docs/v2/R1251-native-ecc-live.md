@@ -1,5 +1,8 @@
 # R12.5.1 candidate — opt-in native ECC commands for the public LIVE pilot
 
+> Historical instructions. For current staged LIVE commands, use
+> [R12.6.2](R1262-qualified-live.md), which requires fresh qualified resources.
+
 Base tree: `0d67f444f67dc3992da041dd42546304dcafa513`.
 
 This increment keeps the previously qualified sequential public exercise and

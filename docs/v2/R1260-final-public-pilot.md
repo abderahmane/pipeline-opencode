@@ -1,5 +1,8 @@
 # R12.6.0 — final public pilot qualification candidate
 
+> Historical instructions. For current staged LIVE commands, use
+> [R12.6.2](R1262-qualified-live.md), which requires fresh qualified resources.
+
 Base tree: `e6dd86ceb90fe56c6f00168225b39202346f2a78` (R12.5.1).
 
 This release adds a source-bound, operator-only qualification entry point. It

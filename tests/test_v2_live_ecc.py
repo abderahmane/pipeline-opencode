@@ -134,7 +134,10 @@ def test_campaign_stops_after_missing_command_proof(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, 'Campaign', Mock(return_value=campaign))
     child = Mock(return_value=Mock(returncode=0))
     monkeypatch.setattr(runner.subprocess, 'run', child)
-    report = runner.run(tmp_path / 'out', confirmed=True, native_ecc=True)
+    monkeypatch.setattr(runner.qualified, 'load', Mock(return_value=Mock(identity={'lock': 'fixture'})))
+    monkeypatch.setattr(runner, 'Docker', Mock())
+    report = runner.run(tmp_path / 'out', confirmed=True, native_ecc=True,
+                        qualification=runner.qualified.Qualification(tmp_path, 'a' * 64))
     assert report['status'] == 'BLOCKED'
     assert report['failed_stage'] == 'author'
     assert report['reason'] == 'native-ecc-stage-proof-missing'

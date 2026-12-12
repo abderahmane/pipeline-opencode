@@ -71,6 +71,7 @@ from opencode_pipeline.v2_staging import scan_archive
 from opencode_pipeline.v2_test_sandbox import failed, scan_output
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_actions_prepare as prep
+from scripts import v2_qualified_runtime as qualified
 from scripts.v2_r10_gateway import EditFixture, completion
 
 PROMPT = ('Synthetic public test. The file /work/canary.txt contains exactly red. '
@@ -245,7 +246,7 @@ _RUNTIME_CODES = frozenset({
     'scanner-report-missing-or-invalid', 'scanner-report-shape', 'scanner-verdict-mismatch',
     'gateway-ledger-directory', 'gateway-ledger-file', 'external-live-input-scan',
     'container-residual', 'unsupported-file-mode', 'root-alias',
-} | {'docker-command-failed:' + op for op in ('context', 'pull', 'image', 'create', 'cp', 'inspect', 'rm')}
+} | qualified.ERRORS | {'docker-command-failed:' + op for op in ('context', 'pull', 'image', 'create', 'cp', 'inspect', 'rm')}
   | {prefix + role for prefix in ('historical-registry-image-mismatch-', 'historical-image-mismatch-')
      for role in ('agent', 'gateway', 'helper', 'test', 'ecc')})
 
@@ -370,13 +371,15 @@ def reconcile_run_quota(quota: ProbeQuota, rid: str, route: Route, role: str,
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
         pilot_role: str = 'developer', campaign_id: str | None = None,
         cycle_id: str | None = None, cycle_stage: str | None = None,
-        native_ecc: bool = False) -> dict[str, Any]:
+        native_ecc: bool = False, qualification: qualified.Qualification | None = None) -> dict[str, Any]:
     if native_ecc and (cycle_id is None or cycle_stage is None):
         raise ValueError('live-ecc-requires-cycle')
     if (cycle_id is None) != (cycle_stage is None) or (cycle_id is not None and campaign_id is not None):
         raise ValueError('live-cycle-arguments')
     if cycle_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
         raise ValueError('live-cycle-trusted-host-required')
+    if (cycle_id is not None) != (qualification is not None):
+        raise ValueError('live-cycle-qualified-resources-required')
     rid = secrets.token_hex(12)
     cycle_spec = check_route(cycle_stage, rid, route) if cycle_stage is not None else None
     if cycle_spec is not None and cycle_spec.role != pilot_role:
@@ -416,26 +419,39 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         prompt = cycle_spec.prompt
         report.update(cycle_id=cycle_id, cycle_stage=cycle_stage, role_scope='fixed-public-live-staged-session')
     try:
-        if catalog(route, key, transport=send)['status'] != 'LISTED':
-            raise ValueError('external-live-catalog')
+        # The final cycle has no fallback to historical resources. Legacy
+        # single-role/fixture/handoff paths remain deliberately historical.
+        if qualification is None:
+            if catalog(route, key, transport=send)['status'] != 'LISTED':
+                raise ValueError('external-live-catalog')
         stage = 'pinned-runtime'
         runtime['runtime_step'] = 'docker-context'
         docker = Docker()
-        runtime['runtime_step'] = 'historical-evidence'
-        old, _, refs = prep.historical()
-        images = prep.restore_pinned(docker, refs, old, diagnostics=runtime)
-        runtime.clear()
-        runtime.update(runtime_step='scanner-restore-and-verify', runtime_role='ecc')
-        seccomp = prep.OLD / 'seccomp.json'
-        scanner = out / 'gitleaks'
-        prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
+        if qualification is not None:
+            runtime['runtime_step'] = 'qualified-evidence'
+            current = qualified.load(qualification, docker)
+            images, seccomp, scanner = current.images, current.seccomp, current.scanner
+            scanner_sha = current.scanner_sha256
+            ecc_source = current.ecc_source
+            report['qualified_runtime'] = current.identity
+            if catalog(route, key, transport=send)['status'] != 'LISTED':
+                raise ValueError('external-live-catalog')
+        else:
+            runtime['runtime_step'] = 'historical-evidence'
+            old, _, refs = prep.historical()
+            images = prep.restore_pinned(docker, refs, old, diagnostics=runtime)
+            runtime.clear()
+            runtime.update(runtime_step='scanner-restore-and-verify', runtime_role='ecc')
+            seccomp = prep.OLD / 'seccomp.json'
+            scanner = out / 'gitleaks'
+            scanner_sha = old['scanner_sha256']
+            prep.copy_scanner(docker, images['ecc'], scanner, scanner_sha)
+            ecc_source = out / 'ecc-source.zip'
         recipe: dict[str, str] | None = None
         if command_name is not None:
             from scripts.ecc_v2_port.real_guidance import guidance
 
             runtime['runtime_step'] = 'ecc-source-verify'
-            ecc_source = out / 'ecc-source.zip'
-            prep.ecc_source(docker, images['ecc'], ecc_source)
             recipe = guidance(ecc_source, command_name)
         runtime.clear()
         runtime['runtime_step'] = 'quota-initialization'
@@ -461,7 +477,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         if campaign is not None and cycle_stage is not None:
             raw = campaign.claim(cycle_stage, rid, route, raw)
         runtime['runtime_step'] = 'synthetic-input-scan'
-        if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
+        if scan_archive(raw, scanner, scanner_sha)['status'] != 'PASS':
             raise ValueError('external-live-input-scan')
         stage = 'native-session'
         native_step = 'journal-and-volume'
@@ -521,7 +537,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                                     exc.agent_diagnostic = agent_output_diagnostic(output)
                                     raise exc
                                 native_step = 'agent-output-scan'
-                                scan_output(output, scanner, old['scanner_sha256'], forbidden=forbidden)
+                                scan_output(output, scanner, scanner_sha, forbidden=forbidden)
                             finally:
                                 relay_close(docker, network, relay)
                         finally:
@@ -535,7 +551,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 if command_expansion is not None:
                     reader_options['expected_command_text'] = command_expansion
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
-                                           old['scanner_sha256'], forbidden, real_prompt=prompt,
+                                           scanner_sha, forbidden, real_prompt=prompt,
                                            external_role=pilot_role if spec is not None else None, **reader_options)
                 native_step = 'ecc-reconciliation'
                 hooks = reconcile(observed, rows) if spec is None else {'status': 'NOT_APPLICABLE', 'scope': 'read-only'}
@@ -549,7 +565,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 if (guard.get('ok') is not True or guard.get('changed') != (['canary.txt'] if spec is None else []) or guard.get('removed')
                         or {e.name: e.data for e in validate_archive(exported) if e.data is not None} != {'canary.txt': expected_bytes}
                         or any(v in exported for v in forbidden)
-                        or scan_archive(exported, scanner, old['scanner_sha256'])['status'] != 'PASS'):
+                        or scan_archive(exported, scanner, scanner_sha)['status'] != 'PASS'):
                     raise ValueError('external-live-export')
                 native_step = 'quota-reconciliation'
                 budget_summary = budget.summary()

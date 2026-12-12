@@ -7,6 +7,12 @@ on:
     paths:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_release_qualification.py
+      - scripts/v2_qualified_runtime.py
+      - scripts/v2_live_cycle.py
+      - scripts/v2_external_live.py
+      - scripts/v2_gateway_sidecar.py
+      - scripts/v2_final_qualification.py
+      - tests/test_v2_qualified_runtime.py
       - tests/test_v2_release_qualification.py
       - scripts/v2_ci_checkout.sh
       - tests/test_v2_ci_checkout.py
@@ -32,6 +38,11 @@ on:
       - tests/test_v2_operator_progress.py
 permissions:
   contents: read
+# A new push supersedes only an older push on the same branch. Explicit
+# manual qualification retains its own group and is never cancelled by pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   local-regression:
     runs-on: ubuntu-24.04
@@ -44,6 +55,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -83,7 +96,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   docker-ecc:
-    needs: local-regression
+    # Independent synthetic checks; the workflow still requires every job.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -97,6 +110,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - name: Clone Git autonome du commit exact
         run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
       - name: Dépendances verrouillées

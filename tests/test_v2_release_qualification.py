@@ -8,11 +8,14 @@ from scripts import v2_release_qualification as q
 
 TREE = 'b' * 40
 SOURCE = {'commit': 'a' * 40, 'tree': TREE}
+RUNTIME = {'summary_sha256': 'd' * 64, 'lock': 'e' * 64}
 
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+    monkeypatch.setattr(q.qualified, 'load', Mock(return_value=Mock(identity=RUNTIME)))
+    monkeypatch.setattr(q, 'Docker', Mock())
     monkeypatch.setattr(q, 'source_identity', Mock(return_value=SOURCE.copy()))
     monkeypatch.setattr(q, 'verify_campaign', Mock(return_value={'status': 'PASS', 'stages': 7}))
     monkeypatch.setattr(q, 'live_run', Mock(return_value={'status': 'LIVE_STAGED_PUBLIC_CYCLE_PASS'}))
@@ -20,7 +23,7 @@ def local(tmp_path, monkeypatch):
 
 
 def test_final_qualification_remains_pilot(local):
-    result = q.run(local, TREE, confirmed=True)
+    result = q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
     assert result['status'] == 'FINAL_PUBLIC_PILOT_PASS'
     assert result['source'] == SOURCE
     assert result['production_ready'] is False
@@ -30,7 +33,8 @@ def test_final_qualification_remains_pilot(local):
     assert result['native_delegation_qualified'] is False
     assert result['audit_independence_proven'] is False
     assert result['cross_runner_proven'] is False
-    q.live_run.assert_called_once_with(local / 'cycle', confirmed=True, native_ecc=True)
+    q.live_run.assert_called_once_with(local / 'cycle', confirmed=True, native_ecc=True,
+                                       qualification=q.qualified.Qualification(local.parent, 'd' * 64))
     assert json.loads((local / 'summary.json').read_text()) == result
 
 
@@ -46,19 +50,19 @@ def test_preflight_refuses_before_model(local, monkeypatch, reason):
 
 def test_blocked_cycle_cannot_pass(local):
     q.live_run.return_value = {'status': 'BLOCKED'}
-    result = q.run(local, TREE, confirmed=True)
+    result = q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
     assert result['status'] == 'BLOCKED'
     q.verify_campaign.assert_not_called()
 
 
 def test_source_change_blocks(local):
     q.source_identity.side_effect = [SOURCE, {'commit': 'a' * 40, 'tree': 'c' * 40}]
-    assert q.run(local, TREE, confirmed=True)['status'] == 'BLOCKED'
+    assert q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))['status'] == 'BLOCKED'
 
 
 def test_missing_sealed_evidence_blocks_without_secret(local):
     q.verify_campaign.side_effect = ValueError('do not publish private contents')
-    result = q.run(local, TREE, confirmed=True)
+    result = q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
     assert result['status'] == 'BLOCKED'
     assert 'do not publish' not in (local / 'summary.json').read_text()
 
@@ -66,7 +70,7 @@ def test_missing_sealed_evidence_blocks_without_secret(local):
 def test_refuse_existing_directory(local):
     local.mkdir()
     with pytest.raises(ValueError):
-        q.run(local, TREE, confirmed=True)
+        q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
     q.live_run.assert_not_called()
 
 
@@ -117,7 +121,8 @@ def sealed(tmp_path, monkeypatch):
         row = {'status': 'SYNTHETIC_NATIVE_PASS', 'cycle_id': cid, 'cycle_stage': stage,
                'transport_mode': 'LIVE_SYNTHETIC', 'pilot_only': True, 'production_ready': False,
                'live_admission': False, 'published': False, 'route': route.identity,
-               'export_sha256': hashlib.sha256(output).hexdigest(), 'native_session': session}
+               'export_sha256': hashlib.sha256(output).hexdigest(), 'native_session': session,
+               'qualified_runtime': RUNTIME}
         evidence = json.dumps(row).encode()
         folder = out / stage / rid
         folder.mkdir(parents=True)
@@ -129,13 +134,13 @@ def sealed(tmp_path, monkeypatch):
         previous = output
     report = campaign.summary()
     report.update(failed_stage=None, native_ecc_stage_commands=commands,
-                  native_ecc_stage_commands_observed=True)
+                  native_ecc_stage_commands_observed=True, qualified_runtime=RUNTIME)
     return out, report
 
 
 def test_reconciles_real_local_database_and_all_seven_proof_files(sealed):
     out, report = sealed
-    result = q.verify_campaign(out, report)
+    result = q.verify_campaign(out, report, RUNTIME)
     assert result['status'] == 'PASS'
     assert result['stages'] == result['local_attempts'] == 7
     assert result['native_command_witnesses'] == 6
@@ -156,4 +161,16 @@ def test_rejects_tampered_proofs(sealed, mutation):
         else:
             path.write_text('{}')
     with pytest.raises(ValueError):
-        q.verify_campaign(out, report)
+        q.verify_campaign(out, report, RUNTIME)
+
+
+def test_final_qualification_requires_current_resources(local):
+    with pytest.raises(ValueError, match='release-qualified-resources-required'):
+        q.run(local, TREE, confirmed=True)
+    q.live_run.assert_not_called()
+
+
+def test_final_verifier_rejects_other_qualification(sealed):
+    out, report = sealed
+    with pytest.raises(ValueError, match='release-campaign-receipts'):
+        q.verify_campaign(out, report, {'lock': 'different'})

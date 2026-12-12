@@ -1,5 +1,8 @@
 # R12.5.0 — deliverable staged LIVE pilot
 
+> Historical instructions. For current staged LIVE commands, use
+> [R12.6.2](R1262-qualified-live.md), which requires fresh qualified resources.
+
 Base tree: `d0f9c7389ad3c63154321830435248b89a07f251`.
 
 ## Scope

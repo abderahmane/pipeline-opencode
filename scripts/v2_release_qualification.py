@@ -12,11 +12,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.v2_docker import Docker
 from opencode_pipeline.v2_external_gateway import ProbeQuota
 from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_install as install
+from scripts import v2_qualified_runtime as qualified
 from scripts.v2_live_cycle import run as live_run
 
 
@@ -39,7 +41,7 @@ def read_proof(path: Path, expected: object) -> dict[str, Any]:
     return row
 
 
-def verify_campaign(out: Path, report: dict[str, Any]) -> dict[str, Any]:
+def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[str, Any]) -> dict[str, Any]:
     """Reconcile trusted local receipts and evidence bytes, not a copied JSON alone."""
     cid = report.get('campaign')
     if not isinstance(cid, str) or not re.fullmatch('[a-f0-9]{24}', cid):
@@ -50,7 +52,8 @@ def verify_campaign(out: Path, report: dict[str, Any]) -> dict[str, Any]:
             or set(sealed['stages']) != set(STAGES)
             or any(report.get(k) != value for k, value in sealed.items())
             or report.get('failed_stage') is not None
-            or report.get('native_ecc_stage_commands_observed') is not True):
+            or report.get('native_ecc_stage_commands_observed') is not True
+            or report.get('qualified_runtime') != runtime_identity):
         raise ValueError('release-campaign-receipts')
     commands: dict[str, Any] = {}
     calls = 0
@@ -67,6 +70,7 @@ def verify_campaign(out: Path, report: dict[str, Any]) -> dict[str, Any]:
                 or row.get('pilot_only') is not True or row.get('production_ready') is not False
                 or row.get('live_admission') is not False or row.get('published') is not False
                 or row.get('route') != 'groq/' + spec.model
+                or row.get('qualified_runtime') != runtime_identity
                 or row.get('export_sha256') != receipt['export_sha256']
                 or not isinstance(session, dict) or session.get('status') != 'PASS'
                 or session.get('independent_reader') is not True or session.get('sessions') != 1
@@ -81,7 +85,8 @@ def verify_campaign(out: Path, report: dict[str, Any]) -> dict[str, Any]:
             'local_attempts': calls, 'campaign': cid}
 
 
-def run(out: Path, expected_tree: str, *, confirmed: bool) -> dict[str, Any]:
+def run(out: Path, expected_tree: str, *, confirmed: bool,
+        qualification: qualified.Qualification | None = None) -> dict[str, Any]:
     if (confirmed is not True or sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
             or not re.fullmatch('[a-f0-9]{40}', expected_tree) or out.resolve() != out
             or out.exists() or out == install.ROOT or install.ROOT in out.parents):
@@ -89,9 +94,13 @@ def run(out: Path, expected_tree: str, *, confirmed: bool) -> dict[str, Any]:
     source = source_identity()
     if source['tree'] != expected_tree:
         raise ValueError('release-source-tree')
+    if qualification is None:
+        raise ValueError('release-qualified-resources-required')
+    current = qualified.load(qualification, Docker())
     out.mkdir(mode=0o700)
     report: dict[str, Any] = {'schema': 'v2-final-public-pilot/1', 'source': source,
                              'status': 'BLOCKED', 'pilot_only': True, 'production_ready': False,
+                             'qualified_runtime': current.identity,
                              'live_admission': False, 'published': False, 'gitlab_issue_qualified': False,
                              'native_delegation_qualified': False, 'tdd_cycle_qualified': False,
                              'native_ecc_commands_qualified': False, 'audit_independence_proven': False,
@@ -99,13 +108,13 @@ def run(out: Path, expected_tree: str, *, confirmed: bool) -> dict[str, Any]:
                              'cross_runner_proven': False}
     step = 'live-cycle'
     try:
-        cycle = live_run(out / 'cycle', confirmed=True, native_ecc=True)
+        cycle = live_run(out / 'cycle', confirmed=True, native_ecc=True, qualification=qualification)
         if cycle.get('status') != 'LIVE_STAGED_PUBLIC_CYCLE_PASS':
             raise ValueError('release-cycle-blocked')
         step = 'reconcile-evidence'
-        report['cycle_verification'] = verify_campaign(out / 'cycle', cycle)
+        report['cycle_verification'] = verify_campaign(out / 'cycle', cycle, current.identity)
         step = 'source-recheck'
-        if source_identity() != source:
+        if source_identity() != source or qualified.load(qualification, Docker()).identity != current.identity:
             raise ValueError('release-source-changed')
         report['status'] = 'FINAL_PUBLIC_PILOT_PASS'
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
@@ -119,12 +128,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--expected-tree', required=True)
+    parser.add_argument('--qualification-dir', required=True, type=Path)
+    parser.add_argument('--qualification-sha256', required=True)
     parser.add_argument('--trusted-local-host', action='store_true')
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
     args = parser.parse_args()
     try:
         report = run(args.out, args.expected_tree,
-                     confirmed=args.trusted_local_host and args.confirm_isolated_free_account)
+                     confirmed=args.trusted_local_host and args.confirm_isolated_free_account,
+                     qualification=qualified.Qualification(args.qualification_dir, args.qualification_sha256))
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
         print('final-public-pilot-refused', file=sys.stderr)
         return 2

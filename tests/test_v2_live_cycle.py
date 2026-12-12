@@ -195,11 +195,15 @@ def test_runner_zero_exit_without_proof_stops(tmp_path, monkeypatch):
     configure_env(monkeypatch, tmp_path)
     child = Mock(return_value=Mock(returncode=0))
     monkeypatch.setattr(runner.subprocess, 'run', child)
-    report = runner.run(tmp_path / 'out', confirmed=True)
+    monkeypatch.setattr(runner.qualified, 'load', Mock(return_value=Mock(identity={'lock': 'fixture'})))
+    monkeypatch.setattr(runner, 'Docker', Mock())
+    qualification = runner.qualified.Qualification(tmp_path, 'a' * 64)
+    report = runner.run(tmp_path / 'out', confirmed=True, qualification=qualification)
     assert report['status'] == 'BLOCKED'
     assert report['reason'] == 'stage-proof-missing'
     assert report['failed_stage'] == 'plan'
     assert child.call_count == 1
+    assert all(arg in child.call_args.args[0] for arg in qualification.arguments())
 
 
 def test_runner_requires_confirmation_and_rejects_bad_role_map(tmp_path, monkeypatch):
@@ -215,3 +219,14 @@ def test_runner_requires_confirmation_and_rejects_bad_role_map(tmp_path, monkeyp
         runner.run(tmp_path / 'out', confirmed=True)
     child.assert_not_called()
     assert not (tmp_path / 'out').exists()
+
+
+def test_runner_rejects_missing_qualification_before_child(tmp_path, monkeypatch):
+    from scripts import v2_live_cycle as runner
+
+    configure_env(monkeypatch, tmp_path)
+    child = Mock()
+    monkeypatch.setattr(runner.subprocess, 'run', child)
+    with pytest.raises(ValueError, match='live-cycle-qualified-resources-required'):
+        runner.run(tmp_path / 'out', confirmed=True)
+    child.assert_not_called()
