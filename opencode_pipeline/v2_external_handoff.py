@@ -11,7 +11,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .v2_external_gateway import NATIVE_DAILY_CALLS, ProbeQuota, Route, bootstrap_route
+from .v2_external_gateway import ProbeQuota, Route, bootstrap_route, native_call_limit
 from .v2_output_guard import Entry, validate_archive
 
 MODELS = {'developer': 'openai/gpt-oss-20b', 'auditor': 'openai/gpt-oss-120b'}
@@ -82,7 +82,7 @@ class Handoff:
                          1, role, 'SEALED'):
                 raise ValueError('handoff-run-proof')
             count = db.execute('SELECT COUNT(*) FROM attempts WHERE run_id=?', (rid,)).fetchone()
-            if count is None or not 1 <= count[0] <= NATIVE_DAILY_CALLS:
+            if count is None or not 1 <= count[0] <= native_call_limit(route):
                 raise ValueError('handoff-run-proof')
             row = db.execute('SELECT status,developer_run,auditor_run,export,export_sha256 FROM pilot_handoffs WHERE id=?',
                              (self.campaign,)).fetchone()

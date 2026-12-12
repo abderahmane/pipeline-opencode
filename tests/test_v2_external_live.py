@@ -78,7 +78,7 @@ def test_shared_native_quota(route, tmp_path):
     quota = gate.ProbeQuota(tmp_path / 'private')
     quota.reserve(route)
     other = gate.Route('omniroute', 'groq', 'model', 'groq/model', 20128)
-    for _ in range(gate.NATIVE_DAILY_CALLS - 1):
+    for _ in range(99):
         quota.reserve(other, native=True)
     with pytest.raises(ValueError, match='exhausted'):
         quota.reserve(route, native=True)

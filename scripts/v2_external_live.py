@@ -31,13 +31,13 @@ from opencode_pipeline.v2_docker import Docker, WorkVolume
 from opencode_pipeline.v2_ecc_hooks import reconcile
 from opencode_pipeline.v2_external_gateway import (
     GATEWAYS,
-    NATIVE_DAILY_CALLS,
     PORTS,
     ProbeQuota,
     Reply,
     Route,
     Transport,
     catalog,
+    native_call_limit,
     request,
 )
 from opencode_pipeline.v2_external_handoff import Handoff
@@ -439,7 +439,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         with RunJournal(out / rid, rid) as journal:
             volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
             native_step = 'budget-and-ledger'
-            budget = Budget(journal.root / 'budget.db', rid, Limits(NATIVE_DAILY_CALLS, 240, 1))
+            budget = Budget(journal.root / 'budget.db', rid, Limits(native_call_limit(route), 240, 1))
             ledger = Ledger(journal.root / 'ledger.db', rid, 'code-review' if spec is not None else 'tdd')
             native_step = 'trusted-gateway'
             quota.start_native_run(rid, route, pilot_role)

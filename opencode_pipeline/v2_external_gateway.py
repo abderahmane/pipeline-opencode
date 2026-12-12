@@ -29,7 +29,8 @@ BOOTSTRAP_MODELS = frozenset({'openai/gpt-oss-20b', 'openai/gpt-oss-120b'})
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_OUTPUT = 256
 RESERVATION = 2048  # Local accounting unit, not a provider token guarantee.
-NATIVE_DAILY_CALLS = 6  # Shared ceiling when native synthetic qualification is authorized.
+NATIVE_DAILY_CALLS = 100  # Authorized Groq native pilot ceiling, shared per provider/day.
+OTHER_NATIVE_DAILY_CALLS = 6  # Unchanged ceiling for other providers and delegation fixtures.
 NATIVE_RESERVATION = 32768
 DAILY_CALLS = 3  # Shared local provider cap across both gateways; not account-wide.
 TIMEOUT = 45
@@ -100,6 +101,10 @@ class Route:
                     'required': ['value'], 'additionalProperties': False}}}]
             body['tool_choice'] = {'type': 'function', 'function': {'name': 'canary'}}
         return body
+
+
+def native_call_limit(route: Route) -> int:
+    return NATIVE_DAILY_CALLS if route.provider == 'groq' else OTHER_NATIVE_DAILY_CALLS
 
 
 def bootstrap_route(route: Route) -> bool:
@@ -177,7 +182,7 @@ class ProbeQuota:
         if (run_id is None) != (role is None) or (run_id is not None and not native):
             raise ValueError('gateway-run-binding')
         day, attempt = self.day(), uuid.uuid4().hex
-        ceiling = NATIVE_DAILY_CALLS if native else DAILY_CALLS
+        ceiling = native_call_limit(route) if native else DAILY_CALLS
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if run_id is not None and role is not None:
@@ -208,7 +213,7 @@ class ProbeQuota:
                             for role in sorted({row[3] for row in rows})}}
 
     def seal_native_run(self, run_id: str, route: Route, role: str, calls: int) -> dict[str, Any]:
-        if type(calls) is not int or not 1 <= calls <= NATIVE_DAILY_CALLS:
+        if type(calls) is not int or not 1 <= calls <= native_call_limit(route):
             raise ValueError('gateway-run-reconciliation')
         status = 'SYNTHETIC_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'
         day = self.day()

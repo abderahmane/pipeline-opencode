@@ -10,9 +10,11 @@ The auditor 120B route stages that exact archive and checks read-only output.
 Both sessions must seal their run in the existing quota DB. The trusted host
 stores the public canary archive, its digest and both run IDs; neither role
 can replay a claim, including a claim interrupted before completion. The
-trusted operator, not an agent, owns the DB. The existing 6-attempt/provider/day
-ceiling applies to both sessions combined, including any other local pilots.
-The fixture cycle's 30 calls are not permission to increase that ceiling.
+trusted operator, not an agent, owns the DB. The operator-authorized Groq native ceiling is now 100 attempts per UTC day
+on the trusted host, shared across models, roles and gateways. Other providers
+and delegation fixtures retain six; standalone probes retain three. The native
+Groq run budget is also capped at 100, still with 240 s and one call in flight.
+Provider limits and the remaining daily capacity can be lower.
 
 ## Qualification
 
@@ -64,7 +66,7 @@ Require `SYNTHETIC_NATIVE_PASS`, `run_quota.status=SEALED`,
 `developer_export_sha256` and `audit_input_sha256`. Audit archive metadata can
 differ; the content and mode must not. A failed or interrupted claim cannot be
 retried with the same campaign. Stop and review; do not reset reservations.
-The total cap is unchanged. If insufficient capacity remains, stop rather
+The total cap remains shared, not 100 per agent. If insufficient capacity remains, stop rather
 than try to circumvent it. No real issue, arbitrary prompt, shell grants or
 publication. `audit_independence_proven=false`, `production_ready=false`,
 `live_admission=false`, `pilot_only=true` remain truthful.
