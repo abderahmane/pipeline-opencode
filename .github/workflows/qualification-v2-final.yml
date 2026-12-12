@@ -3,9 +3,11 @@ name: qualification-v2-final
 on:
   workflow_dispatch:
   push:
-    branches: [opecode-v2]
+    branches: [opecode-v2, opencode-v2-freellmapi]
     paths:
       - .github/workflows/qualification-v2-final.yml
+      - scripts/v2_release_qualification.py
+      - tests/test_v2_release_qualification.py
       - scripts/v2_image_scan.py
       - scripts/v2_actions_prepare.py
       - scripts/v2_actions.py
@@ -57,7 +59,12 @@ jobs:
           python -c 'import os; from pathlib import Path; from scripts.safe_git import read_git; assert read_git(Path.cwd(), "rev-parse", "--verify", "HEAD").strip() == os.environ["GITHUB_SHA"]; assert not read_git(Path.cwd(), "status", "--porcelain", "--untracked-files=all")'
       - name: Régression V2 et ECC
         working-directory: ${{ runner.temp }}/v2-reviewed
-        run: python -m pytest tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+        run: |
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' ]]; then
+            python -m pytest tests scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+          else
+            python -m pytest tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+          fi
       - name: Rapport des tests
         if: always()
         uses: actions/upload-artifact@v4
