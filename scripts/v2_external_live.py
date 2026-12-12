@@ -71,6 +71,7 @@ from opencode_pipeline.v2_staging import scan_archive
 from opencode_pipeline.v2_test_sandbox import failed, scan_output
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts import v2_actions_prepare as prep
+from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
 from scripts.v2_r10_gateway import EditFixture, completion
 
@@ -376,8 +377,13 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         raise ValueError('live-ecc-requires-cycle')
     if (cycle_id is None) != (cycle_stage is None) or (cycle_id is not None and campaign_id is not None):
         raise ValueError('live-cycle-arguments')
-    if cycle_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
+    hosted_cycle = cycle_id is not None and os.getenv('GITHUB_ACTIONS') == 'true'
+    if cycle_id is not None and fixture:
         raise ValueError('live-cycle-trusted-host-required')
+    if hosted_cycle:
+        if not native_ecc:
+            raise ValueError('github-live-native-ecc-required')
+        hosted_live.require()
     if (cycle_id is not None) != (qualification is not None):
         raise ValueError('live-cycle-qualified-resources-required')
     rid = secrets.token_hex(12)
@@ -409,6 +415,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
     command_expansion: str | None = None
     source = (readonly_fixture_transport(route, pilot_role) if spec is not None else fixture_transport(route)) if fixture else request
     send = observe_transport(source, events)
+    if hosted_cycle:
+        send = hosted_live.guarded_transport(send)
     scoped_canary = not fixture and route.gateway == 'freellmapi'
     prompt = (PROMPT + ' Use the exact absolute path /work/canary.txt in every tool call. '
               'Do not inspect directories or other files. The original text is known; edit it directly.'

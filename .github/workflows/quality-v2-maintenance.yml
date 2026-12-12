@@ -72,7 +72,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py
+          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py tests/test_v2_github_live.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py
           --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
@@ -189,15 +189,14 @@ jobs:
   gateway-native-live:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
-      && ((inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute'))
-      || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))
+      && inputs.live_gateway == 'omniroute' && inputs.confirm_free_only == true
     needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     concurrency:
       group: opencode-v2-external-gateway-live
       cancel-in-progress: false
-    environment: v2-gateway-${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}
+    environment: v2-gateway-omniroute
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,16 +205,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
-      # Default-branch dispatch schema may have no inputs. Explicit opt-in in
-      # the protected FreeLLMAPI environment enables a manual no-input run.
-      # No push, no implicit authorization, no OmniRoute fallback.
+      # Historical OmniRoute probe remains explicit. Hosted FreeLLMAPI
+      # always uses the reservation-controlled E2E job on this branch.
       - name: Start pinned isolated gateway and run real synthetic native session
-        if: >-
-          (inputs.confirm_free_only == true && (inputs.live_gateway == 'freellmapi' || inputs.live_gateway == 'omniroute'))
-          || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true
-          && vars.V2_FREELLMAPI_MANUAL_LIVE == 'true')
         env:
-          GATEWAY: ${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}
+          GATEWAY: omniroute
           V2_GATEWAY_IMAGE: ${{ vars.V2_GATEWAY_IMAGE }}
           V2_GATEWAY_PROVIDER: ${{ vars.V2_GATEWAY_PROVIDER }}
           V2_GATEWAY_MODEL: ${{ vars.V2_GATEWAY_MODEL }}
@@ -231,7 +225,95 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gateway-native-live-${{ inputs.live_gateway == 'omniroute' && 'omniroute' || 'freellmapi' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gateway-native-live-omniroute-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-live/summary.json
+          retention-days: 7
+          if-no-files-found: warn
+
+  # One create-only repository-owned reservation per UTC day. No provider secret here.
+  gateway-live-reserve:
+    if: >-
+      github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
+      && vars.V2_GITHUB_E2E_DAY != ''
+      && ((inputs.live_gateway == 'freellmapi' && inputs.confirm_free_only == true)
+      || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))
+    needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      reservation_sha: ${{ steps.reserve.outputs.reservation_sha }}
+      reservation_day: ${{ steps.reserve.outputs.reservation_day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Reserve the entire UTC day (create-only remote ref)
+        id: reserve
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          V2_GITHUB_E2E_DAY: ${{ vars.V2_GITHUB_E2E_DAY }}
+        run: python -m scripts.v2_github_live reserve
+
+  gateway-live-e2e:
+    needs: gateway-live-reserve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    concurrency:
+      group: opencode-v2-external-gateway-live
+      cancel-in-progress: false
+    environment: v2-gateway-freellmapi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Qualify current resources on this exact Docker daemon (no credentials)
+        run: >-
+          python -m scripts.v2_final_qualification --authorize-synthetic
+          --profile python-unittest --out "$RUNNER_TEMP/v2-live-qualified"
+      - name: Run seven real native OpenCode sessions with ECC and durable day reservation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          V2_GITHUB_E2E_DAY: ${{ vars.V2_GITHUB_E2E_DAY }}
+          RESERVATION_SHA: ${{ needs.gateway-live-reserve.outputs.reservation_sha }}
+          RESERVATION_DAY: ${{ needs.gateway-live-reserve.outputs.reservation_day }}
+          V2_GATEWAY_IMAGE: ${{ vars.V2_GATEWAY_IMAGE }}
+          V2_GATEWAY_PROVIDER: ${{ vars.V2_GATEWAY_PROVIDER }}
+          V2_GATEWAY_MODEL: ${{ vars.V2_GATEWAY_MODEL }}
+          V2_GATEWAY_REQUEST_MODEL: ${{ vars.V2_GATEWAY_REQUEST_MODEL }}
+          V2_GATEWAY_ENV_FILE: ${{ secrets.V2_GATEWAY_ENV_FILE }}
+          V2_FREELLMAPI_ROLE_ROUTES: ${{ vars.V2_FREELLMAPI_ROLE_ROUTES }}
+        run: |
+          export HOME="$RUNNER_TEMP/v2-live-home"
+          mkdir -m 700 "$HOME"
+          python -m scripts.v2_github_live execute --reservation "$RESERVATION_SHA" --day "$RESERVATION_DAY" \
+            --qualification-dir "$RUNNER_TEMP/v2-live-qualified" --out "$RUNNER_TEMP/v2-live-e2e"
+      - name: Upload only bounded sanitized metadata and verified public canary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-live-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v2-live-qualified/summary.json
+            ${{ runner.temp }}/v2-live-e2e/summary.json
+            ${{ runner.temp }}/v2-live-e2e/cycle/summary.json
+            ${{ runner.temp }}/v2-live-e2e/cycle/*/summary.json
+            ${{ runner.temp }}/v2-live-e2e/canary.txt
+            ${{ runner.temp }}/v2-live-e2e/canary.patch
           retention-days: 7
           if-no-files-found: warn

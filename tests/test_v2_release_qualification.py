@@ -174,3 +174,27 @@ def test_final_verifier_rejects_other_qualification(sealed):
     out, report = sealed
     with pytest.raises(ValueError, match='release-campaign-receipts'):
         q.verify_campaign(out, report, {'lock': 'different'})
+
+
+def test_public_delivery_uses_sealed_export(sealed):
+    out, report = sealed
+    target = out.parent / 'delivery'
+    target.mkdir()
+    proof = q.deliver_public_canary(target, report)
+    assert proof['export_sha256'] == report['stages']['reaudit']['export_sha256']
+    assert (target / 'canary.txt').read_text() == q.stage_spec('reaudit').after
+    assert (target / 'canary.patch').read_text().startswith('--- a/canary.txt')
+
+
+def test_hosted_release_binds_reservation_to_source(local, monkeypatch):
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    permit = {'metadata': SOURCE.copy()}
+    monkeypatch.setattr(q.hosted_live, 'begin', Mock(return_value=permit))
+    monkeypatch.setattr(q.hosted_live, 'require', Mock(return_value=permit))
+    monkeypatch.setattr(q, 'deliver_public_canary', Mock(return_value={'scope': 'public'}))
+    report = q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
+    assert report['status'] == 'FINAL_PUBLIC_PILOT_PASS'
+    assert report['github_reservation'] == permit
+    assert report['pilot_only'] is True
+    assert report['native_delegation_qualified'] is False
+    assert report['cross_runner_proven'] is False

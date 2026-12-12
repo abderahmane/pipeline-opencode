@@ -54,7 +54,19 @@ _INDIRECT_CONSUMED = {
 # Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
 # réglages techniques internes, sans intérêt à régler pour un utilisateur).
 _TECHNICAL_VARS = {
-    "GITHUB_ACTIONS": "indicateur injecté par GitHub Actions ; interdit le pilote LIVE persistant sur un runner éphémère, jamais un réglage opérateur",
+    "GITHUB_ACTIONS": "indicateur GitHub Actions ; LIVE hébergé uniquement avec réservation durable vérifiée",
+    "RUNNER_ENVIRONMENT": "identité du runner GitHub injectée par Actions",
+    "RUNNER_TEMP": "répertoire temporaire privé du runner Actions",
+    "GITHUB_EVENT_NAME": "type de déclenchement injecté par Actions",
+    "GITHUB_REPOSITORY": "identité du dépôt injectée par Actions",
+    "GITHUB_REF": "référence source injectée par Actions",
+    "GITHUB_WORKFLOW_REF": "identité du workflow injectée par Actions",
+    "GITHUB_SHA": "commit source injecté par Actions",
+    "GITHUB_RUN_ID": "identité du run injectée par Actions",
+    "GITHUB_RUN_ATTEMPT": "tentative injectée par Actions ; LIVE refuse les relances",
+    "GITHUB_OUTPUT": "fichier des outputs de step GitHub Actions",
+    "GITHUB_TOKEN": "jeton Actions éphémère limité aux étapes du registre de quota",
+    "V2_GITHUB_E2E_DAY": "opt-in opérateur daté du pilote hébergé, variable GitHub uniquement",
     "AGENT_ROLE": "posée par Dockerfile.scanner / docker-compose.scanner.yml (service scanner : semgrep et trivy seulement) ; jamais un réglage opérateur",
     "CHROME_BIN": "surcharge du binaire Chromium (check-config, agent)",
     "XDG_CONFIG_HOME": "emplacement de la config opencode",

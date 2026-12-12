@@ -26,6 +26,7 @@ from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
 from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
+from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
 from scripts.v2_external_live import run
 from scripts.v2_freellmapi_bootstrap import Admin, configure, prepare
@@ -144,6 +145,7 @@ def main() -> int:
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
     parser.add_argument('--pilot-role', choices=('developer', 'auditor', 'orchestrator'), default='developer')
     parser.add_argument('--trusted-local-host', action='store_true')
+    parser.add_argument('--github-reserved', action='store_true')
     parser.add_argument('--campaign-id')
     parser.add_argument('--cycle-id')
     parser.add_argument('--cycle-stage', choices=STAGES)
@@ -164,14 +166,23 @@ def main() -> int:
         qualification = qualified.Qualification(args.qualification_dir, args.qualification_sha256)
     elif args.qualification_dir is not None or args.qualification_sha256 is not None:
         parser.error('qualification arguments require staged LIVE cycle')
-    if args.native_ecc and not (cycle and args.trusted_local_host):
-        parser.error('native ECC requires trusted local cycle')
-    if (not args.confirm_isolated_free_account
-            or (args.trusted_local_host and (hosted or sys.platform != 'linux' or args.gateway != 'freellmapi'
-                or not (handoff or cycle)))
-            or (not args.trusted_local_host and (not hosted or any(value is not None for value in
-                (args.campaign_id, args.cycle_id, args.cycle_stage))))):
-        parser.error('protected GitHub or explicitly authorized trusted Linux pilot only')
+    if args.github_reserved:
+        if (not hosted or args.trusted_local_host or sys.platform != 'linux' or args.gateway != 'freellmapi'
+                or not cycle or not args.native_ecc or not args.confirm_isolated_free_account):
+            parser.error('reserved GitHub native cycle only')
+        try:
+            hosted_live.require()
+        except (OSError, ValueError):
+            parser.error('verified GitHub reservation required')
+    else:
+        if args.native_ecc and not (cycle and args.trusted_local_host):
+            parser.error('native ECC requires trusted local cycle')
+        if (not args.confirm_isolated_free_account
+                or (args.trusted_local_host and (hosted or sys.platform != 'linux' or args.gateway != 'freellmapi'
+                    or not (handoff or cycle)))
+                or (not args.trusted_local_host and (not hosted or any(value is not None for value in
+                    (args.campaign_id, args.cycle_id, args.cycle_stage))))):
+            parser.error('protected GitHub or explicitly authorized trusted Linux pilot only')
     # No credential passed to an external process through argv or ambient env.
     key = os.environ.pop('V2_GATEWAY_API_KEY', '')
     config = os.environ.pop('V2_GATEWAY_ENV_FILE', '')
@@ -185,7 +196,7 @@ def main() -> int:
         parser.error('fresh absolute output directory required')
     try:
         bootstrap = args.gateway == 'freellmapi' and not key
-        if args.trusted_local_host and not bootstrap:
+        if (args.trusted_local_host or args.github_reserved) and not bootstrap:
             raise ValueError('handoff-bootstrap-required')
         if args.pilot_role != 'developer' and not bootstrap:
             raise ValueError('sidecar-role-requires-freellmapi-bootstrap')

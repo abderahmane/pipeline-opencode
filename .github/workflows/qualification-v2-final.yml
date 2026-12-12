@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_release_qualification.py
+      - scripts/v2_github_live.py
+      - opencode_pipeline/v2_live_cycle.py
+      - tests/test_v2_github_live.py
       - scripts/v2_qualified_runtime.py
       - scripts/v2_live_cycle.py
       - scripts/v2_external_live.py

@@ -226,6 +226,19 @@ class Campaign:
                     'input_sha256': rows[-1][5], 'export_sha256': digest, 'calls': count,
                     'evidence_sha256': evidence_sha256, 'model_result_sha256': verdict, **observed}
 
+    def final_export(self) -> bytes:
+        """Return the sealed final archive, never an intermediate or failed one."""
+        with closing(sqlite3.connect(self.quota.path, timeout=30)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = self._rows(conn)
+            self._verify(conn, rows)
+            if len(rows) != len(STAGES) or any(row[4] != 'VERIFIED' for row in rows):
+                raise ValueError('live-cycle-export-incomplete')
+            raw = rows[-1][6]
+            if not isinstance(raw, bytes):
+                raise ValueError('live-cycle-export-missing')
+            return raw
+
     def summary(self) -> dict[str, Any]:
         with closing(sqlite3.connect(self.quota.path, timeout=5)) as db, db:
             db.execute('BEGIN IMMEDIATE')

@@ -57,6 +57,7 @@ def test_full_persistent_chain(tmp_path):
         assert row['input_sha256'] == hashlib.sha256(raw).hexdigest()
         assert row['export_sha256'] == hashlib.sha256(output).hexdigest()
         previous = output
+    assert campaign.final_export() == previous
     assert campaign.summary()['status'] == 'LIVE_STAGED_PUBLIC_CYCLE_PASS'
     assert q.summary(route_for('audit'))['attempts'] == len(STAGES)
     assert campaign.summary()['production_ready'] is False
@@ -72,6 +73,8 @@ def test_refuse_order_replay_and_wrong_route(tmp_path):
     with pytest.raises(ValueError):
         c.claim('plan', 'b'*24, route_for('audit'), raw)
     c.claim('plan', 'b'*24, route_for('plan'), raw)
+    with pytest.raises(ValueError, match='live-cycle-export-incomplete'):
+        c.final_export()
     with pytest.raises(ValueError):
         c.claim('plan', 'c'*24, route_for('plan'), raw)
     with pytest.raises(ValueError):

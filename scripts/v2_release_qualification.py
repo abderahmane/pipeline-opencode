@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -16,7 +17,9 @@ from opencode_pipeline.v2_docker import Docker
 from opencode_pipeline.v2_external_gateway import ProbeQuota
 from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
+from opencode_pipeline.v2_output_guard import validate_archive
 from opencode_pipeline.v2_recovery import durable
+from scripts import v2_github_live as hosted_live
 from scripts import v2_install as install
 from scripts import v2_qualified_runtime as qualified
 from scripts.v2_live_cycle import run as live_run
@@ -85,14 +88,39 @@ def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[st
             'local_attempts': calls, 'campaign': cid}
 
 
+def deliver_public_canary(out: Path, cycle: dict[str, Any]) -> dict[str, Any]:
+    """Publish only the sealed, already constrained public declarative file."""
+    campaign = Campaign(ProbeQuota(Path.home() / '.opencode-v2-gateway-probes'), cycle['campaign'])
+    raw = campaign.final_export()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != cycle['stages']['reaudit']['export_sha256']:
+        raise ValueError('release-public-export-digest')
+    entries = validate_archive(raw)
+    if len(entries) != 1 or entries[0].name != 'canary.txt':
+        raise ValueError('release-public-export-scope')
+    content = entries[0].data
+    if content is None:
+        raise ValueError('release-public-export-scope')
+    text = content.decode('ascii')
+    patch = ''.join(difflib.unified_diff(stage_spec('plan').before.splitlines(keepends=True),
+                                         text.splitlines(keepends=True), 'a/canary.txt', 'b/canary.txt')).encode()
+    durable(out / 'canary.txt', content)
+    durable(out / 'canary.patch', patch)
+    return {'scope': 'public-declarative-program-not-arbitrary-code', 'export_sha256': digest,
+            'file_sha256': hashlib.sha256(content).hexdigest(), 'patch_sha256': hashlib.sha256(patch).hexdigest()}
+
+
 def run(out: Path, expected_tree: str, *, confirmed: bool,
         qualification: qualified.Qualification | None = None) -> dict[str, Any]:
-    if (confirmed is not True or sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
+    if (confirmed is not True or sys.platform != 'linux'
             or not re.fullmatch('[a-f0-9]{40}', expected_tree) or out.resolve() != out
             or out.exists() or out == install.ROOT or install.ROOT in out.parents):
         raise ValueError('release-preflight')
+    hosted = os.getenv('GITHUB_ACTIONS') == 'true'
+    reservation = hosted_live.begin() if hosted else None
     source = source_identity()
-    if source['tree'] != expected_tree:
+    if source['tree'] != expected_tree or (reservation is not None and
+            (reservation['metadata']['tree'] != expected_tree or reservation['metadata']['commit'] != source['commit'])):
         raise ValueError('release-source-tree')
     if qualification is None:
         raise ValueError('release-qualified-resources-required')
@@ -106,6 +134,9 @@ def run(out: Path, expected_tree: str, *, confirmed: bool,
                              'native_ecc_commands_qualified': False, 'audit_independence_proven': False,
                              'free_proven': False, 'upstream_attempts_proven': False,
                              'cross_runner_proven': False}
+    if reservation is not None:
+        report['github_reservation'] = reservation
+        report['quota_scope'] = 'one-hosted-campaign-per-repository-utc-day-exclusive-account'
     step = 'live-cycle'
     try:
         cycle = live_run(out / 'cycle', confirmed=True, native_ecc=True, qualification=qualification)
@@ -114,8 +145,12 @@ def run(out: Path, expected_tree: str, *, confirmed: bool,
         step = 'reconcile-evidence'
         report['cycle_verification'] = verify_campaign(out / 'cycle', cycle, current.identity)
         step = 'source-recheck'
-        if source_identity() != source or qualified.load(qualification, Docker()).identity != current.identity:
+        if (source_identity() != source or qualified.load(qualification, Docker()).identity != current.identity
+                or (hosted and hosted_live.require() != reservation)):
             raise ValueError('release-source-changed')
+        if hosted:
+            step = 'public-export'
+            report['public_canary'] = deliver_public_canary(out, cycle)
         report['status'] = 'FINAL_PUBLIC_PILOT_PASS'
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
         report['failed_step'] = step

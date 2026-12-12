@@ -22,14 +22,20 @@ from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
+from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
 
 
 def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
         qualification: qualified.Qualification | None = None) -> dict[str, Any]:
-    if (confirmed is not True or sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
+    if (confirmed is not True or sys.platform != 'linux'
             or out.resolve() != out or out.exists()):
         raise ValueError('live-cycle-trusted-host-required')
+    hosted = os.getenv('GITHUB_ACTIONS') == 'true'
+    if hosted:
+        hosted_live.require()
+        if not native_ecc:
+            raise ValueError('github-live-native-ecc-required')
     if (not os.getenv('V2_GATEWAY_ENV_FILE') or not os.getenv('V2_FREELLMAPI_ROLE_ROUTES')
             or os.getenv('V2_GATEWAY_API_KEY') or os.getenv('V2_GATEWAY_STATE_B64')):
         raise ValueError('live-cycle-bootstrap-config-required')
@@ -62,13 +68,15 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
         # credentials from its environment before launching Docker processes.
         # No credentials are placed in arguments, summary or stage artifacts.
         try:
+            if hosted:
+                hosted_live.require()
             result = subprocess.run([sys.executable, '-m', 'scripts.v2_gateway_sidecar', 'freellmapi',
                                      '--out', str(out / stage), '--confirm-isolated-free-account',
-                                     '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
+                                     '--github-reserved' if hosted else '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
                                      '--cycle-id', campaign_id, '--cycle-stage', stage,
                                      *qualification.arguments(), *(['--native-ecc'] if native_ecc else [])],
                                     check=False, timeout=1800)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             reason = 'stage-process-failed'
             break
         if result.returncode != 0:
