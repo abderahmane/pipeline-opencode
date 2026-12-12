@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0  # Genuine historical annotated release tags for full regression.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -49,7 +50,12 @@ jobs:
           git config --global user.email 'ci@example.com'
           git config --global commit.gpgsign false
       - name: Clone Git autonome du commit exact
-        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
+        run: |
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' ]]; then
+            bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA" --release-tags
+          else
+            bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
+          fi
       - name: Dépendances verrouillées
         working-directory: ${{ runner.temp }}/v2-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"

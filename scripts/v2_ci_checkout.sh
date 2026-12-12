@@ -2,8 +2,8 @@
 # Use only the trusted checkout produced by Actions in this synthetic CI job.
 # Preserve the exact commit, but not the runner's worktree-specific metadata.
 set -euo pipefail
-if [[ $# != 3 ]]; then
-  echo 'Usage: v2_ci_checkout.sh SOURCE DESTINATION EXPECTED_COMMIT' >&2
+if [[ $# != 3 && ( $# != 4 || "${4:-}" != --release-tags ) ]]; then
+  echo 'Usage: v2_ci_checkout.sh SOURCE DESTINATION EXPECTED_COMMIT [--release-tags]' >&2
   exit 2
 fi
 source_dir=$1
@@ -20,9 +20,28 @@ if [[ "$actual" != "$expected" ]]; then
   echo 'Source commit differs from GitHub event' >&2
   exit 2
 fi
+# Full regression also checks historical publication tags. Require the genuine
+# annotated objects in the trusted source; do not create or rewrite tags.
+release_tags=(v1.0.0 v1.0.0-rc.1)
+if [[ "${4:-}" == --release-tags ]]; then
+  for tag in "${release_tags[@]}"; do
+    if [[ "$(git -C "$source_dir" cat-file -t "refs/tags/$tag" 2>/dev/null)" != tag ]]; then
+      echo "Missing or non-annotated release tag: $tag" >&2
+      exit 2
+    fi
+  done
+fi
 # Use transport, not shared objects or a linked worktree. No network fetch.
 git -c core.hooksPath=/dev/null clone --no-local --no-hardlinks --no-tags \
   --no-recurse-submodules --no-checkout --template= -- "$source_dir" "$destination"
+if [[ "${4:-}" == --release-tags ]]; then
+  git -C "$destination" -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules \
+    -- "$source_dir" refs/tags/v1.0.0:refs/tags/v1.0.0 refs/tags/v1.0.0-rc.1:refs/tags/v1.0.0-rc.1
+  for tag in "${release_tags[@]}"; do
+    [[ "$(git -C "$destination" cat-file -t "refs/tags/$tag")" == tag ]]
+    [[ "$(git -C "$destination" rev-parse "refs/tags/$tag")" == "$(git -C "$source_dir" rev-parse "refs/tags/$tag")" ]]
+  done
+fi
 git -C "$destination" -c core.hooksPath=/dev/null -c submodule.recurse=false checkout --detach "$expected"
 [[ "$(git -C "$destination" rev-parse --verify HEAD)" == "$expected" ]]
 [[ "$(git -C "$source_dir" rev-parse --verify HEAD)" == "$expected" ]]

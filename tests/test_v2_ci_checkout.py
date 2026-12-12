@@ -66,3 +66,29 @@ def test_existing_destination_is_refused(source, tmp_path):
     result = subprocess.run(['bash', str(SCRIPT), str(runner), str(destination), commit])
     assert result.returncode != 0
     assert (destination / 'sentinel').read_text() == 'untouched'
+
+
+def test_release_tags_preserve_annotated_objects(source, tmp_path):
+    runner, commit = source
+    tags = ('v1.0.0', 'v1.0.0-rc.1')
+    for tag in tags:
+        git(runner, '-c', 'user.name=Fixture', '-c', 'user.email=ci@example.invalid',
+            'tag', '-a', tag, '-m', tag, commit)
+    destination = tmp_path / 'release clone'
+    subprocess.run(['bash', str(SCRIPT), str(runner), str(destination), commit,
+                    '--release-tags'], check=True)
+    for tag in tags:
+        assert git(destination, 'cat-file', '-t', tag) == 'tag'
+        assert git(destination, 'rev-parse', tag) == git(runner, 'rev-parse', tag)
+    assert read_git(destination, 'rev-parse', '--verify', 'HEAD').strip() == commit
+
+
+def test_release_tags_missing_or_lightweight_refused(source, tmp_path):
+    runner, commit = source
+    git(runner, 'tag', 'v1.0.0', commit)
+    destination = tmp_path / 'release clone'
+    result = subprocess.run(['bash', str(SCRIPT), str(runner), str(destination), commit,
+                             '--release-tags'], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'annotated release tag' in result.stderr
+    assert not destination.exists()

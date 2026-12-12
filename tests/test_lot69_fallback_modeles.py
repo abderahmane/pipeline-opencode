@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,49 +111,15 @@ def executer(
 
 
 def sans_sommeils(monkeypatch) -> list[float]:
-    """Remplace time.sleep par un enregistreur (aucune attente réelle).
+    """Intercepte les attentes de retry dans le module testé uniquement.
 
-    Lot 111 : la capture est resserrée aux sommeils demandés par le CODE DU
-    PROJET (paquet opencode_pipeline). time.sleep est un attribut de module
-    global : la capture historique (sommeils.append) enregistrait les sommeils
-    de TOUT le process, y compris ceux d'un thread tertiaire (dépendance,
-    infrastructure) qui passerait par là pendant la fenêtre du test. Sur le
-    job CI « pytest (logique métier) » (état lot 110), un sommeil parasite de
-    0.001 s s'est ainsi intercalé avant l'attente attendue (5.0) et a fait
-    échouer test_12 alors qu'aucun code du projet n'avait changé — constat run
-    GitHub : « At index 0 diff: 0.001 != 5.0 » ; code, dépendances épinglées
-    (requirements-dev.lock) et pytest 9.0.3 prouvés propres en local (suite
-    complète verte en 9.0.2 comme en 9.0.3), défaut non reproductible.
-
-    Le filtre par pile d'appel ne MASQUE rien : un sommeil demandé par
-    opencode_pipeline reste compté exactement comme avant (le contrat reste
-    armé — test_12 et test_13 vérifient toujours [5.0]) ; chaque sommeil
-    ignoré est imprimé avec sa pile d'appel (pytest n'affiche la sortie que
-    du test en échec : silence en vert, diagnostic complet en rouge — si un
-    jour le parasite vient du paquet lui-même, le log CI nomme son appelant)."""
+    Ne jamais modifier le module time partagé : subprocess.wait(timeout=...)
+    utilise aussi time.sleep, même avec run_task dans la pile d'appel.
+    L'horloge monotone et les autres modules conservent leur comportement réel.
+    """
     sommeils: list[float] = []
-    paquet = Path(model_fallback.__file__).resolve().parent
-
-    def _enregistreur(secondes: float) -> None:
-        frame = sys._getframe(1)
-        parcouru = frame
-        while parcouru is not None:
-            fichier = parcouru.f_code.co_filename
-            if fichier and Path(fichier).resolve().is_relative_to(paquet):
-                sommeils.append(secondes)
-                return
-            parcouru = parcouru.f_back
-        pile = []
-        while frame is not None and len(pile) < 6:
-            code = frame.f_code
-            pile.append(f"{code.co_filename}:{code.co_firstlineno} ({code.co_name})")
-            frame = frame.f_back
-        print(
-            f"[lot111] sommeil ignoré (hors paquet pipeline) : {secondes}s — pile : "
-            + " <- ".join(pile)
-        )
-
-    monkeypatch.setattr("opencode_pipeline.opencode_runner.time.sleep", _enregistreur)
+    horloge = SimpleNamespace(monotonic=time.monotonic, sleep=sommeils.append)
+    monkeypatch.setattr("opencode_pipeline.opencode_runner.time", horloge)
     return sommeils
 
 
@@ -707,16 +674,8 @@ def test_12_check_config_affiche_la_politique(cfg):
 # ------------------------------------------------- 13. capture des sommeils (lot 111)
 
 def test_13_sommeils_hors_paquet_ignores_contrat_reste_arme(monkeypatch, tmp_path):
-    """Lot 111 (constat CI « At index 0 diff: 0.001 != 5.0 » sur le job
-    « pytest (logique métier) ») : un sommeil demandé par un appelant HORS du
-    paquet opencode_pipeline (thread tertiaire, infrastructure) pendant la
-    fenêtre du test n'est plus compté par la capture — le contrat du lot 69 ne
-    peut plus être condamné par du code étranger au projet — TANDIS QUE le
-    sommeil demandé par le paquet lui-même reste compté exactement comme
-    avant (l'attente retry_wait historique de test_12 (a) : [5.0])."""
-    # (1) appelants hors paquet — le constat CI exact (0.001 s), y compris en
-    # vrai thread concurrent : ignorés et nommés sur la sortie (pytest ne la
-    # montre qu'en échec : silence en vert, diagnostic complet en rouge).
+    """Les attentes hors du module testé ne contaminent pas le backoff."""
+    # Un thread tiers et le test lui-même gardent leur véritable horloge.
     exe = ExecuteurSimule([("Unexpected server error", 1), ("", 0)])
     monkeypatch.setattr("opencode_pipeline.opencode_runner._run_ai", exe)
     sommeils = sans_sommeils(monkeypatch)
@@ -729,8 +688,8 @@ def test_13_sommeils_hors_paquet_ignores_contrat_reste_arme(monkeypatch, tmp_pat
     parasite = threading.Thread(target=_thread_tertiaire, daemon=True)
     parasite.start()
     try:
-        time.sleep(0.015)          # lui-même hors paquet : ignoré aussi
-        assert sommeils == []      # aucun sommeil du paquet n'a été demandé
+        time.sleep(0.015)          # attente réelle, non interceptée
+        assert sommeils == []      # aucun retry du module testé
     finally:
         arreter.set()
         parasite.join(timeout=5)
@@ -743,3 +702,19 @@ def test_13_sommeils_hors_paquet_ignores_contrat_reste_arme(monkeypatch, tmp_pat
     assert sommeils == [5.0]       # SEUL le sommeil du code du projet est compté
     assert "=== [RETRY]" in log and "=== [FALLBACK]" not in log
     assert rapport["active"] is False and rapport["attempts"] == 0
+
+
+def test_14_sommeils_subprocess_imbriques_non_comptes(monkeypatch, tmp_path):
+    """Un sous-processus attendu depuis run_task ne fait pas partie du backoff."""
+    exe = ExecuteurSimule([("Unexpected server error", 1), ("", 0)])
+
+    def avec_attente(cmd, **kwargs):
+        subprocess.run([sys.executable, "-c", "import time; time.sleep(0.04)"],
+                       timeout=5, check=True)
+        return exe(cmd, **kwargs)
+
+    monkeypatch.setattr("opencode_pipeline.opencode_runner._run_ai", avec_attente)
+    sommeils = sans_sommeils(monkeypatch)
+    code, _, _ = executer(monkeypatch, exe, None, tmp=tmp_path, max_tries=2)
+    assert code == 0
+    assert sommeils == [5.0]

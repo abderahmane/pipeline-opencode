@@ -54,6 +54,7 @@ _INDIRECT_CONSUMED = {
 # Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
 # réglages techniques internes, sans intérêt à régler pour un utilisateur).
 _TECHNICAL_VARS = {
+    "GITHUB_ACTIONS": "indicateur injecté par GitHub Actions ; interdit le pilote LIVE persistant sur un runner éphémère, jamais un réglage opérateur",
     "AGENT_ROLE": "posée par Dockerfile.scanner / docker-compose.scanner.yml (service scanner : semgrep et trivy seulement) ; jamais un réglage opérateur",
     "CHROME_BIN": "surcharge du binaire Chromium (check-config, agent)",
     "XDG_CONFIG_HOME": "emplacement de la config opencode",
