@@ -11,6 +11,8 @@ import os
 import subprocess
 import tempfile
 import threading
+from collections import Counter
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,7 @@ from typing import Any
 from opencode_pipeline.v2_budget import Budget, Limits, Routes
 from opencode_pipeline.v2_docker import Docker
 from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Reply, Route
+from opencode_pipeline.v2_failure_detail import gateway_rows_diagnostic, safe_diagnostics
 from opencode_pipeline.v2_external_live import native_transport
 from opencode_pipeline.v2_gateway import Gateway
 from opencode_pipeline.v2_ledger import Ledger, title_prompt_digest
@@ -126,6 +129,18 @@ class DelegationTransport:
                 'scope': 'offline-case-role-quota', 'real_inference_calls': 0}
 
 
+def observe_http(app: Callable[[dict[str, Any], Callable], Iterable[bytes]], counts: Counter[int]) -> Callable:
+    """Observe only status codes, including pre-ledger rejections."""
+    def observed(env: dict[str, Any], start: Callable) -> Iterable[bytes]:
+        def record(status: str, headers: list[tuple[str, str]], *args: Any) -> Any:
+            code = status.split(' ', 1)[0]
+            if len(code) == 3 and code.isascii() and code.isdecimal() and 100 <= int(code) <= 599:
+                counts[int(code)] += 1
+            return start(status, headers, *args)
+        return app(env, record)
+    return observed
+
+
 class ExternalFixtureGateway:
     """Same private gateway interface as GatewayRun, using the external adapter."""
     def __init__(self, docker: Docker, helper: str, rid: str, token: str, nonce: str, seccomp: Path,
@@ -143,12 +158,13 @@ class ExternalFixtureGateway:
                       (routes['auditor'].request_model if 'auditor' in routes else denied,)),
                       token=token, upstream_key=KEY, child_role=self.transport.child,
                       post=self.transport.post, ledger=self.ledger, canaries=(nonce,))
+        self.http_counts: Counter[int] = Counter()
         self.stack = ExitStack()
         try:
             temp = self.stack.enter_context(tempfile.TemporaryDirectory(prefix='v2-delegate-', dir='/tmp'))
             path = Path(temp) / 'relay.sock'
             server = self.stack.enter_context(UnixServer(str(path), Quiet))
-            server.set_app(app)
+            server.set_app(observe_http(app, self.http_counts))
             path.chmod(0o666)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -167,9 +183,18 @@ class ExternalFixtureGateway:
 
     def diagnostic(self) -> dict[str, Any]:
         rows = self.ledger.rows()
-        return {'requests': sum(row['event'] == 'request' for row in rows),
-                'results': sum(row['event'] == 'result' for row in rows),
-                'successful': sum(row['event'] == 'result' and row.get('status') == 'ok' for row in rows)}
+        budget = self.budget.summary()
+        fixture = self.transport.fixture.evidence()
+        counts = self.http_counts.copy()
+        detail = gateway_rows_diagnostic(rows)
+        detail.update(relay_http_statuses=sorted(counts), relay_responses=sum(counts.values()),
+                      relay_4xx=sum(n for code, n in counts.items() if 400 <= code < 500),
+                      relay_5xx=sum(n for code, n in counts.items() if 500 <= code < 600),
+                      budget_calls=budget['calls'], budget_active=budget['active'], budget_expired=budget['expired'],
+                      fixture_errors=fixture['errors'], child_requests=fixture['child_requests'],
+                      **{key: fixture[key] for key in ('tool_issued', 'tool_result', 'delegation_issued', 'read_seen')})
+        clean = safe_diagnostics({'gateway': detail})
+        return dict(clean['gateway'])
 
     def close(self) -> None:
         try:

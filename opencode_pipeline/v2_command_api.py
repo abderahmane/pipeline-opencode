@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 import secrets
 import shlex
+from typing import Any
+
+from .v2_failure_detail import CommandOutcomeError, agent_output_diagnostic
 
 RESULT = '/tmp/r1221-command-messages.json'
 
@@ -43,11 +46,34 @@ api POST "/api/experimental/session/$sid/wait" --data '{}' >/dev/null
 api GET "/api/session/$sid/message?limit=20" >''' + RESULT + '\n)'
 
 
+def command_diagnostic(rows: Any) -> dict[str, Any]:
+    """Summarize terminal shape; never emit messages, identifiers or error text."""
+    items = rows if isinstance(rows, list) else []
+    first = items[0] if items and isinstance(items[0], dict) else {}
+    valid = [row for row in items if isinstance(row, dict)]
+    assistants = [row for row in valid if row.get('type') == 'assistant']
+
+    def label(value: Any, allowed: tuple[str, ...]) -> str:
+        if value is None:
+            return 'missing'
+        return value if isinstance(value, str) and value in allowed else 'other'
+
+    errors = [row.get('error') for row in valid if row.get('error') is not None]
+    categories = agent_output_diagnostic(json.dumps(errors).encode())['categories']
+    return {'row_count': len(items),
+            'first_type': label(first.get('type'), ('idle', 'assistant', 'user', 'synthetic', 'error')),
+            'first_outcome': label(first.get('outcome'), ('succeeded', 'failed', 'cancelled', 'aborted', 'interrupted', 'pending', 'running')),
+            'assistant_count': len(assistants), 'idle_count': sum(row.get('type') == 'idle' for row in valid),
+            'error_count': len(errors), 'error_categories': categories,
+            'assistant_finish': label(assistants[0].get('finish') if assistants else None,
+                                      ('stop', 'tool-calls', 'length', 'error'))}
+
+
 def text_events(raw: bytes, agent: str, model: str) -> bytes:
     page = json.loads(raw)
     rows = page.get('data') if isinstance(page, dict) else None
     if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) for r in rows) or rows[0].get('type') != 'idle' or rows[0].get('outcome') != 'succeeded':
-        raise ValueError('ecc-native-command-not-succeeded')
+        raise CommandOutcomeError(command_diagnostic(rows))
     row = next((r for r in rows if r.get('type') == 'assistant'), None)
     provider, _, identifier = model.partition('/')
     identity = row.get('model', {}) if row else {}

@@ -126,6 +126,7 @@ def test_report_does_not_promote_partial_pass(tmp_path, monkeypatch):
 
 
 def test_gateway_reconciles_real_wsgi_calls(tmp_path):
+    from collections import Counter
     from io import BytesIO
 
     from opencode_pipeline.v2_budget import Budget, Limits, Routes
@@ -140,11 +141,13 @@ def test_gateway_reconciles_real_wsgi_calls(tmp_path):
     app = Gateway(budget, Routes((routes['orchestrator'].request_model,), (routes['developer'].request_model,),
                   ('fixture-denied-model',)), token=token, upstream_key=delegation.KEY,
                   child_role='developer', ledger=ledger, post=bridge.post)
+    counts = Counter()
+    observed = delegation.observe_http(app, counts)
 
     def request(alias, messages, tools):
         raw = json.dumps({'model': alias, 'messages': messages, 'tools': tools}).encode()
         statuses = []
-        response = b''.join(app({'HTTP_AUTHORIZATION': 'Bearer ' + token, 'PATH_INFO': '/v1/chat/completions',
+        response = b''.join(observed({'HTTP_AUTHORIZATION': 'Bearer ' + token, 'PATH_INFO': '/v1/chat/completions',
                                 'REQUEST_METHOD': 'POST', 'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': BytesIO(raw)},
                                lambda status, headers: statuses.append(status)))
         return statuses, json.loads(response)
@@ -161,6 +164,12 @@ def test_gateway_reconciles_real_wsgi_calls(tmp_path):
     assert status == ['400 Bad Request']
     result = bridge.accounting(ledger.rows(), budget.summary())
     assert result['calls'] == 2 and result['real_inference_calls'] == 0
+    # A cancelled budget refuses before any new ledger event is recorded.
+    budget.cancel()
+    status, _ = request('developer', [], [tool('edit')])
+    assert status == ['429 Too Many Requests']
+    assert counts == {200: 2, 400: 1, 429: 1}
+    assert len(ledger.rows()) == 4
 
 
 def test_requires_two_independently_observed_sessions(tmp_path, monkeypatch):
@@ -181,3 +190,20 @@ def test_requires_two_independently_observed_sessions(tmp_path, monkeypatch):
     monkeypatch.setattr(v2_r10_behavior, 'native_case', fake_case)
     assert delegation.run(tmp_path / 'out')['status'] == 'BLOCKED'
     assert calls == ['developer-edit']
+
+
+def test_fixture_http_observer_records_rejections_without_payload():
+    from collections import Counter
+
+    counts = Counter()
+    response = [b'SECRET-MARKER']
+
+    def app(env, start):
+        start('429 Too Many Requests', [('X-Secret', 'SECRET-MARKER')])
+        return response
+
+    observed = delegation.observe_http(app, counts)
+    forwarded = []
+    assert observed({}, lambda status, headers: forwarded.append(status)) is response
+    assert forwarded == ['429 Too Many Requests']
+    assert counts == {429: 1}

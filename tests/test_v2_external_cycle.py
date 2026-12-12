@@ -141,13 +141,19 @@ def test_stage_runner_blocks_after_missing_evidence(tmp_path, monkeypatch):
     def fake_case(*args, **kwargs):
         stage = kwargs['cycle_stage']
         called.append(stage)
-        return evidence(stage, cycle.contents(stage)[1]) if stage == 'author' else {'status': 'BLOCKED'}
+        return evidence(stage, cycle.contents(stage)[1]) if stage == 'author' else {
+            'status': 'BLOCKED', 'reason': 'ecc-native-command-not-succeeded',
+            'command': {'first_type': 'idle', 'first_outcome': 'failed', 'raw': 'SECRET-MARKER'},
+            'gateway': {'relay_http_statuses': [200, 429], 'requests': 3, 'raw': 'SECRET-MARKER'}}
 
     monkeypatch.setattr(v2_r10_behavior, 'native_case', fake_case)
     report = cycle.run(tmp_path / 'out')
     assert called == ['author', 'implement']
     assert report['status'] == 'BLOCKED'
     assert report['failed_stage'] == 'implement'
+    assert report['failure_diagnostic']['command']['first_outcome'] == 'failed'
+    assert report['failure_diagnostic']['gateway']['relay_http_statuses'] == [200, 429]
+    assert 'SECRET-MARKER' not in json.dumps(report)
     assert list(report['stages']) == ['author']
     assert report['tdd_cycle_qualified'] is False
     assert json.loads((tmp_path / 'out' / 'summary.json').read_text()) == report

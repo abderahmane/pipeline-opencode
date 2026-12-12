@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_docker import Docker
+from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_output_guard import validate_archive
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_actions_prepare as prep
@@ -210,6 +211,9 @@ def run(out: Path) -> dict[str, Any]:
             if result.get('status') != 'PASS':
                 report['failed_step'] = result.get('failed_step')
                 report['reason'] = result.get('reason')
+                diagnostic = safe_diagnostics(result)
+                if diagnostic:
+                    report['failure_diagnostic'] = diagnostic
                 return report
             cycle.accept(stage, result)
         if cycle.complete:

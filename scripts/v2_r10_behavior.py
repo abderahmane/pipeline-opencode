@@ -283,6 +283,11 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 result['failed_step'] = step
                 failed(journal)
                 result.update(failure_detail(exc))
+                if external_fixture and gateway is not None and 'command' in result:
+                    try:
+                        result['gateway'] = gateway.diagnostic()
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                        result['gateway'] = {'available': False}
                 if gateway is not None and 'fixture' not in result:
                     try:
                         partial = gateway.evidence()

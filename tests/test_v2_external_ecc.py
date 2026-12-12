@@ -109,3 +109,30 @@ def test_report_requires_full_command_and_tdd_witness():
     assert ecc.checked_case(result, 'tdd')['status'] == 'PASS'
     result['green']['test_sha256'] = 'not-frozen'
     assert ecc.checked_case(result, 'tdd')['status'] == 'BLOCKED'
+
+
+@pytest.mark.parametrize('outcome,expected', [('failed', 'failed'), ('SECRET-MARKER', 'other'), (None, 'missing')])
+def test_failed_command_diagnostic_is_bounded_and_stays_blocked(outcome, expected):
+    from opencode_pipeline.v2_command_api import text_events
+    from opencode_pipeline.v2_failure_detail import failure_detail, safe_diagnostics
+
+    raw = json.dumps({'data': [{'type': 'idle', 'outcome': outcome, 'error': {'message': 'Too many requests SECRET-MARKER'}},
+                              {'type': 'assistant', 'finish': 'tool-calls', 'text': 'SECRET-MARKER'}]}).encode()
+    with pytest.raises(ValueError, match='ecc-native-command-not-succeeded') as exc:
+        text_events(raw, 'planner', 'pipeline-budget/orchestrator')
+    detail = safe_diagnostics(failure_detail(exc.value))
+    assert detail['command']['first_type'] == 'idle'
+    assert detail['command']['first_outcome'] == expected
+    assert detail['command']['row_count'] == 2
+    assert detail['command']['assistant_count'] == 1
+    assert detail['command']['error_categories'] == ['provider-rate-limited']
+    assert 'SECRET-MARKER' not in json.dumps(detail)
+
+
+def test_command_missing_terminal_row_is_not_a_pass():
+    from opencode_pipeline.v2_command_api import text_events
+    from opencode_pipeline.v2_failure_detail import failure_detail
+
+    with pytest.raises(ValueError, match='ecc-native-command-not-succeeded') as exc:
+        text_events(b'{"data":[{"type":"assistant","finish":"stop"}]}', 'planner', 'pipeline-budget/orchestrator')
+    assert failure_detail(exc.value)['command']['first_type'] == 'assistant'

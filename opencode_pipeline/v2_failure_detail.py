@@ -40,6 +40,14 @@ class SessionIdentityError(ValueError):
         self.checks = dict(checks)
 
 
+class CommandOutcomeError(ValueError):
+    """A failed native command, with bounded metadata only."""
+
+    def __init__(self, diagnostic: dict[str, Any]):
+        super().__init__('ecc-native-command-not-succeeded')
+        self.diagnostic = diagnostic
+
+
 class AgentExit(ValueError):
     """Only a fixed internal label and a bounded process exit code."""
 
@@ -149,16 +157,39 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
             clean['categories'] = sorted({v for v in agent['categories'] if isinstance(v, str) and v in _AGENT_MARKERS})
         if clean:
             result['agent'] = clean
+    command = value.get('command')
+    if isinstance(command, dict):
+        clean = {}
+        for key, allowed in (
+            ('first_type', ('idle', 'assistant', 'user', 'synthetic', 'error', 'other', 'missing')),
+            ('first_outcome', ('succeeded', 'failed', 'cancelled', 'aborted', 'interrupted', 'pending', 'running', 'other', 'missing')),
+            ('assistant_finish', ('stop', 'tool-calls', 'length', 'error', 'other', 'missing')),
+        ):
+            if isinstance(command.get(key), str) and command[key] in allowed:
+                clean[key] = command[key]
+        for key in ('row_count', 'assistant_count', 'idle_count', 'error_count'):
+            if type(command.get(key)) is int and 0 <= command[key] <= 100000:
+                clean[key] = command[key]
+        if isinstance(command.get('error_categories'), list):
+            clean['error_categories'] = sorted({v for v in command['error_categories']
+                                                if isinstance(v, str) and v in _AGENT_MARKERS})
+        if clean:
+            result['command'] = clean
     gateway = value.get('gateway')
     if isinstance(gateway, dict):
         clean = {}
         if type(gateway.get('available')) is bool:
             clean['available'] = gateway['available']
-        for k in ('requests', 'results', 'successful'):
+        for k in ('requests', 'results', 'successful', 'relay_responses', 'relay_4xx', 'relay_5xx',
+                  'budget_calls', 'budget_active', 'fixture_errors', 'child_requests'):
             if type(gateway.get(k)) is int and gateway[k] >= 0:
                 clean[k] = gateway[k]
-        if isinstance(gateway.get('http_statuses'), list):
-            clean['http_statuses'] = sorted({v for v in gateway['http_statuses'] if type(v) is int and 100 <= v <= 599})
+        for key in ('http_statuses', 'relay_http_statuses'):
+            if isinstance(gateway.get(key), list):
+                clean[key] = sorted({v for v in gateway[key] if type(v) is int and 100 <= v <= 599})
+        for key in ('budget_expired', 'tool_issued', 'tool_result', 'delegation_issued', 'read_seen'):
+            if type(gateway.get(key)) is bool:
+                clean[key] = gateway[key]
         if isinstance(gateway.get('transport_errors'), list):
             clean['transport_errors'] = []
             for row in gateway['transport_errors']:
@@ -186,6 +217,8 @@ def failure_detail(exc: BaseException) -> dict[str, Any]:
         result['identity_checks'] = {k: exc.checks[k] for k in (
             'root', 'agent', 'model', 'provider', 'session_succeeded', 'idle_first', 'idle_succeeded')
             if k in exc.checks and type(exc.checks[k]) is bool}
+    if isinstance(exc, CommandOutcomeError):
+        result.update(safe_diagnostics({'command': exc.diagnostic}))
     if isinstance(exc, AgentExit) and type(exc.code) is int and -255 <= exc.code <= 255:
         result['exit_code'] = exc.code
         result.update(safe_diagnostics({'agent': exc.agent_diagnostic, 'gateway': exc.gateway_diagnostic}))
