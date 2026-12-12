@@ -49,7 +49,8 @@ def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[st
     cid = report.get('campaign')
     if not isinstance(cid, str) or not re.fullmatch('[a-f0-9]{24}', cid):
         raise ValueError('release-campaign-id')
-    quota = ProbeQuota(Path.home() / '.opencode-v2-gateway-probes')
+    quota_dir = Path.home() / '.opencode-v2-gateway-probes'
+    quota = hosted_live.campaign_quota(quota_dir) if os.getenv('GITHUB_ACTIONS') == 'true' else ProbeQuota(quota_dir)
     sealed = Campaign(quota, cid).summary()
     if (sealed['status'] != 'LIVE_STAGED_PUBLIC_CYCLE_PASS'
             or set(sealed['stages']) != set(STAGES)
@@ -90,7 +91,9 @@ def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[st
 
 def deliver_public_canary(out: Path, cycle: dict[str, Any]) -> dict[str, Any]:
     """Publish only the sealed, already constrained public declarative file."""
-    campaign = Campaign(ProbeQuota(Path.home() / '.opencode-v2-gateway-probes'), cycle['campaign'])
+    quota_dir = Path.home() / '.opencode-v2-gateway-probes'
+    quota = hosted_live.campaign_quota(quota_dir) if os.getenv('GITHUB_ACTIONS') == 'true' else ProbeQuota(quota_dir)
+    campaign = Campaign(quota, cycle['campaign'])
     raw = campaign.final_export()
     digest = hashlib.sha256(raw).hexdigest()
     if digest != cycle['stages']['reaudit']['export_sha256']:
@@ -136,7 +139,7 @@ def run(out: Path, expected_tree: str, *, confirmed: bool,
                              'cross_runner_proven': False}
     if reservation is not None:
         report['github_reservation'] = reservation
-        report['quota_scope'] = 'one-hosted-campaign-per-repository-utc-day-exclusive-account'
+        report['quota_scope'] = 'hosted-campaign-budget-charged-to-each-reserved-utc-day-exclusive-account'
     step = 'live-cycle'
     try:
         cycle = live_run(out / 'cycle', confirmed=True, native_ecc=True, qualification=qualification)
@@ -144,6 +147,10 @@ def run(out: Path, expected_tree: str, *, confirmed: bool,
             raise ValueError('release-cycle-blocked')
         step = 'reconcile-evidence'
         report['cycle_verification'] = verify_campaign(out / 'cycle', cycle, current.identity)
+        if reservation is not None:
+            attempts = report['cycle_verification'].get('local_attempts')
+            if type(attempts) is not int or not 1 <= attempts <= reservation['metadata']['budget']:
+                raise ValueError('release-hosted-budget-proof')
         step = 'source-recheck'
         if (source_identity() != source or qualified.load(qualification, Docker()).identity != current.identity
                 or (hosted and hosted_live.require() != reservation)):

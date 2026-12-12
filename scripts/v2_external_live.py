@@ -463,7 +463,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             recipe = guidance(ecc_source, command_name)
         runtime.clear()
         runtime['runtime_step'] = 'quota-initialization'
-        quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
+        quota_dir = out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes'
+        quota = hosted_live.campaign_quota(quota_dir) if hosted_cycle else ProbeQuota(quota_dir)
         campaign = Campaign(quota, cycle_id) if cycle_id is not None else None
         handoff = Handoff(quota, campaign_id) if campaign_id is not None else None
         audit_input = handoff.claim(rid, route, pilot_role) if handoff is not None else None
@@ -492,7 +493,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         with RunJournal(out / rid, rid) as journal:
             volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
             native_step = 'budget-and-ledger'
-            budget = Budget(journal.root / 'budget.db', rid, Limits(native_call_limit(route), 240, 1))
+            call_limit = hosted_live.campaign_budget() if hosted_cycle else native_call_limit(route)
+            budget = Budget(journal.root / 'budget.db', rid, Limits(call_limit, 240, 1))
             ledger = Ledger(journal.root / 'ledger.db', rid, 'code-review' if spec is not None else 'tdd')
             native_step = 'trusted-gateway'
             quota.start_native_run(rid, route, pilot_role)

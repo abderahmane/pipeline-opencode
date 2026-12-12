@@ -230,7 +230,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # One create-only repository-owned reservation per UTC day. No provider secret here.
+  # Append-only daily quota reservations. No provider secret here.
   gateway-live-reserve:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
@@ -255,11 +255,12 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
-      - name: Reserve the entire UTC day (create-only remote ref)
+      - name: Reserve campaign budget on covered UTC days
         id: reserve
         env:
           GITHUB_TOKEN: ${{ github.token }}
           V2_GITHUB_E2E_DAY: ${{ vars.V2_GITHUB_E2E_DAY }}
+          V2_GITHUB_E2E_BUDGET: ${{ vars.V2_GITHUB_E2E_BUDGET }}
         run: python -m scripts.v2_github_live reserve
 
   gateway-live-e2e:
@@ -286,7 +287,7 @@ jobs:
         run: >-
           python -m scripts.v2_final_qualification --authorize-synthetic
           --profile python-unittest --out "$RUNNER_TEMP/v2-live-qualified"
-      - name: Run seven real native OpenCode sessions with ECC and durable day reservation
+      - name: Run seven real native OpenCode sessions with ECC and durable campaign reservation
         env:
           GITHUB_TOKEN: ${{ github.token }}
           V2_GITHUB_E2E_DAY: ${{ vars.V2_GITHUB_E2E_DAY }}

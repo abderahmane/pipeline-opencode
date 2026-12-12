@@ -1,13 +1,14 @@
-"""One hosted GitHub LIVE staged campaign per isolated account and UTC day.
+"""Hosted LIVE reservations with append-only per-day Git ledgers.
 
-A create-only Git ref burns the entire 100-attempt allocation, even on
-cancellation, error or lost response. Only the reservation job can write.
-The inference job verifies that remote object then drops its read-only token.
-This is not a general cross-host quota service or autonomous issue admission.
+A non-force ref update reserves a campaign budget on each covered UTC day.
+Failed and partial reservations are never refunded. The read-only inference
+job verifies the ledger entries, then drops its GitHub token. Only the shared
+local campaign quota authorizes sends. This is not a global quota service.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,19 +26,26 @@ from requests.exceptions import RequestException
 
 from opencode_pipeline.v2_external_gateway import (
     NATIVE_DAILY_CALLS,
+    ProbeQuota,
     Reply,
+    Reservation,
     Route,
     Transport,
+    native_call_limit,
 )
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_install as install
 
 BRANCH = 'refs/heads/opencode-v2-freellmapi'
-SCHEMA = 'v2-github-live-reservation/1'
+SCHEMA = 'v2-github-live-reservation/2'
 REF_PREFIX = 'refs/heads/opencode-v2-live-quota/groq-'
-RESERVE_MARGIN = timedelta(minutes=60)
-EXECUTE_MARGIN = timedelta(minutes=45)
-SEND_MARGIN = timedelta(minutes=5)
+# Coverage planning, never a forbidden start hour. The job is bounded to 60
+# minutes; reserve a second day when the reservation may lead to a crossing.
+COVERAGE = timedelta(hours=2)
+# A delayed runner must not send into an unreserved day.
+SEND_COVERAGE = timedelta(minutes=5)
+DEFAULT_BUDGET = 50
+MIN_BUDGET = 7
 
 
 def now() -> datetime:
@@ -68,22 +76,73 @@ def _context() -> dict[str, Any]:
     return {'repository': repo, 'run_id': run, 'attempt': 1, 'commit': _sha(os.getenv('GITHUB_SHA'))}
 
 
-def _window(margin: timedelta) -> str:
-    instant = now()
-    day = instant.date()
-    midnight = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
-    if midnight - instant <= margin or os.getenv('V2_GITHUB_E2E_DAY') != day.isoformat():
-        raise ValueError('github-live-utc-window')
-    return day.isoformat()
+def _day(value: Any) -> str:
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError('github-live-day')
+    return value
 
 
-def _metadata(day: str) -> dict[str, Any]:
+def _days(day: str, values: Any) -> list[str]:
+    if not isinstance(values, list) or len(values) not in (1, 2) or values[0] != day:
+        raise ValueError('github-live-days')
+    result = [_day(value) for value in values]
+    if len(result) == 2 and result[1] != (date.fromisoformat(day) + timedelta(days=1)).isoformat():
+        raise ValueError('github-live-days')
+    return result
+
+
+def _budget(value: Any) -> int:
+    if type(value) is not int or not MIN_BUDGET <= value <= NATIVE_DAILY_CALLS:
+        raise ValueError('github-live-budget')
+    return int(value)
+
+
+def _metadata(day: str, days: list[str], budget: int) -> dict[str, Any]:
     context = _context()
     identity = source()
     if identity['commit'] != context['commit'] or NATIVE_DAILY_CALLS != 100:
         raise ValueError('github-live-source-or-cap')
     return {'schema': SCHEMA, **context, 'tree': identity['tree'], 'day': day,
+            'days': _days(day, days), 'budget': _budget(budget),
             'provider': 'groq', 'cap': 100, 'ref': REF_PREFIX + day}
+
+
+def _validate_metadata(metadata: Any) -> dict[str, Any]:
+    fields = {'schema', 'repository', 'run_id', 'attempt', 'commit', 'tree', 'day',
+              'days', 'budget', 'provider', 'cap', 'ref'}
+    if (not isinstance(metadata, dict) or set(metadata) != fields
+            or metadata['schema'] != SCHEMA or metadata['provider'] != 'groq'
+            or type(metadata['cap']) is not int or metadata['cap'] != NATIVE_DAILY_CALLS
+            or type(metadata['attempt']) is not int or metadata['attempt'] != 1
+            or metadata['repository'] != _context()['repository']
+            or not isinstance(metadata['run_id'], str)
+            or not re.fullmatch('[1-9][0-9]{0,19}', metadata['run_id'])):
+        raise ValueError('github-live-metadata')
+    day = _day(metadata['day'])
+    _days(day, metadata['days'])
+    _budget(metadata['budget'])
+    _sha(metadata['commit'])
+    _sha(metadata['tree'])
+    if metadata['ref'] != REF_PREFIX + day:
+        raise ValueError('github-live-metadata')
+    return dict(metadata)
+
+
+def _covered(metadata: dict[str, Any], *, send: bool = False) -> None:
+    instant = now()
+    days = metadata['days']
+    if (instant.date().isoformat() not in days
+            or (send and (instant + SEND_COVERAGE).date().isoformat() not in days)):
+        raise ValueError('github-live-unreserved-day')
+
+
+def _reservation_ids(value: Any, days: list[str]) -> list[str]:
+    if not isinstance(value, str):
+        raise ValueError('github-live-sha')
+    ids = [_sha(part) for part in value.split(',')]
+    if len(ids) != len(days) or len(set(ids)) != len(ids):
+        raise ValueError('github-live-sha')
+    return ids
 
 
 def _message(metadata: dict[str, Any]) -> str:
@@ -99,7 +158,7 @@ class Api:
         self.repo = str(_context()['repository'])
         self.token = token
 
-    def call(self, method: str, path: str, expected: int, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(self, method: str, path: str, expected: int, body: dict[str, Any] | None = None, *, missing_ok: bool = False) -> dict[str, Any]:
         with requests.Session() as session:
             session.trust_env = False
             response = session.request(method, 'https://api.github.com/repos/' + self.repo + '/' + path,
@@ -107,6 +166,8 @@ class Api:
                                        headers={'Authorization': 'Bearer ' + self.token,
                                                 'Accept': 'application/vnd.github+json',
                                                 'X-GitHub-Api-Version': '2022-11-28'})
+            if missing_ok and method == 'GET' and response.status_code == 404:
+                return {}
             if response.status_code != expected or len(response.content) > 1024 * 1024:
                 raise ValueError('github-live-api-status')
             row = response.json()
@@ -115,43 +176,113 @@ class Api:
             return dict(row)
 
 
-def _ref(row: dict[str, Any], metadata: dict[str, Any], sha: str) -> None:
+def _ref(row: dict[str, Any], day: str) -> str:
     target = row.get('object')
-    if (row.get('ref') != metadata['ref'] or not isinstance(target, dict)
-            or target.get('type') != 'commit' or target.get('sha') != sha):
+    if (row.get('ref') != REF_PREFIX + day or not isinstance(target, dict)
+            or target.get('type') != 'commit'):
         raise ValueError('github-live-ref')
+    return _sha(target.get('sha'))
+
+
+def _entry(api: Api, sha: str, day: str) -> tuple[dict[str, Any], str | None]:
+    commit = api.call('GET', 'git/commits/' + sha, 200)
+    message = commit.get('message')
+    if not isinstance(message, str):
+        raise ValueError('github-live-ledger-entry')
+    entry = json.loads(message)
+    if (not isinstance(entry, dict) or set(entry) != {'metadata', 'ledger_day', 'previous'}
+            or entry['ledger_day'] != day or _message(entry) != commit.get('message')):
+        # Old whole-day reservations and unknown formats are never migrated
+        # or overwritten: the entire old allocation remains burned.
+        raise ValueError('github-live-ledger-entry')
+    metadata = _validate_metadata(entry['metadata'])
+    previous = None if entry['previous'] is None else _sha(entry['previous'])
+    tree = commit.get('tree')
+    parents = commit.get('parents')
+    if (day not in metadata['days'] or commit.get('sha') != sha
+            or not isinstance(tree, dict) or tree.get('sha') != metadata['tree']
+            or not isinstance(parents, list) or len(parents) != 1 or not isinstance(parents[0], dict)
+            or parents[0].get('sha') != (previous or metadata['commit'])):
+        raise ValueError('github-live-remote-proof')
+    return metadata, previous
+
+
+def _ledger(api: Api, day: str) -> list[tuple[str, dict[str, Any]]]:
+    ref = api.call('GET', 'git/ref/' + (REF_PREFIX + day).removeprefix('refs/'), 200, missing_ok=True)
+    if not ref:
+        return []
+    head: str | None = _ref(ref, day)
+    rows: list[tuple[str, dict[str, Any]]] = []
+    used = 0
+    runs: set[str] = set()
+    while head is not None:
+        if len(rows) >= NATIVE_DAILY_CALLS // MIN_BUDGET or any(sha == head for sha, _ in rows):
+            raise ValueError('github-live-ledger-bound')
+        metadata, previous = _entry(api, head, day)
+        used += metadata['budget']
+        if used > NATIVE_DAILY_CALLS or metadata['run_id'] in runs:
+            raise ValueError('github-live-ledger-cap-or-replay')
+        runs.add(metadata['run_id'])
+        rows.append((head, metadata))
+        head = previous
+    return rows
+
+
+def _append(api: Api, day: str, metadata: dict[str, Any]) -> str:
+    rows = _ledger(api, day)
+    if (sum(row['budget'] for _, row in rows) + metadata['budget'] > NATIVE_DAILY_CALLS
+            or any(row['run_id'] == metadata['run_id'] for _, row in rows)):
+        raise ValueError('github-live-ledger-cap-or-replay')
+    previous = rows[0][0] if rows else None
+    entry = {'metadata': metadata, 'ledger_day': day, 'previous': previous}
+    commit = api.call('POST', 'git/commits', 201,
+                      {'message': _message(entry), 'tree': metadata['tree'],
+                       'parents': [previous or metadata['commit']]})
+    sha = _sha(commit.get('sha'))
+    ref = REF_PREFIX + day
+    if previous is None:
+        row = api.call('POST', 'git/refs', 201, {'ref': ref, 'sha': sha})
+    else:
+        # A non-force update is atomic: siblings from the same old head
+        # cannot both win. No retry, force update, deletion or refund.
+        row = api.call('PATCH', 'git/refs/' + ref.removeprefix('refs/'), 200,
+                       {'sha': sha, 'force': False})
+    if _ref(row, day) != sha:
+        raise ValueError('github-live-ref')
+    return sha
 
 
 def reserve(api: Api) -> dict[str, Any]:
-    day = _window(RESERVE_MARGIN)
-    metadata = _metadata(day)
-    commit = api.call('POST', 'git/commits', 201,
-                      {'message': _message(metadata), 'tree': metadata['tree'], 'parents': [metadata['commit']]})
-    sha = _sha(commit.get('sha'))
-    if _window(RESERVE_MARGIN) != day:
-        raise ValueError('github-live-utc-window')
-    # Atomic create, never update/delete/force/retry. Conflicts and uncertain
-    # responses block inference. A completed ref reserves the entire day.
-    row = api.call('POST', 'git/refs', 201, {'ref': metadata['ref'], 'sha': sha})
-    _ref(row, metadata, sha)
-    return {'sha': sha, 'metadata': metadata}
+    instant = now()
+    day = instant.date().isoformat()
+    if os.getenv('V2_GITHUB_E2E_DAY') not in (day, 'manual'):
+        raise ValueError('github-live-authorization')
+    raw_budget = os.getenv('V2_GITHUB_E2E_BUDGET', '') or str(DEFAULT_BUDGET)
+    if not re.fullmatch('[0-9]{1,3}', raw_budget):
+        raise ValueError('github-live-budget')
+    end_day = (instant + COVERAGE).date().isoformat()
+    days = [day] if end_day == day else [day, end_day]
+    metadata = _metadata(day, days, _budget(int(raw_budget)))
+    # If the second reservation fails, the first remains burned; no LIVE
+    # permit is issued until every covered day is reserved and verified.
+    ids = [_append(api, covered, metadata) for covered in days]
+    _covered(metadata, send=True)
+    return {'sha': ','.join(ids), 'metadata': metadata}
 
 
 def verify(api: Api, sha: str, day: str) -> dict[str, Any]:
-    if day != _window(EXECUTE_MARGIN):
-        raise ValueError('github-live-utc-window')
-    sha = _sha(sha)
-    metadata = _metadata(day)
-    row = api.call('GET', 'git/ref/' + metadata['ref'].removeprefix('refs/'), 200)
-    _ref(row, metadata, sha)
-    commit = api.call('GET', 'git/commits/' + sha, 200)
-    tree = commit.get('tree')
-    parents = commit.get('parents')
-    if (commit.get('sha') != sha or commit.get('message') != _message(metadata)
-            or not isinstance(tree, dict) or tree.get('sha') != metadata['tree']
-            or not isinstance(parents, list) or len(parents) != 1 or not isinstance(parents[0], dict)
-            or parents[0].get('sha') != metadata['commit']):
+    day = _day(day)
+    first = _sha(sha.split(',')[0])
+    matches = [row for key, row in _ledger(api, day) if key == first]
+    if len(matches) != 1:
         raise ValueError('github-live-remote-proof')
+    metadata = matches[0]
+    if metadata != _metadata(day, metadata['days'], metadata['budget']):
+        raise ValueError('github-live-source-or-cap')
+    for covered, key in zip(metadata['days'], _reservation_ids(sha, metadata['days']), strict=True):
+        if (key, metadata) not in _ledger(api, covered):
+            raise ValueError('github-live-remote-proof')
+    _covered(metadata, send=True)
     return {'sha': sha, 'metadata': metadata}
 
 
@@ -187,23 +318,18 @@ def _read() -> tuple[dict[str, Any], str]:
     row = json.loads(raw)
     if not isinstance(row, dict) or set(row) != {'sha', 'metadata'}:
         raise ValueError('github-live-permit')
-    _sha(row['sha'])
-    metadata = row['metadata']
-    day = _window(SEND_MARGIN)
-    context = _context()
-    if (not isinstance(metadata, dict) or set(metadata) != set(context) | {'schema', 'tree', 'day', 'provider', 'cap', 'ref'}
-            or any(metadata.get(k) != v for k, v in context.items()) or metadata.get('day') != day
-            or metadata.get('schema') != SCHEMA or metadata.get('provider') != 'groq'
-            or metadata.get('cap') != NATIVE_DAILY_CALLS or metadata.get('cap') != 100
-            or metadata.get('ref') != REF_PREFIX + day):
+    metadata = _validate_metadata(row['metadata'])
+    _reservation_ids(row['sha'], metadata['days'])
+    if any(metadata.get(k) != v for k, v in _context().items()):
         raise ValueError('github-live-permit-binding')
-    _sha(metadata.get('tree'))
+    _covered(metadata)
     return dict(row), hashlib.sha256(raw).hexdigest()
 
 
 def begin() -> dict[str, Any]:
     receipt, digest = _read()
-    if receipt['metadata'] != _metadata(_window(SEND_MARGIN)):
+    metadata = receipt['metadata']
+    if metadata != _metadata(metadata['day'], metadata['days'], metadata['budget']):
         raise ValueError('github-live-source-or-cap')
     path = _directory() / 'started'
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -226,9 +352,45 @@ def require() -> dict[str, Any]:
     return receipt
 
 
+class CampaignQuota(ProbeQuota):
+    """Host-only cap on a fresh campaign HOME; no changes to packaged policy."""
+
+    def __init__(self, directory: Path, day: str, budget: int):
+        super().__init__(directory, day=lambda: day)
+        self.budget = _budget(budget)
+
+    def reserve(self, route: Route, *, native: bool = False, run_id: str | None = None,
+                role: str | None = None) -> Reservation:
+        if not native or route.provider != 'groq' or route.gateway != 'freellmapi':
+            raise ValueError('github-live-route')
+        # Every hosted writer uses this same advisory lock, across processes.
+        # SQLite still performs its own original BEGIN IMMEDIATE reservation.
+        # The runner's private HOME is never shared with another campaign.
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            if self.summary(route)['attempts'] >= self.budget:
+                raise ValueError('gateway-local-quota-exhausted')
+            slot = super().reserve(route, native=True, run_id=run_id, role=role)
+            return Reservation(slot.attempt, self.budget - native_call_limit(route) + slot.remaining)
+
+
+def campaign_budget() -> int:
+    return _budget(require()['metadata']['budget'])
+
+
+def campaign_quota(directory: Path) -> CampaignQuota:
+    metadata = require()['metadata']
+    day = _day(metadata['day'])
+    budget = _budget(metadata['budget'])
+    # Charge the full allocation on ALL covered dates. The local anchor keeps
+    # the sealed seven-stage chain stable; it is not the actual call UTC date.
+    return CampaignQuota(directory, day, budget)
+
+
 def guarded_transport(send: Transport) -> Transport:
     def guarded(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
-        require()
+        _covered(require()['metadata'], send=True)
         if route.gateway != 'freellmapi' or route.provider != 'groq':
             raise ValueError('github-live-route')
         return send(route, key, body)

@@ -52,9 +52,11 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
     if qualification is None:
         raise ValueError('live-cycle-qualified-resources-required')
     current = qualified.load(qualification, Docker())
-    quota = ProbeQuota(Path.home() / '.opencode-v2-gateway-probes')
+    quota_dir = Path.home() / '.opencode-v2-gateway-probes'
+    quota = hosted_live.campaign_quota(quota_dir) if hosted else ProbeQuota(quota_dir)
     # A lower bound only; each actual attempt still reserves atomically.
-    if quota.summary(base)['attempts'] + len(STAGES) > native_call_limit(base):
+    call_limit = hosted_live.campaign_budget() if hosted else native_call_limit(base)
+    if quota.summary(base)['attempts'] + len(STAGES) > call_limit:
         raise ValueError('live-cycle-insufficient-quota')
     out.mkdir(mode=0o700)
     campaign_id = secrets.token_hex(12)

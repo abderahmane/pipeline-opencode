@@ -64,6 +64,35 @@ def test_full_persistent_chain(tmp_path):
     assert campaign.summary()['audit_independence_proven'] is False
 
 
+def test_hosted_chain_survives_midnight_with_same_campaign_budget(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from scripts import v2_github_live as hosted
+
+    permit = {'metadata': {'day': '2026-12-12', 'budget': 7,
+                           'days': ['2026-12-12', '2026-12-13']}}
+    monkeypatch.setattr(hosted, 'require', lambda: permit)
+    monkeypatch.setattr(hosted, 'now', lambda: datetime(2026, 12, 12, 23, 59, tzinfo=UTC))
+    previous = None
+    for i, stage in enumerate(STAGES):
+        if i == 3:
+            monkeypatch.setattr(hosted, 'now', lambda: datetime(2026, 12, 13, 0, 1, tzinfo=UTC))
+        q = hosted.campaign_quota(tmp_path / 'quota')
+        campaign = Campaign(q, CID)
+        spec = stage_spec(stage)
+        rid = f'{i:024x}'
+        raw = archive(tmp_path, spec.before) if previous is None else previous
+        assert campaign.claim(stage, rid, route_for(stage), raw) == raw
+        seal(q, rid, route_for(stage), spec.role)
+        previous = archive(tmp_path, spec.after)
+        campaign.complete(stage, rid, route_for(stage), previous, **proof(stage))
+    assert campaign.final_export() == previous
+    assert campaign.summary()['status'] == 'LIVE_STAGED_PUBLIC_CYCLE_PASS'
+    assert q.summary(route_for('audit'))['attempts'] == 7
+    with pytest.raises(ValueError, match='quota-exhausted'):
+        q.reserve(route_for('audit'), native=True)
+
+
 def test_refuse_order_replay_and_wrong_route(tmp_path):
     q = ProbeQuota(tmp_path / 'quota')
     c = Campaign(q, CID)

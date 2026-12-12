@@ -18,38 +18,43 @@ a genuine issue or production admission. It delivers the actual final sealed
    pilot and not used by any other workflow, branch, host, user or application
    that UTC day. Confirm its available quota and service limits. The code cannot
    independently prove free billing or global upstream attempts. No paid fallback.
-3. Retain the existing protected environment `v2-gateway-freellmapi`, its five
-   non-confidential variables and its bootstrap-only `V2_GATEWAY_ENV_FILE`
-   secret. Set the **repository Actions variable** `V2_GITHUB_E2E_DAY` to the
-   intended current UTC date (YYYY-MM-DD); this is an explicit day-limited
-   operator authorization. Do not set until the automatic qualification passes.
+3. Retain the protected environment `v2-gateway-freellmapi`, its five public
+   variables and its bootstrap-only `V2_GATEWAY_ENV_FILE` secret. Set repository
+   Actions variable `V2_GITHUB_E2E_DAY` to `manual` for any-hour authorization
+   or the intended current UTC date (YYYY-MM-DD) for a date-limited launch.
+   Optional `V2_GITHUB_E2E_BUDGET` is an integer 7–100 (default 50). It is the
+   **maximum reserved attempts per entire campaign**, not a promise that seven
+   sessions fit. Configure only after automatic qualification passes.
 4. Manually dispatch **quality-v2-maintenance** on `opencode-v2-freellmapi`.
    Select `freellmapi` and `confirm_free_only=true` if inputs are available.
-   If the default branch's form has no inputs, a manual dispatch with the dated
-   variable also authorizes the pilot. Remove the variable after dispatch/run.
-   A stale day, wrong branch, push or rerun cannot authorize a campaign.
-5. Reserve with more than 60 minutes left in the UTC day; verify the reservation
-   for execution with more than 45 minutes left. The earlier automatic jobs and
-   resource qualification also need time. The unchanged five-minute transport
-   cutoff can abort a slow campaign; completing before it is not guaranteed.
-   The reservation job uses
-   the built-in GitHub token with `contents:write` to create exactly one new
-   `refs/heads/opencode-v2-live-quota/groq-YYYY-MM-DD` ref. Its commit binds the
-   exact source tree, reviewed commit, repository, run id, attempt and 100-call
-   allocation. Never delete, move or reuse reservation refs. Restrict their
-   updates and deletions where feasible. Do not relax repository protections to
-   force a successful reservation. A conflict or uncertain API response fails
-   closed, and a created reservation burns the entire day, even for cancellation
-   or zero calls. No retries and no refund. The historical manual FreeLLMAPI
-   single-role path is replaced on this branch; OmniRoute stays explicit and is
-   not part of this pilot.
-6. The inference job uses read-only GitHub permission and a fresh local HOME.
-   It qualifies resources on its own Docker daemon, reads and validates the
-   remote reservation and consumes a local once-only receipt. The token is
-   removed before inference; the native shared SQLite quota remains mandatory.
-   All actual transports are bounded by the reserved day; no requests in its
-   final five minutes. Only trusted reviewed workflow code may consume this
-   account. This is not a general cross-repository or cross-host quota service.
+   If the default branch's form has no inputs, the explicit `manual` or dated
+   variable authorizes the manual dispatch. Confirm the free-only account and
+   available quota for every covered day before dispatch. Remove the variable
+   after the run. Wrong branch, push or rerun cannot authorize a campaign.
+5. There is no forbidden start hour. The reservation job plans coverage for the
+   next two hours, reserving the same campaign budget on the next UTC day when
+   the job may cross midnight. Each UTC day has its own durable append-only
+   `refs/heads/opencode-v2-live-quota/groq-YYYY-MM-DD` ledger. A new commit
+   binds the source tree/commit, repo/run/attempt, provider, budget and covered
+   dates. First append creates the ref; further appends use non-force updates
+   with the previous head as sole parent. A competing sibling loses. The sum
+   of all budgets for each day must be at most 100. No refunds, retries, force
+   updates or deletion, even after zero calls, cancellation or partial two-day
+   reservation. Old schema-1 day reservations remain fully burned. Protect
+   these refs from outside updates/deletion and use an exclusive account.
+6. The inference job has read-only GitHub permissions, verifies all reserved
+   entries in their current day-ledger histories, consumes a local once-only
+   receipt and drops its token. Its fresh HOME has a shared SQLite ledger
+   anchored to the campaign's reservation date, with a lower campaign budget
+   enforced atomically by a host-only lock. All seven sessions share that cap.
+   All actual transports require coverage of the current date and next five
+   minutes, including during a midnight crossing; only an unexpectedly delayed
+   runner outside the reserved dates is refused. This is conservative: the
+   **full budget is burned on every reserved date** regardless of the actual
+   UTC distribution of requests. No global proof of actual upstream calls or
+   free billing. One LIVE job at a time, and no automatic retries or paid fallback.
+   Historical single-role FreeLLMAPI is replaced on this branch; OmniRoute
+   remains explicit and outside this pilot. No agent receives a GitHub token.
 7. Inspect `gateway-live-e2e-<run_id>-<attempt>` artifacts. Require
    `FINAL_PUBLIC_PILOT_PASS`, seven sealed stages, six verified native command
    witnesses, qualified resource identity, quota evidence and matching canary
@@ -57,6 +62,13 @@ a genuine issue or production admission. It delivers the actual final sealed
    No raw model messages, secrets, SQLite or unreviewed archive are uploaded.
 
 ## Limits
+
+The two-hour coverage is not a launch deadline. A default 50-attempt allocation
+permits up to two campaigns on an otherwise unused UTC day; crossing midnight
+can consume half of the next day before any calls. If a job is queued unusually
+long and its reserved coverage expires, it fails closed. A multi-day reservation
+can be partial on failure; all entries that were created remain burned.
+
 
 WorkBuddy's existing trusted-host path is unchanged; do not use the same account
 there during a reserved day. Native autonomy, independent audit, actual GitLab

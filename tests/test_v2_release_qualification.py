@@ -188,7 +188,8 @@ def test_public_delivery_uses_sealed_export(sealed):
 
 def test_hosted_release_binds_reservation_to_source(local, monkeypatch):
     monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-    permit = {'metadata': SOURCE.copy()}
+    permit = {'metadata': {**SOURCE, 'budget': 50}}
+    q.verify_campaign.return_value = {'status': 'PASS', 'stages': 7, 'local_attempts': 30}
     monkeypatch.setattr(q.hosted_live, 'begin', Mock(return_value=permit))
     monkeypatch.setattr(q.hosted_live, 'require', Mock(return_value=permit))
     monkeypatch.setattr(q, 'deliver_public_canary', Mock(return_value={'scope': 'public'}))
@@ -198,3 +199,17 @@ def test_hosted_release_binds_reservation_to_source(local, monkeypatch):
     assert report['pilot_only'] is True
     assert report['native_delegation_qualified'] is False
     assert report['cross_runner_proven'] is False
+
+
+def test_hosted_release_refuses_over_budget(local, monkeypatch):
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    permit = {'metadata': {**SOURCE, 'budget': 50}}
+    q.verify_campaign.return_value = {'status': 'PASS', 'stages': 7, 'local_attempts': 51}
+    monkeypatch.setattr(q.hosted_live, 'begin', Mock(return_value=permit))
+    monkeypatch.setattr(q.hosted_live, 'require', Mock(return_value=permit))
+    deliver = Mock()
+    monkeypatch.setattr(q, 'deliver_public_canary', deliver)
+    report = q.run(local, TREE, confirmed=True, qualification=q.qualified.Qualification(local.parent, 'd' * 64))
+    assert report['status'] == 'BLOCKED'
+    assert report['failed_step'] == 'reconcile-evidence'
+    deliver.assert_not_called()
