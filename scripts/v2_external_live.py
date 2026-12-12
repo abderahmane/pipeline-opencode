@@ -60,7 +60,7 @@ from opencode_pipeline.v2_failure_detail import (
     transport_diagnostic,
 )
 from opencode_pipeline.v2_ledger import Ledger
-from opencode_pipeline.v2_live_cycle import Campaign, check_route, stage_spec, verify_archive
+from opencode_pipeline.v2_live_cycle import Campaign, check_route, verify_archive
 from opencode_pipeline.v2_output_guard import inspect_export, validate_archive
 from opencode_pipeline.v2_pilot_profile import edit_config
 from opencode_pipeline.v2_real_provider import build_gateway

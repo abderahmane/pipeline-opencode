@@ -11,7 +11,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Route, native_call_limit
+from opencode_pipeline.v2_external_gateway import (
+    PORTS,
+    ProbeQuota,
+    Route,
+    native_call_limit,
+)
 from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
