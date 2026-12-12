@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .v2_budget import ROLES
 from .v2_contract import parse_json
 
 GATEWAYS = frozenset({'freellmapi', 'omniroute'})
@@ -133,33 +134,97 @@ class ProbeQuota:
             os.close(fd)
         self.day = day or (lambda: datetime.now(UTC).date().isoformat())
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             db.execute('CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, day TEXT NOT NULL, '
                        'gateway TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, '
                        'request_model TEXT NOT NULL, status TEXT NOT NULL, http INTEGER, tokens INTEGER)')
+            # In-place migration preserves every legacy reservation, including PENDING.
+            columns = {row[1] for row in db.execute('PRAGMA table_info(attempts)')}
+            for column in ('run_id', 'role'):
+                if column not in columns:
+                    db.execute(f'ALTER TABLE attempts ADD COLUMN {column} TEXT')
+            db.execute('CREATE TABLE IF NOT EXISTS native_runs (id TEXT PRIMARY KEY, day TEXT NOT NULL, '
+                       'gateway TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, '
+                       'request_model TEXT NOT NULL, port INTEGER NOT NULL, dispatch INTEGER NOT NULL, '
+                       'role TEXT NOT NULL, status TEXT NOT NULL)')
+            db.execute('CREATE INDEX IF NOT EXISTS attempts_run ON attempts(run_id)')
 
-    def reserve(self, route: Route, *, native: bool = False) -> Reservation:
+    def _binding(self, route: Route, role: str, day: str) -> tuple[str, str, str, str, str, int, int, str]:
+        if role not in ROLES:
+            raise ValueError('gateway-run-role')
+        return (day, route.gateway, route.provider, route.model, route.request_model,
+                route.port, int(route.qualified_dispatch), role)
+
+    def start_native_run(self, run_id: str, route: Route, role: str) -> None:
+        if not re.fullmatch(r'[a-f0-9]{24}', run_id):
+            raise ValueError('gateway-run-id')
+        binding = self._binding(route, role, self.day())
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                db.execute('INSERT INTO native_runs VALUES (?,?,?,?,?,?,?,?,?,?)', (run_id, *binding, 'OPEN'))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('gateway-run-replay') from exc
+
+    def _require_open(self, db: sqlite3.Connection, run_id: str, route: Route, role: str, day: str) -> None:
+        row = db.execute('SELECT day,gateway,provider,model,request_model,port,dispatch,role,status '
+                         'FROM native_runs WHERE id=?', (run_id,)).fetchone()
+        if row != (*self._binding(route, role, day), 'OPEN'):
+            raise ValueError('gateway-run-binding')
+
+    def reserve(self, route: Route, *, native: bool = False, run_id: str | None = None,
+                role: str | None = None) -> Reservation:
+        if (run_id is None) != (role is None) or (run_id is not None and not native):
+            raise ValueError('gateway-run-binding')
         day, attempt = self.day(), uuid.uuid4().hex
         ceiling = NATIVE_DAILY_CALLS if native else DAILY_CALLS
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            if run_id is not None and role is not None:
+                self._require_open(db, run_id, route, role, day)
             row = db.execute('SELECT COUNT(*) FROM attempts WHERE day=? AND provider=?',
                              (day, route.provider)).fetchone()
             if row is None or type(row[0]) is not int or not 0 <= row[0] < ceiling:
                 raise ValueError('gateway-local-quota-exhausted')
             count = int(row[0]) + 1
-            db.execute('INSERT INTO attempts VALUES (?,?,?,?,?,?,?,NULL,NULL)',
-                       (attempt, day, route.gateway, route.provider, route.model, route.request_model, 'PENDING'))
+            db.execute('INSERT INTO attempts(id,day,gateway,provider,model,request_model,status,http,tokens,run_id,role) '
+                       'VALUES (?,?,?,?,?,?,?,NULL,NULL,?,?)',
+                       (attempt, day, route.gateway, route.provider, route.model, route.request_model,
+                        'PENDING', run_id, role))
         return Reservation(attempt, ceiling - count)
 
     def summary(self, route: Route) -> dict[str, Any]:
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
-            rows = db.execute('SELECT status, tokens FROM attempts WHERE day=? AND provider=?',
-                              (self.day(), route.provider)).fetchall()
+            rows = db.execute('SELECT status,tokens,model,COALESCE(role, \'unattributed\') FROM attempts '
+                              'WHERE day=? AND provider=?', (self.day(), route.provider)).fetchall()
         return {'scope': 'local-runner-provider-day', 'attempts': len(rows),
                 'reported_tokens': sum(row[1] for row in rows if type(row[1]) is int),
                 'unreported_attempts': sum(row[1] is None for row in rows),
                 'by_status': {status: sum(row[0] == status for row in rows)
-                              for status in sorted({row[0] for row in rows})}}
+                              for status in sorted({row[0] for row in rows})},
+                'by_model': {model: sum(row[2] == model for row in rows)
+                             for model in sorted({row[2] for row in rows})},
+                'by_role': {role: sum(row[3] == role for row in rows)
+                            for role in sorted({row[3] for row in rows})}}
+
+    def seal_native_run(self, run_id: str, route: Route, role: str, calls: int) -> dict[str, Any]:
+        if type(calls) is not int or not 1 <= calls <= NATIVE_DAILY_CALLS:
+            raise ValueError('gateway-run-reconciliation')
+        status = 'SYNTHETIC_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'
+        day = self.day()
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._require_open(db, run_id, route, role, day)
+            rows = db.execute('SELECT day,gateway,provider,model,request_model,role,status,http,tokens '
+                              'FROM attempts WHERE run_id=?', (run_id,)).fetchall()
+            binding = (*self._binding(route, role, day)[:5], role, status, 200)
+            if len(rows) != calls or any(row[:8] != binding or type(row[8]) is not int
+                                          or not 0 <= row[8] <= NATIVE_RESERVATION for row in rows):
+                raise ValueError('gateway-run-reconciliation')
+            db.execute('UPDATE native_runs SET status=? WHERE id=?', ('SEALED', run_id))
+        return {'status': 'SEALED', 'run_id': run_id, 'role': role, 'route': route.identity,
+                'attempts': calls, 'reported_tokens': sum(row[8] for row in rows),
+                'scope': 'host-local-reservations-not-upstream-attempts', 'cross_runner_proven': False}
 
     def finish(self, reservation: Reservation, report: Mapping[str, Any], *, native: bool = False) -> None:
         status = report.get('status')

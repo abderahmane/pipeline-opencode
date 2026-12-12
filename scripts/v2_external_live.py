@@ -347,6 +347,23 @@ def observe_transport(send: Transport, events: list[dict[str, Any]]) -> Transpor
     return observed
 
 
+def reconcile_run_quota(quota: ProbeQuota, rid: str, route: Route, role: str,
+                        rows: list[dict[str, Any]], budget: dict[str, Any]) -> dict[str, Any]:
+    requests = [row for row in rows if row.get('event') == 'request']
+    results = [row for row in rows if row.get('event') == 'result']
+    ids = {row.get('id') for row in requests}
+    calls = len(requests)
+    if (not calls or len(rows) != calls * 2 or len(results) != calls or len(ids) != calls
+            or None in ids or {row.get('id') for row in results} != ids
+            or any(row.get('alias') != role or row.get('upstream_model') != route.request_model for row in requests)
+            or any(row.get('status') != 'ok' for row in results)
+            or budget.get('active') != 0 or budget.get('expired') is not False or budget.get('cancelled') is not True
+            or budget.get('calls') != calls or budget.get('by_model') != {route.request_model: calls}
+            or budget.get('by_role', {}).get(role) != calls or budget.get('ok_by_role', {}).get(role) != calls):
+        raise ValueError('external-live-quota-reconciliation')
+    return quota.seal_native_run(rid, route, role, calls)
+
+
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
         pilot_role: str = 'developer') -> dict[str, Any]:
     spec = role_spec(pilot_role) if pilot_role != 'developer' else None
@@ -416,8 +433,9 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             budget = Budget(journal.root / 'budget.db', rid, Limits(NATIVE_DAILY_CALLS, 240, 1))
             ledger = Ledger(journal.root / 'ledger.db', rid, 'code-review' if spec is not None else 'tdd')
             native_step = 'trusted-gateway'
+            quota.start_native_run(rid, route, pilot_role)
             transport = native_transport(route, quota, confirmed=confirmed, send=send,
-                                         synthetic_canary=scoped_canary)
+                                         synthetic_canary=scoped_canary, run_id=rid, role=pilot_role)
             if spec is None:
                 app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                     readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
@@ -482,9 +500,12 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                         or any(v in exported for v in forbidden)
                         or scan_archive(exported, scanner, old['scanner_sha256'])['status'] != 'PASS'):
                     raise ValueError('external-live-export')
-                report.update(status=('FIXTURE_NATIVE_PASS' if fixture else
+                native_step = 'quota-reconciliation'
+                budget_summary = budget.summary()
+                run_quota = reconcile_run_quota(quota, rid, route, pilot_role, rows['ledger'], budget_summary)
+                report.update(run_quota=run_quota, status=('FIXTURE_NATIVE_PASS' if fixture else
                                       'SYNTHETIC_NATIVE_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'),
-                              native_session=session, ecc_hooks=hooks, budget=budget.summary(),
+                              native_session=session, ecc_hooks=hooks, budget=budget_summary,
                               quota=quota.summary(route),
                               provider_identity=('SIMULATED' if fixture else 'GATEWAY_REPORTED_MATCH'
                                                  if route.gateway == 'freellmapi' else 'UPSTREAM_NOT_PROVEN'),
@@ -501,7 +522,7 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             except BaseException:
                 failed(journal)
                 raise
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error) as exc:
         report.update(status='BLOCKED', failed_stage=stage)
         if stage == 'pinned-runtime':
             runtime.setdefault('runtime_reason', runtime_failure(exc))

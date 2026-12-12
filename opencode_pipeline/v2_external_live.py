@@ -70,7 +70,8 @@ def canonical_canary_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
-                     send: Transport = request, synthetic_canary: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
+                     send: Transport = request, synthetic_canary: bool = False,
+                     run_id: str | None = None, role: str | None = None) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
     if confirmed is not True:
         raise ValueError('external-live-confirmation-required')
     if synthetic_canary and route.gateway != 'freellmapi':
@@ -95,7 +96,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:
             raise ValueError('external-live-deadline')
-        slot = quota.reserve(route, native=True)
+        slot = quota.reserve(route, native=True, run_id=run_id, role=role)
         report: dict[str, Any] = {'status': 'REFUSED'}
         try:
             if time.monotonic() >= deadline:
