@@ -28,7 +28,11 @@ a genuine issue or production admission. It delivers the actual final sealed
    If the default branch's form has no inputs, a manual dispatch with the dated
    variable also authorizes the pilot. Remove the variable after dispatch/run.
    A stale day, wrong branch, push or rerun cannot authorize a campaign.
-5. Start with at least two hours left in the UTC day. The reservation job uses
+5. Reserve with more than 60 minutes left in the UTC day; verify the reservation
+   for execution with more than 45 minutes left. The earlier automatic jobs and
+   resource qualification also need time. The unchanged five-minute transport
+   cutoff can abort a slow campaign; completing before it is not guaranteed.
+   The reservation job uses
    the built-in GitHub token with `contents:write` to create exactly one new
    `refs/heads/opencode-v2-live-quota/groq-YYYY-MM-DD` ref. Its commit binds the
    exact source tree, reviewed commit, repository, run id, attempt and 100-call

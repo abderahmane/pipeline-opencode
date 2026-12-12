@@ -117,12 +117,47 @@ def test_no_requests_near_midnight_or_next_day(context, monkeypatch, instant):
     transport.assert_not_called()
 
 
+def test_accepts_reservation_with_more_than_one_hour(context, monkeypatch):
+    api = FakeApi()
+    monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 22, 59, 59, tzinfo=UTC))
+    assert live.reserve(api)['metadata']['day'] == '2026-12-12'
+
+
 def test_refuses_reservation_near_midnight(context, monkeypatch):
     api = FakeApi()
     monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 23, tzinfo=UTC))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='github-live-utc-window'):
         live.reserve(api)
     assert not api.calls
+
+
+def test_verify_has_separate_45_minute_window(context, monkeypatch):
+    api = FakeApi()
+    receipt = live.reserve(api)
+    day = receipt['metadata']['day']
+    monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 23, 14, 59, tzinfo=UTC))
+    assert live.verify(api, receipt['sha'], day) == receipt
+    monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 23, 15, tzinfo=UTC))
+    calls = len(api.calls)
+    with pytest.raises(ValueError, match='github-live-utc-window'):
+        live.verify(api, receipt['sha'], day)
+    assert len(api.calls) == calls
+
+
+def test_transport_preserves_five_minute_cutoff(context, monkeypatch):
+    api = FakeApi()
+    receipt = live.reserve(api)
+    live.install_receipt(live.verify(api, receipt['sha'], receipt['metadata']['day']))
+    live.begin()
+    transport = Mock()
+    route = Mock(gateway='freellmapi', provider='groq')
+    guarded = live.guarded_transport(transport)
+    monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 23, 54, 59, tzinfo=UTC))
+    guarded(route, 'test', {})
+    monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 12, 23, 55, tzinfo=UTC))
+    with pytest.raises(ValueError, match='github-live-utc-window'):
+        guarded(route, 'test', {})
+    transport.assert_called_once_with(route, 'test', {})
 
 
 def test_http_conflict_has_no_retry_or_redirect(context, monkeypatch):

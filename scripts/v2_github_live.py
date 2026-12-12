@@ -35,7 +35,8 @@ from scripts import v2_install as install
 BRANCH = 'refs/heads/opencode-v2-freellmapi'
 SCHEMA = 'v2-github-live-reservation/1'
 REF_PREFIX = 'refs/heads/opencode-v2-live-quota/groq-'
-START_MARGIN = timedelta(hours=2)
+RESERVE_MARGIN = timedelta(minutes=60)
+EXECUTE_MARGIN = timedelta(minutes=45)
 SEND_MARGIN = timedelta(minutes=5)
 
 
@@ -122,12 +123,12 @@ def _ref(row: dict[str, Any], metadata: dict[str, Any], sha: str) -> None:
 
 
 def reserve(api: Api) -> dict[str, Any]:
-    day = _window(START_MARGIN)
+    day = _window(RESERVE_MARGIN)
     metadata = _metadata(day)
     commit = api.call('POST', 'git/commits', 201,
                       {'message': _message(metadata), 'tree': metadata['tree'], 'parents': [metadata['commit']]})
     sha = _sha(commit.get('sha'))
-    if _window(START_MARGIN) != day:
+    if _window(RESERVE_MARGIN) != day:
         raise ValueError('github-live-utc-window')
     # Atomic create, never update/delete/force/retry. Conflicts and uncertain
     # responses block inference. A completed ref reserves the entire day.
@@ -137,7 +138,7 @@ def reserve(api: Api) -> dict[str, Any]:
 
 
 def verify(api: Api, sha: str, day: str) -> dict[str, Any]:
-    if day != _window(START_MARGIN):
+    if day != _window(EXECUTE_MARGIN):
         raise ValueError('github-live-utc-window')
     sha = _sha(sha)
     metadata = _metadata(day)
