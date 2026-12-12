@@ -141,9 +141,16 @@ def main() -> int:
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
     parser.add_argument('--pilot-role', choices=('developer', 'auditor', 'orchestrator'), default='developer')
+    parser.add_argument('--trusted-local-host', action='store_true')
+    parser.add_argument('--campaign-id')
     args = parser.parse_args()
-    if not args.confirm_isolated_free_account or os.getenv('GITHUB_ACTIONS') != 'true':
-        parser.error('protected GitHub LIVE qualification only')
+    hosted = os.getenv('GITHUB_ACTIONS') == 'true'
+    if (not args.confirm_isolated_free_account
+            or (args.trusted_local_host and (hosted or sys.platform != 'linux' or args.gateway != 'freellmapi'
+                or args.pilot_role not in ('developer', 'auditor') or not args.campaign_id
+                or not re.fullmatch('[a-f0-9]{24}', args.campaign_id)))
+            or (not args.trusted_local_host and (not hosted or args.campaign_id is not None))):
+        parser.error('protected GitHub or explicitly authorized trusted Linux handoff only')
     # No credential passed to an external process through argv or ambient env.
     key = os.environ.pop('V2_GATEWAY_API_KEY', '')
     config = os.environ.pop('V2_GATEWAY_ENV_FILE', '')
@@ -157,6 +164,8 @@ def main() -> int:
         parser.error('fresh absolute output directory required')
     try:
         bootstrap = args.gateway == 'freellmapi' and not key
+        if args.trusted_local_host and not bootstrap:
+            raise ValueError('handoff-bootstrap-required')
         if args.pilot_role != 'developer' and not bootstrap:
             raise ValueError('sidecar-role-requires-freellmapi-bootstrap')
         if not config or (args.gateway == 'omniroute' and (not key or not state)) or (bootstrap and state):
@@ -237,7 +246,11 @@ def main() -> int:
                 else:
                     raise ValueError('sidecar-not-ready-or-model-unlisted')
                 stage = 'native-session'
-                result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role)
+                if args.trusted_local_host:
+                    result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
+                                 campaign_id=args.campaign_id)
+                else:
+                    result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role)
                 print(json.dumps(result, sort_keys=True))
                 return 0 if result['status'] == 'SYNTHETIC_NATIVE_PASS' else 2
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):

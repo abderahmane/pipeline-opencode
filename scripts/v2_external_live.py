@@ -40,6 +40,7 @@ from opencode_pipeline.v2_external_gateway import (
     catalog,
     request,
 )
+from opencode_pipeline.v2_external_handoff import Handoff
 from opencode_pipeline.v2_external_live import (
     CANARY_ALIASES,
     CANARY_PATH,
@@ -365,7 +366,9 @@ def reconcile_run_quota(quota: ProbeQuota, rid: str, route: Route, role: str,
 
 
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
-        pilot_role: str = 'developer') -> dict[str, Any]:
+        pilot_role: str = 'developer', campaign_id: str | None = None) -> dict[str, Any]:
+    if campaign_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
+        raise ValueError('handoff-trusted-host-required')
     spec = role_spec(pilot_role) if pilot_role != 'developer' else None
     if spec is not None and (route.gateway != 'freellmapi' or (not fixture and not route.qualified_dispatch)):
         raise ValueError('external-role-route')
@@ -411,6 +414,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         runtime['runtime_step'] = 'quota-initialization'
         quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
         rid = secrets.token_hex(12)
+        handoff = Handoff(quota, campaign_id) if campaign_id is not None else None
+        audit_input = handoff.claim(rid, route, pilot_role) if handoff is not None else None
         token = secrets.token_urlsafe(48)
         forbidden = (key.encode(), token.encode())
         runtime['runtime_step'] = 'synthetic-input-pack'
@@ -422,6 +427,10 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         # The synthetic public file remains inside a private 0700 directory.
         canary.chmod(0o644)
         raw, baseline = pack_tree(src, exclude_generated=True)
+        if audit_input is not None:
+            # Use the exact developer export as the mounted input, not a
+            # newly manufactured green canary. Both manifests are fixed.
+            raw = audit_input
         runtime['runtime_step'] = 'synthetic-input-scan'
         if scan_archive(raw, scanner, old['scanner_sha256'])['status'] != 'PASS':
             raise ValueError('external-live-input-scan')
@@ -519,6 +528,9 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(proof).hexdigest())
                 native_step = 'verified-volume-removal'
                 volume.remove_verified()
+                if handoff is not None:
+                    native_step = 'handoff-commit'
+                    report['handoff'] = handoff.complete(rid, route, pilot_role, exported, audit_input=audit_input)
             except BaseException:
                 failed(journal)
                 raise

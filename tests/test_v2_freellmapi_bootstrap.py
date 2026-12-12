@@ -117,7 +117,7 @@ def test_admin_http_redirect_rejected(monkeypatch):
     client.close.assert_called_once()
 
 
-@pytest.mark.parametrize('mode', ['success', 'large-model', 'admin-failure', 'wrong-uid', 'wrong-container-user'])
+@pytest.mark.parametrize('mode', ['success', 'large-model', 'local-handoff', 'admin-failure', 'wrong-uid', 'wrong-container-user'])
 def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
     out = tmp_path / 'report'
     for name, value in {
@@ -131,7 +131,10 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
     monkeypatch.delenv('V2_FREELLMAPI_ROLE_ROUTES', raising=False)
     argv = ['sidecar', 'freellmapi', '--confirm-isolated-free-account', '--out', str(out)]
     selected = boot.MODEL
-    if mode == 'large-model':
+    if mode == 'local-handoff':
+        monkeypatch.delenv('GITHUB_ACTIONS')
+        argv += ['--trusted-local-host', '--campaign-id', 'a' * 24]
+    if mode in ('large-model', 'local-handoff'):
         selected = 'openai/gpt-oss-120b'
         routes = {role: {'gateway': 'freellmapi', 'provider': 'groq',
                          'model': selected if role == 'auditor' else boot.MODEL}
@@ -165,7 +168,7 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
     monkeypatch.setattr(sidecar, 'catalog', lambda route, key: {'status': 'LISTED'})
     native = Mock(return_value={'status': 'SYNTHETIC_NATIVE_PASS'})
     monkeypatch.setattr(sidecar, 'run', native)
-    assert sidecar.main() == (0 if mode in ('success', 'large-model') else 2)
+    assert sidecar.main() == (0 if mode in ('success', 'large-model', 'local-handoff') else 2)
     probes = [c.args for c in docker.command.call_args_list if '--entrypoint' in c.args]
     assert len(probes) == 2
     for args in probes:
@@ -185,12 +188,14 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
         assert '--cap-add' not in args and '--privileged' not in args
         assert chown.call_args_list[0].args[0][4] == '1000:1000'
         docker.remove.assert_called_once()
-    if mode in ('success', 'large-model'):
+    if mode in ('success', 'large-model', 'local-handoff'):
         native.assert_called_once()
         configure.assert_called_once_with(admin, selected)
         assert native.call_args.args[0].wire_model == 'groq:' + selected
-        assert native.call_args.kwargs['pilot_role'] == ('auditor' if mode == 'large-model' else 'developer')
+        assert native.call_args.kwargs['pilot_role'] == ('auditor' if mode in ('large-model', 'local-handoff') else 'developer')
         assert native.call_args.args[0].request_model == selected
+        if mode == 'local-handoff':
+            assert native.call_args.kwargs['campaign_id'] == 'a' * 24
     else:
         native.assert_not_called()
         configure.assert_not_called()
