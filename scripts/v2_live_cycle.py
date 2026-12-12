@@ -18,11 +18,12 @@ from opencode_pipeline.v2_external_gateway import (
     native_call_limit,
 )
 from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
+from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
 
 
-def run(out: Path, *, confirmed: bool) -> dict[str, Any]:
+def run(out: Path, *, confirmed: bool, native_ecc: bool = False) -> dict[str, Any]:
     if (confirmed is not True or sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
             or out.resolve() != out or out.exists()):
         raise ValueError('live-cycle-trusted-host-required')
@@ -48,6 +49,7 @@ def run(out: Path, *, confirmed: bool) -> dict[str, Any]:
     campaign = Campaign(quota, campaign_id)
     failed_stage: str | None = None
     reason: str | None = None
+    command_proofs: dict[str, Any] = {}
     for stage in STAGES:
         failed_stage = stage
         # Child is trusted controller code, not an agent. The sidecar removes
@@ -57,7 +59,8 @@ def run(out: Path, *, confirmed: bool) -> dict[str, Any]:
             result = subprocess.run([sys.executable, '-m', 'scripts.v2_gateway_sidecar', 'freellmapi',
                                      '--out', str(out / stage), '--confirm-isolated-free-account',
                                      '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
-                                     '--cycle-id', campaign_id, '--cycle-stage', stage],
+                                     '--cycle-id', campaign_id, '--cycle-stage', stage,
+                                     *(['--native-ecc'] if native_ecc else [])],
                                     check=False, timeout=1800)
         except (OSError, subprocess.SubprocessError):
             reason = 'stage-process-failed'
@@ -66,11 +69,21 @@ def run(out: Path, *, confirmed: bool) -> dict[str, Any]:
             reason = 'stage-blocked'
             break
         # Do not accept exit zero without the independently sealed stage row.
-        if stage not in campaign.summary()['stages']:
+        receipts = campaign.summary()['stages']
+        if stage not in receipts:
             reason = 'stage-proof-missing'
             break
+        if native_ecc and command_for(stage) is not None:
+            try:
+                command_proofs[stage] = stage_evidence(out, stage, receipts[stage])
+            except (OSError, ValueError):
+                reason = 'native-ecc-stage-proof-missing'
+                break
         failed_stage = None
     report = campaign.summary()
+    if native_ecc:
+        report['native_ecc_stage_commands'] = command_proofs
+        report['native_ecc_stage_commands_observed'] = failed_stage is None and len(command_proofs) == 6
     if failed_stage is not None:
         report.update(status='BLOCKED', failed_stage=failed_stage, reason=reason)
     else:
@@ -84,9 +97,11 @@ def main() -> int:
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--confirm-isolated-free-account', action='store_true')
     parser.add_argument('--trusted-local-host', action='store_true')
+    parser.add_argument('--native-ecc', action='store_true')
     args = parser.parse_args()
     try:
-        report = run(args.out, confirmed=args.confirm_isolated_free_account and args.trusted_local_host)
+        report = run(args.out, confirmed=args.confirm_isolated_free_account and args.trusted_local_host,
+                     native_ecc=args.native_ecc)
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         print('live-cycle-refused', file=sys.stderr)
         return 2

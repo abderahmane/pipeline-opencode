@@ -146,6 +146,7 @@ def main() -> int:
     parser.add_argument('--campaign-id')
     parser.add_argument('--cycle-id')
     parser.add_argument('--cycle-stage', choices=STAGES)
+    parser.add_argument('--native-ecc', action='store_true')
     args = parser.parse_args()
     hosted = os.getenv('GITHUB_ACTIONS') == 'true'
     handoff = (args.campaign_id is not None and re.fullmatch('[a-f0-9]{24}', args.campaign_id)
@@ -153,6 +154,8 @@ def main() -> int:
     cycle = (args.cycle_id is not None and re.fullmatch('[a-f0-9]{24}', args.cycle_id)
              and args.campaign_id is None and args.cycle_stage is not None
              and stage_spec(args.cycle_stage).role == args.pilot_role)
+    if args.native_ecc and not (cycle and args.trusted_local_host):
+        parser.error('native ECC requires trusted local cycle')
     if (not args.confirm_isolated_free_account
             or (args.trusted_local_host and (hosted or sys.platform != 'linux' or args.gateway != 'freellmapi'
                 or not (handoff or cycle)))
@@ -258,7 +261,7 @@ def main() -> int:
                 stage = 'native-session'
                 if args.cycle_id is not None:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
-                                 cycle_id=args.cycle_id, cycle_stage=args.cycle_stage)
+                                 cycle_id=args.cycle_id, cycle_stage=args.cycle_stage, native_ecc=args.native_ecc)
                 elif args.trusted_local_host:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,
                                  campaign_id=args.campaign_id)

@@ -61,6 +61,7 @@ from opencode_pipeline.v2_failure_detail import (
 )
 from opencode_pipeline.v2_ledger import Ledger
 from opencode_pipeline.v2_live_cycle import Campaign, check_route, verify_archive
+from opencode_pipeline.v2_live_ecc import command_for, command_profile, command_text
 from opencode_pipeline.v2_output_guard import inspect_export, validate_archive
 from opencode_pipeline.v2_pilot_profile import edit_config
 from opencode_pipeline.v2_real_provider import build_gateway
@@ -368,7 +369,10 @@ def reconcile_run_quota(quota: ProbeQuota, rid: str, route: Route, role: str,
 
 def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = False,
         pilot_role: str = 'developer', campaign_id: str | None = None,
-        cycle_id: str | None = None, cycle_stage: str | None = None) -> dict[str, Any]:
+        cycle_id: str | None = None, cycle_stage: str | None = None,
+        native_ecc: bool = False) -> dict[str, Any]:
+    if native_ecc and (cycle_id is None or cycle_stage is None):
+        raise ValueError('live-ecc-requires-cycle')
     if (cycle_id is None) != (cycle_stage is None) or (cycle_id is not None and campaign_id is not None):
         raise ValueError('live-cycle-arguments')
     if cycle_id is not None and (fixture or os.getenv('GITHUB_ACTIONS') == 'true'):
@@ -398,6 +402,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
     events: list[dict[str, Any]] = []
     native_step = 'not-started'
     ledger: Ledger | None = None
+    command_name = command_for(cycle_stage) if native_ecc and cycle_stage is not None else None
+    command_expansion: str | None = None
     source = (readonly_fixture_transport(route, pilot_role) if spec is not None else fixture_transport(route)) if fixture else request
     send = observe_transport(source, events)
     scoped_canary = not fixture and route.gateway == 'freellmapi'
@@ -423,6 +429,14 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         seccomp = prep.OLD / 'seccomp.json'
         scanner = out / 'gitleaks'
         prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
+        recipe: dict[str, str] | None = None
+        if command_name is not None:
+            from scripts.ecc_v2_port.real_guidance import guidance
+
+            runtime['runtime_step'] = 'ecc-source-verify'
+            ecc_source = out / 'ecc-source.zip'
+            prep.ecc_source(docker, images['ecc'], ecc_source)
+            recipe = guidance(ecc_source, command_name)
         runtime.clear()
         runtime['runtime_step'] = 'quota-initialization'
         quota = ProbeQuota(out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes')
@@ -484,11 +498,16 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                             try:
                                 cfg = (json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
                                        if spec is None else role_config(pilot_role))
+                                if recipe is not None and cycle_stage is not None:
+                                    cfg = command_profile(cfg, cycle_stage, recipe)
+                                    command_expansion = command_text(cfg, cycle_stage)
                                 observed: dict[str, Any] = {}
                                 journal.transition('RUNNING')
                                 native_step = 'opencode-agent'
                                 cycle_options: dict[str, Any] = ({'external_cycle_stage': cycle_stage}
                                                                   if cycle_stage is not None else {})
+                                if command_name is not None:
+                                    cycle_options['native_command'] = command_name
                                 if spec is None:
                                     code, output, snapshot = agent_snapshot(volume, images['agent'], network,
                                         cfg, prompt, token, 240, forbidden, ecc_observation=observed, **cycle_options)
@@ -513,6 +532,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                 native_step = 'session-reader'
                 rows = {'ledger': ledger.rows()}
                 reader_options: dict[str, Any] = ({'cycle_stage': cycle_stage} if cycle_stage is not None else {})
+                if command_expansion is not None:
+                    reader_options['expected_command_text'] = command_expansion
                 session = independent_read(volume, images['agent'], cfg, snapshot, rows, scanner,
                                            old['scanner_sha256'], forbidden, real_prompt=prompt,
                                            external_role=pilot_role if spec is not None else None, **reader_options)

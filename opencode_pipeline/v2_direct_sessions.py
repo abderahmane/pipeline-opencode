@@ -218,17 +218,25 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 or agent != 'pipeline-orchestrator' or model != 'pipeline-budget/orchestrator'):
             raise ValueError('external-ecc-command-profile')
         validate_profile(json.loads(cfg), native_command, prompt, role)
+    external_live_command = external_cycle_stage is not None and native_command is not None
+    base_cfg = cfg
     if external_cycle_stage is not None:
         from .v2_live_cycle import stage_spec
+        from .v2_live_ecc import base_profile, command_for, command_text
         from .v2_pilot_profile import edit_config
 
         stage_specification = stage_spec(external_cycle_stage)
         is_readonly = stage_specification.role != 'developer'
-        if (native or external_command_fixture or native_command is not None
+        if external_live_command:
+            if native_command != command_for(external_cycle_stage):
+                raise ValueError('external-cycle-agent-profile')
+            command_text(cfg, external_cycle_stage)
+            base_cfg = base_profile(external_cycle_stage)
+        if (native or external_command_fixture
                 or external_readonly != is_readonly or agent != stage_specification.agent
                 or model != 'pipeline-budget/' + stage_specification.role
                 or prompt != stage_specification.prompt or role != ('auditor' if is_readonly else 'developer')
-                or (not is_readonly and cfg != json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True))):
+                or (not is_readonly and base_cfg != json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True))):
             raise ValueError('external-cycle-agent-profile')
     if external_readonly:
         from .v2_external_roles import role_config, role_spec
@@ -240,12 +248,12 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 
             expected_prompt = stage_spec(external_cycle_stage).prompt
         if (native or role != 'auditor' or model != 'pipeline-budget/' + alias
-                or agent != spec.agent or prompt != expected_prompt or cfg != role_config(alias)
-                or ecc_observation is not None or native_command is not None):
+                or agent != spec.agent or prompt != expected_prompt or base_cfg != role_config(alias)
+                or ecc_observation is not None or (native_command is not None and not external_live_command)):
             raise ValueError('agent-profile-not-allowed')
     elif not native and (agent, model) not in (('pipeline-edit', 'pipeline-budget/developer'), ('pipeline-orchestrator', 'pipeline-budget/orchestrator')):
         raise ValueError('agent-profile-not-allowed')
-    if native_command is not None and not (native or external_command_fixture):
+    if native_command is not None and not (native or external_command_fixture or external_live_command):
         raise ValueError('ecc-native-command-not-registered')
     if role not in ('developer', 'auditor') or (agent == 'pipeline-edit' and role != 'developer'):
         raise ValueError('agent-container-role')
@@ -269,7 +277,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             raise ValueError('ecc-native-command-not-registered')
         from .v2_command_api import launcher as command_launcher
         entry = '(umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")'
-        if external_command_fixture:
+        if external_command_fixture or external_live_command:
             entry = '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"'
         if launcher.count(entry) != 1:
             raise ValueError('ecc-native-command-launcher-mismatch')
@@ -385,10 +393,15 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
         from .v2_live_cycle import stage_spec
 
         stage = stage_spec(cycle_stage)
-        if (native_phase is not None or parent_only or expected_command_text is not None
+        if expected_command_text is not None:
+            from .v2_live_ecc import command_text
+
+            if expected_command_text != command_text(cfg, cycle_stage):
+                raise ValueError('external-cycle-reader')
+        if (native_phase is not None or parent_only
                 or real_prompt != stage.prompt or external_role != (stage.role if stage.expected is not None else None)):
             raise ValueError('external-cycle-reader')
-    if expected_command_text is not None and (native_phase is None or parent_only or external_role is not None):
+    if expected_command_text is not None and cycle_stage is None and (native_phase is None or parent_only or external_role is not None):
         raise ValueError('external-ecc-command-reader')
     if external_role is not None and (native_phase is not None or parent_only):
         raise ValueError('external-role-reader')
@@ -461,6 +474,13 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                                               agent='pipeline-orchestrator' if parent_only else 'pipeline-edit',
                                               model='orchestrator' if parent_only else 'developer', real_prompt=real_prompt,
                                               cycle_stage=cycle_stage)
+                if cycle_stage is not None and expected_command_text is not None:
+                    from scripts.v2_external_ecc import command_witness
+
+                    from .v2_live_ecc import command_for
+
+                    report['ecc_command'] = command_witness(sessions, messages, expected_command_text)
+                    report['ecc_command']['name'] = command_for(cycle_stage)
                 docker.command('exec', name, 'touch', '/tmp/r10-reader-release')
                 docker.command('wait', name, timeout=15)
                 if docker.stopped(name) != 0:
