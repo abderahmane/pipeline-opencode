@@ -273,7 +273,7 @@ def test_historical_gateway_reads_real_sqlite_without_writing(tmp_path):
     source = READ_LEDGER.replace("pathlib.Path('/tmp/r10-gateway')", f'pathlib.Path({str(tmp_path)!r})')
 
     def read():
-        raw = subprocess.check_output(['python', '-c', source, 'run', 'tdd'])
+        raw = subprocess.check_output(['python3', '-c', source, 'run', 'tdd'])
         return json.loads(raw)
 
     budget.admit('request', 'developer', 'developer')
