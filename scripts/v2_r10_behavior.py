@@ -283,25 +283,35 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                 result['failed_step'] = step
                 failed(journal)
                 result.update(failure_detail(exc))
-                if external_fixture and gateway is not None and 'command' in result:
+                diagnostic: dict[str, Any] | None = None
+                if gateway is not None and (external_fixture or 'command' in result):
                     try:
-                        result['gateway'] = gateway.diagnostic()
+                        diagnostic = gateway.diagnostic()
                     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                        result['gateway'] = {'available': False}
+                        diagnostic = {'available': False}
+                    if 'command' in result:
+                        result['gateway'] = diagnostic
                 if gateway is not None and 'fixture' not in result:
                     try:
                         partial = gateway.evidence()
                         fixture = partial.get('fixture', {})
+                        flags = {key: fixture.get(key) for key in ('delegation_issued', 'tool_issued',
+                                                                   'tool_result', 'child_requests', 'errors')}
+                        if external_fixture:
+                            flags['in_flight'] = diagnostic.get('in_flight') if diagnostic is not None else None
                         result['partial_gateway'] = {
                             'requests': sum(row.get('event') == 'request' for row in partial['ledger']),
                             'results': sum(row.get('event') == 'result' for row in partial['ledger']),
-                            'flags': {key: fixture.get(key) for key in ('delegation_issued', 'tool_issued', 'tool_result', 'child_requests', 'errors')},
+                            'flags': flags,
                         }
                     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError):
-                        try:
-                            result['partial_gateway'] = gateway.diagnostic()
-                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                            result['partial_gateway'] = {'available': False}
+                        if diagnostic is not None:
+                            result['partial_gateway'] = diagnostic
+                        else:
+                            try:
+                                result['partial_gateway'] = gateway.diagnostic()
+                            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                                result['partial_gateway'] = {'available': False}
             finally:
                 if gateway is not None:
                     gateway.close()

@@ -11,15 +11,23 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
+import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_budget import Budget, Limits, Routes
 from opencode_pipeline.v2_docker import Docker
-from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Reply, Route
+from opencode_pipeline.v2_external_gateway import (
+    PORTS,
+    ProbeQuota,
+    Reply,
+    Route,
+    native_call_limit,
+)
 from opencode_pipeline.v2_external_live import native_transport
 from opencode_pipeline.v2_failure_detail import (
     gateway_rows_diagnostic,
@@ -45,6 +53,72 @@ KEY = 'synthetic-external-delegation-only'
 # The existing six-attempt native transport cap still applies per fixture route.
 # The historical G3 total is 12 for one parent/child exercise.
 FIXTURE_CALLS = 12
+# A WSGI response is an iterator: the agent can observe the last byte before
+# the generator's finally block has committed the ledger result. Evidence must
+# wait for that bounded settlement, then still reconcile strictly.
+RECONCILE_TIMEOUT = 5.0
+RECONCILE_POLL = 0.01
+
+
+class RequestTracker:
+    """Count WSGI requests whose response iterator has not been finalized."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active: set[str] = set()
+
+    def start(self) -> str:
+        token = uuid.uuid4().hex
+        with self._lock:
+            self._active.add(token)
+        return token
+
+    def finish(self, token: str) -> None:
+        with self._lock:
+            self._active.discard(token)
+
+    @property
+    def count(self) -> int:
+        with self._lock:
+            return len(self._active)
+
+
+class GuardedResponse:
+    """A WSGI response that always finalizes, even if never iterated.
+
+    A generator's finally block does not run until its first next() call, so a
+    server closing an untouched response would otherwise leave a request in
+    flight forever. close() is idempotent and finalizes exactly once.
+    """
+
+    def __init__(self, response: Iterable[bytes], tracker: RequestTracker, token: str) -> None:
+        self._iterator: Iterator[bytes] = iter(response)
+        self._tracker = tracker
+        self._token = token
+        self._closed = False
+
+    def __iter__(self) -> GuardedResponse:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        try:
+            return next(self._iterator)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close = getattr(self._iterator, 'close', None)
+            if close is not None:
+                close()
+        finally:
+            self._tracker.finish(self._token)
 
 
 class DelegationTransport:
@@ -62,6 +136,9 @@ class DelegationTransport:
             self.fixture.before = before.rstrip('\n')
             self.fixture.after = after.rstrip('\n')
         self.quota = ProbeQuota(directory)
+        # Do not pin a day here: reserve() books on the real UTC day, which can
+        # change between the parent and child calls. Reconciliation reads the
+        # days actually present in the reservation ledger.
         self.routes = {role: Route('freellmapi', 'fixture-' + role, 'fixture-model-' + role,
                                   'fixture-model-' + role, PORTS['freellmapi'])
                        for role in ('orchestrator', self.child)}
@@ -119,20 +196,28 @@ class DelegationTransport:
         counts = {}
         for role, route in self.routes.items():
             count = sum(row.get('alias') == role and row.get('upstream_model') == route.request_model for row in requests)
-            quota = self.quota.summary(route)
+            # Reconcile against the real reservation rows, not a day captured
+            # before a possible UTC rollover. Each day must still respect the
+            # unchanged provider/day ceiling.
+            per_day = self.quota.reservation_days(route)
+            quota = self.quota.summary_reservations(route, per_day)
             if (count < 1 or quota['attempts'] != count or quota['unreported_attempts'] != 0
                     or quota['by_status'] != {'SYNTHETIC_PASS': count}
+                    or sum(per_day.values()) != count
+                    or any(calls > native_call_limit(route) for calls in per_day.values())
                     or budget['by_role'][role] != count or budget['ok_by_role'][role] != count
                     or budget['by_model'].get(route.request_model) != count):
                 raise ValueError('external-delegation-accounting')
-            counts[role] = {'route': route.identity, 'calls': count, 'reported_tokens': quota['reported_tokens']}
+            counts[role] = {'route': route.identity, 'calls': count, 'reported_tokens': quota['reported_tokens'],
+                            'reservation_days': sorted(per_day)}
         if sum(row['calls'] for row in counts.values()) != len(requests):
             raise ValueError('external-delegation-accounting')
         return {'status': 'PASS', 'mode': 'FIXTURE', 'roles': counts, 'calls': len(requests),
                 'scope': 'offline-case-role-quota', 'real_inference_calls': 0}
 
 
-def observe_http(app: Callable[[dict[str, Any], Callable], Iterable[bytes]], counts: Counter[int]) -> Callable:
+def observe_http(app: Callable[[dict[str, Any], Callable], Iterable[bytes]], counts: Counter[int],
+                 tracker: RequestTracker | None = None) -> Callable:
     """Observe only status codes, including pre-ledger rejections."""
     def observed(env: dict[str, Any], start: Callable) -> Iterable[bytes]:
         def record(status: str, headers: list[tuple[str, str]], *args: Any) -> Any:
@@ -140,8 +225,41 @@ def observe_http(app: Callable[[dict[str, Any], Callable], Iterable[bytes]], cou
             if len(code) == 3 and code.isascii() and code.isdecimal() and 100 <= int(code) <= 599:
                 counts[int(code)] += 1
             return start(status, headers, *args)
-        return app(env, record)
+        if tracker is None:
+            return app(env, record)
+        token = tracker.start()
+        try:
+            response = app(env, record)
+        except BaseException:
+            tracker.finish(token)
+            raise
+        # Closing the wrapper also closes the app iterator, whose finally block
+        # commits the ledger result and closes the budget. It is safe to close
+        # before the first byte, after an early break, or at normal exhaustion.
+        return GuardedResponse(response, tracker, token)
     return observed
+
+
+def reconcile_gateway(transport: DelegationTransport, ledger: Ledger, budget: Budget,
+                      tracker: RequestTracker, *, timeout: float | None = None,
+                      poll: float = RECONCILE_POLL, clock: Callable[[], float] = time.monotonic,
+                      sleep: Callable[[float], None] = time.sleep) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Wait for in-flight settlement, then apply the unchanged strict reconciliation."""
+    # Resolve the constant at call time so a bounded test override is honoured;
+    # a definition-time default would silently keep the production deadline.
+    allowed = RECONCILE_TIMEOUT if timeout is None else timeout
+    deadline = clock() + allowed
+    while True:
+        if tracker.count == 0:
+            rows = ledger.rows()
+            try:
+                return rows, transport.accounting(rows, budget.summary())
+            except ValueError as exc:
+                if exc.args != ('external-delegation-accounting',):
+                    raise
+        if clock() >= deadline:
+            raise ValueError('gateway-evidence-not-quiescent')
+        sleep(poll)
 
 
 class ExternalFixtureGateway:
@@ -162,12 +280,13 @@ class ExternalFixtureGateway:
                       token=token, upstream_key=KEY, child_role=self.transport.child,
                       post=self.transport.post, ledger=self.ledger, canaries=(nonce,))
         self.http_counts: Counter[int] = Counter()
+        self.in_flight = RequestTracker()
         self.stack = ExitStack()
         try:
             temp = self.stack.enter_context(tempfile.TemporaryDirectory(prefix='v2-delegate-', dir='/tmp'))
             path = Path(temp) / 'relay.sock'
             server = self.stack.enter_context(UnixServer(str(path), Quiet))
-            server.set_app(observe_http(app, self.http_counts))
+            server.set_app(observe_http(app, self.http_counts, self.in_flight))
             path.chmod(0o666)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -180,8 +299,7 @@ class ExternalFixtureGateway:
             raise
 
     def evidence(self) -> dict[str, Any]:
-        ledger = self.ledger.rows()
-        accounting = self.transport.accounting(ledger, self.budget.summary())
+        ledger, accounting = reconcile_gateway(self.transport, self.ledger, self.budget, self.in_flight)
         return {'ledger': ledger, 'fixture': self.transport.fixture.evidence(), 'external_transport': accounting}
 
     def diagnostic(self) -> dict[str, Any]:
@@ -194,6 +312,7 @@ class ExternalFixtureGateway:
                       relay_4xx=sum(n for code, n in counts.items() if 400 <= code < 500),
                       relay_5xx=sum(n for code, n in counts.items() if 500 <= code < 600),
                       budget_calls=budget['calls'], budget_active=budget['active'], budget_expired=budget['expired'],
+                      in_flight=self.in_flight.count,
                       fixture_errors=fixture['errors'], child_requests=fixture['child_requests'],
                       **{key: fixture[key] for key in ('tool_issued', 'tool_result', 'delegation_issued', 'read_seen')})
         clean = safe_diagnostics({'gateway': detail})

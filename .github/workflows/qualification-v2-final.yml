@@ -41,6 +41,24 @@ on:
       - tests/test_v2_issue_criteria.py
       - tests/test_v2_acceptance_resume.py
       - tests/test_v2_operator_progress.py
+      # External gateway/delegation evidence path: any source changing the
+      # native fixture accounting, WSGI finalization or failure diagnostics
+      # must trigger the full final qualification, not only review workflows.
+      - scripts/v2_external_delegation.py
+      - scripts/v2_external_cycle.py
+      - scripts/v2_external_ecc.py
+      - scripts/v2_r10_behavior.py
+      - scripts/v2_r10_native_fixture.py
+      - opencode_pipeline/v2_external_gateway.py
+      - opencode_pipeline/v2_gateway.py
+      - opencode_pipeline/v2_gateway_run.py
+      - opencode_pipeline/v2_ledger.py
+      - opencode_pipeline/v2_budget.py
+      - tests/test_v2_external_delegation.py
+      - tests/test_v2_external_cycle.py
+      - tests/test_v2_external_ecc.py
+      - tests/test_v2_external_gateway.py
+      - tests/test_v2_r102_diagnostics.py
 permissions:
   contents: read
 # A new push supersedes only an older push on the same branch. Explicit

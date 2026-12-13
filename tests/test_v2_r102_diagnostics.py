@@ -164,3 +164,27 @@ def test_actions_diagnostic_filter_removes_untrusted_fields():
         'agent':{'output_received':True,'categories':['model-not-found']},
         'gateway':{'available':True,'requests':1,'http_statuses':[429],
                    'transport_errors':[{'reason':'direct-provider-price-unverified'}]}}
+
+
+def test_safe_diagnostics_keeps_partial_gateway_counters_without_command():
+    """A gateway-evidence failure has no command block; its counters must survive."""
+    import json
+
+    from opencode_pipeline.v2_failure_detail import safe_diagnostics
+
+    value = {'reason': 'gateway-evidence', 'failed_step': 'gateway-evidence',
+             'partial_gateway': {'requests': 2, 'results': 1,
+                 'flags': {'delegation_issued': True, 'tool_issued': True, 'tool_result': False,
+                           'child_requests': 1, 'errors': 0, 'in_flight': 1},
+                 'raw': 'private-secret'}}
+    detail = safe_diagnostics(value)
+    assert 'command' not in detail
+    assert detail['partial_gateway'] == {'requests': 2, 'results': 1,
+        'flags': {'delegation_issued': True, 'tool_issued': True, 'tool_result': False,
+                  'child_requests': 1, 'errors': 0, 'in_flight': 1}}
+    assert 'private-secret' not in json.dumps(detail)
+
+    fallback = safe_diagnostics({'partial_gateway': {
+        'available': False, 'requests': 1, 'http_statuses': [200, 'secret'],
+        'flags': {'delegation_issued': 'secret'}}})
+    assert fallback == {'partial_gateway': {'available': False, 'requests': 1, 'http_statuses': [200]}}

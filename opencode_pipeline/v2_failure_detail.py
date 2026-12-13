@@ -19,7 +19,7 @@ page-shape cursor-cycle cursor-invalid cursor-missing empty-page-with-cursor pag
 native-candidate-scope native-candidate-mode native-dynamic-runtime-only native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
 forbidden-output-content output-limit output-secret-scan fixture-not-observed ledger-order ledger-count ledger-incomplete ledger-tool-witness
 export-refused fixture-effect-missing synthetic-fixture-only input-secret-scan
-capture-limit command-limits gateway-network gateway-attestation gateway-not-ready gateway-evidence
+capture-limit command-limits gateway-network gateway-attestation gateway-not-ready gateway-evidence gateway-evidence-not-quiescent external-delegation-accounting
 container-attestation container-not-quiescent container-residual load-failed load-roundtrip volume-options volume-keeper-lost
 image-identity-or-volumes image-lock-invalid image-lock-content image-evidence-changed image-evidence-mismatch image-role-unqualified
 scanner-digest-mismatch scanner-identity scanner-report-shape scanner-report-missing-or-invalid
@@ -143,6 +143,38 @@ def gateway_rows_diagnostic(rows: list[dict[str, Any]]) -> dict[str, Any]:
             'http_statuses': codes, 'transport_errors': transport}
 
 
+_PARTIAL_BOOL_FLAGS = frozenset(('delegation_issued', 'tool_issued', 'tool_result'))
+_PARTIAL_INT_FLAGS = frozenset(('child_requests', 'errors', 'in_flight'))
+
+
+def _clean_gateway(gateway: dict[str, Any]) -> dict[str, Any]:
+    """Allowlisted gateway counters, shared by full and partial diagnostics."""
+    clean: dict[str, Any] = {}
+    if type(gateway.get('available')) is bool:
+        clean['available'] = gateway['available']
+    for k in ('requests', 'results', 'successful', 'relay_responses', 'relay_4xx', 'relay_5xx',
+              'budget_calls', 'budget_active', 'in_flight', 'fixture_errors', 'child_requests'):
+        if type(gateway.get(k)) is int and gateway[k] >= 0:
+            clean[k] = gateway[k]
+    for key in ('http_statuses', 'relay_http_statuses'):
+        if isinstance(gateway.get(key), list):
+            clean[key] = sorted({v for v in gateway[key] if type(v) is int and 100 <= v <= 599})
+    for key in ('budget_expired', 'tool_issued', 'tool_result', 'delegation_issued', 'read_seen'):
+        if type(gateway.get(key)) is bool:
+            clean[key] = gateway[key]
+    if isinstance(gateway.get('transport_errors'), list):
+        clean['transport_errors'] = []
+        for row in gateway['transport_errors']:
+            if not isinstance(row, dict) or not isinstance(row.get('reason'), str) or row['reason'] not in _TRANSPORT_LABELS:
+                continue
+            item = {'reason': row['reason']}
+            if type(row.get('catalog_http_status')) is int and 100 <= row['catalog_http_status'] <= 599:
+                item['catalog_http_status'] = row['catalog_http_status']
+            if item not in clean['transport_errors']:
+                clean['transport_errors'].append(item)
+    return clean
+
+
 def safe_diagnostics(value: Any) -> dict[str, Any]:
     """Revalidate before crossing CLI/Actions boundary; no free-text fields."""
     if not isinstance(value, dict):
@@ -177,31 +209,24 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
             result['command'] = clean
     gateway = value.get('gateway')
     if isinstance(gateway, dict):
-        clean = {}
-        if type(gateway.get('available')) is bool:
-            clean['available'] = gateway['available']
-        for k in ('requests', 'results', 'successful', 'relay_responses', 'relay_4xx', 'relay_5xx',
-                  'budget_calls', 'budget_active', 'fixture_errors', 'child_requests'):
-            if type(gateway.get(k)) is int and gateway[k] >= 0:
-                clean[k] = gateway[k]
-        for key in ('http_statuses', 'relay_http_statuses'):
-            if isinstance(gateway.get(key), list):
-                clean[key] = sorted({v for v in gateway[key] if type(v) is int and 100 <= v <= 599})
-        for key in ('budget_expired', 'tool_issued', 'tool_result', 'delegation_issued', 'read_seen'):
-            if type(gateway.get(key)) is bool:
-                clean[key] = gateway[key]
-        if isinstance(gateway.get('transport_errors'), list):
-            clean['transport_errors'] = []
-            for row in gateway['transport_errors']:
-                if not isinstance(row, dict) or not isinstance(row.get('reason'), str) or row['reason'] not in _TRANSPORT_LABELS:
-                    continue
-                item = {'reason': row['reason']}
-                if type(row.get('catalog_http_status')) is int and 100 <= row['catalog_http_status'] <= 599:
-                    item['catalog_http_status'] = row['catalog_http_status']
-                if item not in clean['transport_errors']:
-                    clean['transport_errors'].append(item)
+        clean = _clean_gateway(gateway)
         if clean:
             result['gateway'] = clean
+    partial = value.get('partial_gateway')
+    if isinstance(partial, dict):
+        clean = _clean_gateway(partial)
+        flags = partial.get('flags')
+        if isinstance(flags, dict):
+            safe_flags: dict[str, Any] = {}
+            for key, val in flags.items():
+                if key in _PARTIAL_BOOL_FLAGS and type(val) is bool:
+                    safe_flags[key] = val
+                elif key in _PARTIAL_INT_FLAGS and type(val) is int and 0 <= val <= 100000:
+                    safe_flags[key] = val
+            if safe_flags:
+                clean['flags'] = safe_flags
+        if clean:
+            result['partial_gateway'] = clean
     reason = value.get('reason')
     if isinstance(reason, str) and (reason in _REASONS or reason in ('unclassified', 'timeout')):
         result['reason'] = reason

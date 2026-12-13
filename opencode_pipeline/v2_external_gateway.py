@@ -198,10 +198,8 @@ class ProbeQuota:
                         'PENDING', run_id, role))
         return Reservation(attempt, ceiling - count)
 
-    def summary(self, route: Route) -> dict[str, Any]:
-        with closing(sqlite3.connect(self.path, timeout=5)) as db:
-            rows = db.execute('SELECT status,tokens,model,COALESCE(role, \'unattributed\') FROM attempts '
-                              'WHERE day=? AND provider=?', (self.day(), route.provider)).fetchall()
+    @staticmethod
+    def _summary_rows(rows: list[tuple[Any, ...]]) -> dict[str, Any]:
         return {'scope': 'local-runner-provider-day', 'attempts': len(rows),
                 'reported_tokens': sum(row[1] for row in rows if type(row[1]) is int),
                 'unreported_attempts': sum(row[1] is None for row in rows),
@@ -211,6 +209,36 @@ class ProbeQuota:
                              for model in sorted({row[2] for row in rows})},
                 'by_role': {role: sum(row[3] == role for row in rows)
                             for role in sorted({row[3] for row in rows})}}
+
+    def reservation_days(self, route: Route) -> dict[str, int]:
+        """Every day with a real reservation for the provider, with its count."""
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            rows = db.execute('SELECT day, COUNT(*) FROM attempts WHERE provider=? GROUP BY day ORDER BY day',
+                              (route.provider,)).fetchall()
+        return {day: count for day, count in rows if type(day) is str and type(count) is int}
+
+    def summary_reservations(self, route: Route, days: Mapping[str, int]) -> dict[str, Any]:
+        """Summarize exactly the days that hold this provider's reservations."""
+        if not days or len(days) > DAILY_CALLS * 8:
+            raise ValueError('gateway-ledger-days')
+        if any(not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day)
+               or type(count) is not int or count < 1 for day, count in days.items()):
+            raise ValueError('gateway-ledger-days')
+        marks = ','.join('?' for _ in days)
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            rows = db.execute('SELECT status,tokens,model,COALESCE(role, \'unattributed\') FROM attempts '
+                              f'WHERE provider=? AND day IN ({marks})',
+                              (route.provider, *days)).fetchall()
+        return self._summary_rows(rows)
+
+    def summary(self, route: Route, *, day: str | None = None) -> dict[str, Any]:
+        # A single-day view remains the conservative default for probes; a run
+        # spanning UTC midnight reconciles the actual reservation days instead.
+        selected = self.day() if day is None else day
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            rows = db.execute('SELECT status,tokens,model,COALESCE(role, \'unattributed\') FROM attempts '
+                              'WHERE day=? AND provider=?', (selected, route.provider)).fetchall()
+        return self._summary_rows(rows)
 
     def seal_native_run(self, run_id: str, route: Route, role: str, calls: int) -> dict[str, Any]:
         if type(calls) is not int or not 1 <= calls <= native_call_limit(route):
