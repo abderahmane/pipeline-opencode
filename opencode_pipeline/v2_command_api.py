@@ -11,6 +11,7 @@ import shlex
 from typing import Any
 
 from .v2_failure_detail import CommandOutcomeError, agent_output_diagnostic
+from .v2_session_audit import terminal_succeeded
 
 RESULT = '/tmp/r1221-command-messages.json'
 
@@ -71,10 +72,11 @@ def command_diagnostic(rows: Any) -> dict[str, Any]:
 
 def text_events(raw: bytes, agent: str, model: str) -> bytes:
     page = json.loads(raw)
-    rows = page.get('data') if isinstance(page, dict) else None
-    if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) for r in rows) or rows[0].get('type') != 'idle' or rows[0].get('outcome') != 'succeeded':
-        raise CommandOutcomeError(command_diagnostic(rows))
-    row = next((r for r in rows if r.get('type') == 'assistant'), None)
+    raw_rows: Any = page.get('data') if isinstance(page, dict) else None
+    rows = raw_rows if isinstance(raw_rows, list) else []
+    if not terminal_succeeded(rows, allow_notification=agent == 'pipeline-orchestrator'):
+        raise CommandOutcomeError(command_diagnostic(raw_rows))
+    row = next((r for r in rows if isinstance(r, dict) and r.get('type') == 'assistant'), None)
     provider, _, identifier = model.partition('/')
     identity = row.get('model', {}) if row else {}
     if not row or row.get('agent') != agent or not isinstance(identity, dict) or identity.get('providerID') != provider or identity.get('id') != identifier or row.get('finish') != 'stop':

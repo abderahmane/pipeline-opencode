@@ -54,6 +54,58 @@ def active_empty(value: Any) -> bool:
     return isinstance(value, dict) and set(value) == {"data"} and value["data"] == {}
 
 
+def _completed_subagent_note(row: Any) -> bool:
+    """A single completed subagent notification, without emitting its content."""
+    if not isinstance(row, dict) or row.get('type') != 'synthetic':
+        return False
+    metadata = row.get('metadata')
+    return (isinstance(metadata, dict)
+            and metadata.get('source') == 'subagent'
+            and metadata.get('state') == 'completed'
+            and isinstance(metadata.get('childID'), str)
+            and bool(metadata['childID']))
+
+
+def terminal_succeeded(rows: Any, *, allow_notification: bool = False) -> bool:
+    """Accept only a successful terminal idle in a well-formed native snapshot.
+
+    The native asynchronous API persists an initial successful idle, then a
+    completed-subagent notification on the orchestrator, then the terminal
+    successful idle. Both idle rows must be successful, there must be no error,
+    and a notification must be a single completed-subagent note before the
+    terminal idle. Callers still reconcile the notification child and ledger.
+    """
+    if (not isinstance(rows, list) or not rows
+            or any(not isinstance(row, dict) for row in rows)):
+        return False
+    if any(row.get('error') is not None or row.get('type') == 'error' for row in rows):
+        return False
+    idle = [index for index, row in enumerate(rows) if row.get('type') == 'idle']
+    if not idle or any(rows[index].get('outcome') != 'succeeded' for index in idle):
+        return False
+    notes = [index for index, row in enumerate(rows) if row.get('type') == 'synthetic']
+    if not allow_notification:
+        return len(idle) == 1 and not notes
+    if not notes:
+        return len(idle) == 1
+    # Exactly one completed-subagent notification, which may follow the idle
+    # (historical capture), precede it (async completion), or sit between the
+    # initial and terminal idle (genuine native snapshot). Only positions
+    # adjacent to a successful idle are admitted; never search past messages.
+    if len(notes) != 1 or not _completed_subagent_note(rows[notes[0]]):
+        return False
+    note = notes[0]
+    if len(idle) == 1:
+        # A single successful idle may lead the page (historical capture) or
+        # sit immediately after the completed notification (async completion).
+        return idle[0] == 0 or (idle[0] == 1 and note == 0)
+    if len(idle) == 2:
+        # Genuine native async snapshot: initial idle, notification, terminal
+        # idle. The notification must lie strictly between the two idle rows.
+        return idle[0] == 0 and idle[0] < note < idle[1]
+    return False
+
+
 def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str, Any]]],
               ledger: list[dict[str, Any]], active: Any, *, phase: str) -> dict[str, Any]:
     """Reconcile observed store records with a separately acquired gateway ledger.
@@ -93,7 +145,7 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
             agent = 'pipeline-' + str(alias)
             if (session['agent'] != agent or session['model']['id'] != alias
                     or session['model']['providerID'] != 'pipeline-budget' or session['outcome'] != 'succeeded'
-                    or not rows or rows[0].get('type') != 'idle' or rows[0].get('outcome') != 'succeeded'):
+                    or not terminal_succeeded(rows, allow_notification=session is root)):
                 errors.append('identity-or-terminal')
             ids = [row['id'] for row in rows]
             if len(set(ids)) != len(ids):
