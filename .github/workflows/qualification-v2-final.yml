@@ -3,7 +3,7 @@ name: qualification-v2-final
 on:
   workflow_dispatch:
   push:
-    branches: [opecode-v2, opencode-v2-freellmapi]
+    branches: [opecode-v2, opencode-v2-freellmapi, opencode-v2-qualification-r1271f]
     paths:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_release_qualification.py
@@ -52,6 +52,14 @@ on:
       - opencode_pipeline/v2_external_gateway.py
       - opencode_pipeline/v2_gateway.py
       - opencode_pipeline/v2_gateway_run.py
+      - opencode_pipeline/v2_direct_sessions.py
+      - opencode_pipeline/v2_session_audit.py
+      - opencode_pipeline/v2_command_api.py
+      - scripts/v2_ecc_pipeline_check.py
+      - tests/test_v2_ecc_pipeline_check.py
+      - tests/test_v2_final_qualification.py
+      - tests/test_v2_native_terminal_contract.py
+      - tests/test_v2_consolidation_blocks.py
       - opencode_pipeline/v2_ledger.py
       - opencode_pipeline/v2_budget.py
       - tests/test_v2_external_delegation.py
@@ -90,7 +98,7 @@ jobs:
           git config --global commit.gpgsign false
       - name: Clone Git autonome du commit exact
         run: |
-          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' || "$GITHUB_REF_NAME" == 'opencode-v2-qualification-r1271f' ]]; then
             bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA" --release-tags
           else
             bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
@@ -105,7 +113,7 @@ jobs:
       - name: Régression V2 et ECC
         working-directory: ${{ runner.temp }}/v2-reviewed
         run: |
-          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' || "$GITHUB_REF_NAME" == 'opencode-v2-qualification-r1271f' ]]; then
             python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v2-regression-diagnostics" \
               --timeout 1200 --shutdown-grace 45 -- \
               tests scripts/ecc_v2_port/test_*.py --tb=short --durations=30 --junitxml="$RUNNER_TEMP/v2-regression.xml"

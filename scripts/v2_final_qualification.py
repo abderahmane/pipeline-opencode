@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_docker import CREDENTIALS, Docker, host_env
+from opencode_pipeline.v2_failure_detail import failure_detail
 from opencode_pipeline.v2_image_lock import policy_key, sha
 from opencode_pipeline.v2_native_provider import ROUTES
 from scripts import v2_actions_prepare as prep
@@ -142,6 +143,7 @@ def run(out: Path, profile: str) -> int:
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile, ET.ParseError) as exc:
         result['error_type'] = type(exc).__name__
         result['failed_phase'] = stage
+        result['failure_diagnostic'] = failure_detail(exc)
         return 1 if result['status'] == 'FAIL' else 2
     finally:
         result['phase_seconds'][stage] = round(time.monotonic() - started, 3)

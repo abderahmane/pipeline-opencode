@@ -20,7 +20,7 @@ from typing import Any, TypedDict
 from urllib.parse import urlencode
 
 from .v2_docker import DockerError, WorkVolume
-from .v2_failure_detail import AgentExit, SessionIdentityError, agent_output_diagnostic
+from .v2_failure_detail import AgentExit, SessionIdentityError, SessionReconciliationError, agent_output_diagnostic
 from .v2_ledger import digest
 from .v2_output_guard import (
     MAX_ARCHIVE,
@@ -449,7 +449,7 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                     assert native_phase is not None
                     report = reconcile(sessions, messages, evidence['ledger'], active, phase=native_phase)
                     if report['consistent'] is not True:
-                        raise ValueError('native-session-reconciliation')
+                        raise SessionReconciliationError(report)
                     report.update(status='PASS', independent_reader=True, sessions=2)
                     if expected_command_text is not None:
                         from scripts.v2_external_ecc import command_witness

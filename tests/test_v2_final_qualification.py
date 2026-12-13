@@ -82,3 +82,41 @@ def test_catalog_rejects_unverified_source(tmp_path, monkeypatch):
     monkeypatch.setattr(q.subprocess, 'run', lambda *a, **kw: pytest.fail('unverified data reached tests'))
     with pytest.raises(ValueError, match='ecc-catalog-digest'):
         q.ecc_catalog_tests(source, tmp_path)
+
+
+def test_joint_failure_retains_safe_reason_from_packaging(tmp_path, monkeypatch, clean):
+    monkeypatch.setattr(q.shutil, 'which', lambda _: '/usr/bin/docker')
+    monkeypatch.setattr(q, 'Docker', lambda: object())
+    monkeypatch.setattr(q.install, 'host', lambda _: None)
+    def fail(out, profile, provider, url, advance, **kwargs):
+        advance('fresh-ecc-joint-proof')
+        q.prep.pack_joint(out/'proof', out/'lock', out/'proof.zip', {
+            'status': 'FAIL', 'reason': 'ecc-pipeline-outcome',
+            'pilot': {'red': 1, 'agent_exit': 125, 'private': 'private-source'},
+            'runner_failures': {'dev': {'step': 'independent-session', 'reason': 'direct-ledger-mismatch',
+                                       'raw': 'private-source'}}})
+    monkeypatch.setattr(q.prep, 'prepare', fail)
+    out = tmp_path/'out'
+    assert q.run(out, 'python-unittest') == 1
+    row = report(out)
+    detail = row['failure_diagnostic']
+    assert detail['reason'] == 'fresh-ecc-joint-check-failed'
+    assert detail['joint']['reason'] == 'ecc-pipeline-outcome'
+    assert detail['joint']['pilot'] == {'red': 1, 'agent_exit': 125}
+    assert detail['joint']['runner_failures']['dev'] == {'step': 'independent-session', 'reason': 'direct-ledger-mismatch'}
+    assert 'private-source' not in json.dumps(row)
+
+
+def test_qualification_branch_runs_full_offline_workflows_only():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    branch = 'opencode-v2-qualification-r1271f'
+    maintenance = (root/'.github/workflows/quality-v2-maintenance.yml').read_text()
+    final = (root/'.github/workflows/qualification-v2-final.yml').read_text()
+    offline, live = maintenance.split('  gateway-native-live:', 1)
+    assert offline.count(f"|| github.ref_name == '{branch}'") == 5
+    assert branch in offline.split('jobs:', 1)[0]
+    assert branch not in live
+    assert final.count(f"|| \"$GITHUB_REF_NAME\" == '{branch}'") == 2
+    assert branch in final.split('jobs:', 1)[0]

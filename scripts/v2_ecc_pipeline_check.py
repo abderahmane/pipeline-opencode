@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_ecc_hooks import identity, verify_probe
+from opencode_pipeline.v2_failure_detail import safe_joint_diagnostic, safe_runner_failure
 from opencode_pipeline.v2_image_lock import load_lock, sha
 from opencode_pipeline.v2_output_guard import MAX_ARCHIVE, validate_archive
 from opencode_pipeline.v2_recovery import durable
@@ -104,6 +105,25 @@ def validate_joint(out: Path, lock: dict[str, Any], report: dict[str, Any]) -> l
     return [stages['dev'], stages['fix']]
 
 
+def runner_failures(out: Path) -> dict[str, Any]:
+    """Read only the fixed host-side log files; never export raw output."""
+    result: dict[str, Any] = {}
+    for phase, name in (('dev', 'agent.log'), ('fix', 'fix.log')):
+        path = out / name
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+                continue
+            lines = path.read_bytes().splitlines()
+            if len(lines) != 2:
+                continue
+            detail = safe_runner_failure(json.loads(lines[1]))
+            if detail:
+                result[phase] = detail
+        except (OSError, ValueError):
+            continue
+    return result
+
+
 def check_pipeline(out: Path, lock_path: Path, seccomp: Path, scanner: Path, scanner_sha: str) -> dict[str, Any]:
     if out.exists() or out.resolve() != out:
         raise ValueError('ecc-pipeline-output-new')
@@ -134,7 +154,9 @@ def check_pipeline(out: Path, lock_path: Path, seccomp: Path, scanner: Path, sca
                       report_sha256=report_sha)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         result['error_type'] = type(exc).__name__
-        if isinstance(exc, ValueError) and re.fullmatch('ecc-pipeline-[a-z-]+', str(exc)):
-            result['reason'] = str(exc)
+        result.update(safe_joint_diagnostic({
+            'reason': str(exc) if isinstance(exc, ValueError) else None,
+            'pilot': report, 'runner_failures': runner_failures(out),
+        }))
     durable(out / 'pipeline-check.json', json.dumps(result, sort_keys=True).encode())
     return result

@@ -363,7 +363,9 @@ def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out:
 
 def pack_joint(proof: Path, lockfile: Path, out: Path, summary: dict) -> str:
     if summary.get('status') != 'PASS' or len(summary.get('stages', [])) != 2:
-        raise ValueError('fresh-ecc-joint-check-failed')
+        from opencode_pipeline.v2_failure_detail import JointQualificationError
+
+        raise JointQualificationError(summary)
     # Package only the real, independently validated witness files.
     prefix = 'evidence-r108/'
     with zipfile.ZipFile(out, 'x', compression=zipfile.ZIP_DEFLATED) as z:

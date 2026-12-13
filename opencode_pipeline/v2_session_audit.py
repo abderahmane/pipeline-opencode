@@ -106,6 +106,15 @@ def terminal_succeeded(rows: Any, *, allow_notification: bool = False) -> bool:
     return False
 
 
+_EVENT_TYPES = ('idle', 'assistant', 'user', 'synthetic', 'error', 'agent-switched', 'model-switched')
+_EVENT_OUTCOMES = ('succeeded', 'failed', 'cancelled', 'aborted', 'interrupted', 'pending', 'running')
+
+
+def _event_label(row: Any, field: str, allowed: tuple[str, ...]) -> str:
+    value = row.get(field) if isinstance(row, dict) else None
+    return value if isinstance(value, str) and value in allowed else 'other'
+
+
 def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str, Any]]],
               ledger: list[dict[str, Any]], active: Any, *, phase: str) -> dict[str, Any]:
     """Reconcile observed store records with a separately acquired gateway ledger.
@@ -138,14 +147,23 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     attributed_title = 0
     unattributed = 0
     title_checks: dict[str, Any] = {}
+    session_checks: dict[str, Any] = {}
     try:
         for session, alias in ((root, 'orchestrator'), (child, child_alias)):
             sid = session['id']
             rows = messages[sid]
             agent = 'pipeline-' + str(alias)
-            if (session['agent'] != agent or session['model']['id'] != alias
-                    or session['model']['providerID'] != 'pipeline-budget' or session['outcome'] != 'succeeded'
-                    or not terminal_succeeded(rows, allow_notification=session is root)):
+            identity_ok = (session['agent'] == agent and session['model']['id'] == alias
+                           and session['model']['providerID'] == 'pipeline-budget' and session['outcome'] == 'succeeded')
+            terminal_ok = terminal_succeeded(rows, allow_notification=session is root)
+            idle = [index for index, row in enumerate(rows) if isinstance(row, dict) and row.get('type') == 'idle']
+            session_checks['root' if session is root else 'child'] = {
+                'identity': identity_ok, 'terminal': terminal_ok, 'row_count': len(rows),
+                'row_types': [_event_label(row, 'type', _EVENT_TYPES) for row in rows[:32]],
+                'idle_indices': idle[:32],
+                'idle_outcomes': [_event_label(rows[index], 'outcome', _EVENT_OUTCOMES) for index in idle[:32]],
+            }
+            if not identity_ok or not terminal_ok:
                 errors.append('identity-or-terminal')
             ids = [row['id'] for row in rows]
             if len(set(ids)) != len(ids):
@@ -249,5 +267,6 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     return {'consistent': not errors, 'reasons': sorted(set(errors)), 'auxiliary_candidates': auxiliary,
             'attributed_title_requests': attributed_title, 'unattributed_responses': unattributed,
             'title_checks': title_checks,
+            **({'session_checks': session_checks} if errors else {}),
             'delegation_witness': delegation_calls[0] if not errors and len(delegation_calls) == 1 else None,
             'audit_qualified': False, 'scope': 'supplied-pages-and-ledger-only'}

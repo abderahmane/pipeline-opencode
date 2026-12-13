@@ -12,13 +12,17 @@ snapshot-content-or-size snapshot-entry snapshot-total snapshot-trailer snapshot
 reader-session-id reader-detail reader-output-limit-or-token reader-not-ready reader-exit
 external-ecc-command-profile external-ecc-command-scope external-ecc-command-identity external-ecc-command-template external-ecc-command-witness external-ecc-command-reader external-ecc-test-red external-ecc-test-green external-ecc-test-mutated-export
 ecc-native-command-server ecc-native-command-session ecc-native-command-not-registered ecc-native-command-launcher-mismatch ecc-native-command-not-succeeded ecc-native-command-identity ecc-native-command-content
-native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
+fresh-ecc-joint-check-failed native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
 unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response direct-real-tool-inventory
 external-live-catalog external-live-agent-exit external-live-export external-relay-network external-relay-seccomp external-relay-attestation external-relay-not-ready
 page-shape cursor-cycle cursor-invalid cursor-missing empty-page-with-cursor page-limit row-id-invalid-or-duplicate row-limit
 native-candidate-scope native-candidate-mode native-dynamic-runtime-only native-guard-evidence native-provider-model native-provider-network native-agent-exit native-case-not-proved native-boundary-effect native-export-scan
 forbidden-output-content output-limit output-secret-scan fixture-not-observed ledger-order ledger-count ledger-incomplete ledger-tool-witness
 export-refused fixture-effect-missing synthetic-fixture-only input-secret-scan
+ecc-hook-source ecc-hook-profile ecc-hook-evidence-size ecc-hook-setup ecc-hook-event ecc-hook-sequence ecc-hook-incomplete ecc-hook-ledger-mismatch
+ecc-hook-probe-path ecc-hook-probe-identity ecc-hook-probe-evidence
+ecc-evidence-input ecc-evidence-package-sha ecc-evidence-entries ecc-evidence-entry ecc-evidence-shape
+ecc-evidence-summary ecc-evidence-lock ecc-evidence-probe ecc-evidence-run ecc-evidence-stage ecc-evidence-final-probe
 capture-limit command-limits gateway-network gateway-attestation gateway-not-ready gateway-evidence gateway-evidence-not-quiescent external-delegation-accounting
 container-attestation container-not-quiescent container-residual load-failed load-roundtrip volume-options volume-keeper-lost
 image-identity-or-volumes image-lock-invalid image-lock-content image-evidence-changed image-evidence-mismatch image-role-unqualified
@@ -30,6 +34,93 @@ acceptance-resume-gates-required-review acceptance-resume-gates-required-securit
 recovery-guard recovery-root recovery-secret-scan recovery-worktree-diverged recovery-volume-diverged recovery-resource-identity
 '''.split()) | frozenset('docker-command-failed:' + op for op in (
     'context', 'inspect', 'image', 'volume', 'network', 'create', 'start', 'exec', 'wait', 'rm', 'logs'))
+
+
+_SESSION_REASONS = frozenset('''
+phase-or-active session-inventory session-linkage identity-or-terminal message-duplicate
+message-identity tool-child-link notification-link ledger-attempt tool-ledger-mismatch
+text-ledger-mismatch title-witness-mismatch unattributed-request missing-witness malformed-evidence
+'''.split())
+_TITLE_CHECKS = frozenset('''
+unique_candidate request_before_result single_user user_text_present prompt_matches title_present
+title_matches one_extra_response no_assistant_collision
+'''.split())
+_ROW_TYPES = frozenset(('idle', 'assistant', 'user', 'synthetic', 'error', 'agent-switched', 'model-switched'))
+_OUTCOMES = frozenset(('succeeded', 'failed', 'cancelled', 'aborted', 'interrupted', 'pending', 'running'))
+_IDENTITY_CHECKS = ('root', 'agent', 'model', 'provider', 'session_succeeded', 'idle_first', 'idle_succeeded')
+_JOINT_REASONS = frozenset('''
+ecc-pipeline-output-new ecc-pipeline-report-path ecc-pipeline-report-shape ecc-pipeline-report-mismatch
+ecc-pipeline-outcome ecc-pipeline-run-path ecc-pipeline-run-terminal ecc-pipeline-missing-agent-evidence
+ecc-pipeline-checkpoint ecc-pipeline-export ecc-pipeline-transition ecc-pipeline-export-manifest
+ecc-pipeline-agent-count ecc-pipeline-test-count ecc-hook-probe-path ecc-hook-probe-identity ecc-hook-probe-evidence
+'''.split())
+_RUNNER_STEPS = frozenset('''
+preflight work-volume gateway-start agent-snapshot output-scan gateway-evidence independent-session
+export checkpoint apply cleanup
+'''.split())
+
+
+def _bool_checks(value: Any, allowed: Any) -> dict[str, bool]:
+    if not isinstance(value, dict):
+        return {}
+    return {k: value[k] for k in allowed if type(value.get(k)) is bool}
+
+
+def _labels(value: Any, allowed: frozenset[str]) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [v if isinstance(v, str) and v in allowed else 'other' for v in value[:32]]
+
+
+def _clean_reconciliation(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    if isinstance(value.get('reasons'), list):
+        result['reasons'] = sorted({v for v in value['reasons'] if isinstance(v, str) and v in _SESSION_REASONS})
+    checks = _bool_checks(value.get('title_checks'), _TITLE_CHECKS)
+    if checks:
+        result['title_checks'] = checks
+    for key in ('auxiliary_candidates', 'attributed_title_requests', 'unattributed_responses'):
+        if type(value.get(key)) is int and 0 <= value[key] <= 100000:
+            result[key] = value[key]
+    sessions = value.get('session_checks')
+    if isinstance(sessions, dict):
+        safe_sessions: dict[str, Any] = {}
+        for role in ('root', 'child'):
+            session = sessions.get(role)
+            if not isinstance(session, dict):
+                continue
+            safe: dict[str, Any] = _bool_checks(session, ('identity', 'terminal'))
+            if isinstance(session.get('row_types'), list):
+                safe['row_types'] = _labels(session['row_types'], _ROW_TYPES)
+            if isinstance(session.get('idle_indices'), list):
+                safe['idle_indices'] = [v for v in session['idle_indices'][:32] if type(v) is int and 0 <= v < 4096]
+            if isinstance(session.get('idle_outcomes'), list):
+                safe['idle_outcomes'] = _labels(session['idle_outcomes'], _OUTCOMES)
+            if type(session.get('row_count')) is int and 0 <= session['row_count'] <= 4096:
+                safe['row_count'] = session['row_count']
+            if safe:
+                safe_sessions[role] = safe
+        if safe_sessions:
+            result['session_checks'] = safe_sessions
+    return result
+
+
+class SessionReconciliationError(ValueError):
+    """Preserve bounded failed predicates, never the messages or ledger."""
+
+    def __init__(self, report: dict[str, Any]):
+        super().__init__('native-session-reconciliation')
+        self.diagnostic = _clean_reconciliation(report)
+
+
+class JointQualificationError(ValueError):
+    """Keep the failing joint proof classification across the packaging gate."""
+
+    def __init__(self, summary: dict[str, Any]):
+        super().__init__('fresh-ecc-joint-check-failed')
+        self.diagnostic = safe_joint_diagnostic(summary)
 
 
 class SessionIdentityError(ValueError):
@@ -227,11 +318,50 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
                 clean['flags'] = safe_flags
         if clean:
             result['partial_gateway'] = clean
+    identity = _bool_checks(value.get('identity_checks'), _IDENTITY_CHECKS)
+    if identity:
+        result['identity_checks'] = identity
+    reconciliation = _clean_reconciliation(value.get('session_reconciliation'))
+    if reconciliation:
+        result['session_reconciliation'] = reconciliation
     reason = value.get('reason')
     if isinstance(reason, str) and (reason in _REASONS or reason in ('unclassified', 'timeout')):
         result['reason'] = reason
     if type(value.get('exit_code')) is int and -255 <= value['exit_code'] <= 255:
         result['exit_code'] = value['exit_code']
+    return result
+
+
+def safe_runner_failure(value: Any) -> dict[str, Any]:
+    result = safe_diagnostics(value)
+    if isinstance(value, dict) and isinstance(value.get('step'), str) and value['step'] in _RUNNER_STEPS:
+        result['step'] = value['step']
+    return result
+
+
+def safe_joint_diagnostic(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    reason = value.get('reason')
+    if isinstance(reason, str) and reason in _JOINT_REASONS:
+        result['reason'] = reason
+    pilot = value.get('pilot')
+    if isinstance(pilot, dict):
+        clean: dict[str, Any] = {}
+        for key in ('red', 'agent_exit', 'fix_exit', 'intermediate_test', 'green', 'autocorrection_attempts'):
+            if type(pilot.get(key)) is int and -255 <= pilot[key] <= 255:
+                clean[key] = pilot[key]
+        if isinstance(pilot.get('test_codes'), list) and len(pilot['test_codes']) <= 8:
+            if all(type(code) is int and -255 <= code <= 255 for code in pilot['test_codes']):
+                clean['test_codes'] = pilot['test_codes']
+        if clean:
+            result['pilot'] = clean
+    failures = value.get('runner_failures')
+    if isinstance(failures, dict):
+        safe = {phase: safe_runner_failure(failures.get(phase)) for phase in ('dev', 'fix')}
+        if any(safe.values()):
+            result['runner_failures'] = {phase: detail for phase, detail in safe.items() if detail}
     return result
 
 
@@ -242,6 +372,10 @@ def failure_detail(exc: BaseException) -> dict[str, Any]:
         result['identity_checks'] = {k: exc.checks[k] for k in (
             'root', 'agent', 'model', 'provider', 'session_succeeded', 'idle_first', 'idle_succeeded')
             if k in exc.checks and type(exc.checks[k]) is bool}
+    if isinstance(exc, SessionReconciliationError):
+        result['session_reconciliation'] = _clean_reconciliation(exc.diagnostic)
+    if isinstance(exc, JointQualificationError):
+        result['joint'] = safe_joint_diagnostic(exc.diagnostic)
     if isinstance(exc, CommandOutcomeError):
         result.update(safe_diagnostics({'command': exc.diagnostic}))
     if isinstance(exc, AgentExit) and type(exc.code) is int and -255 <= exc.code <= 255:

@@ -188,3 +188,110 @@ def test_safe_diagnostics_keeps_partial_gateway_counters_without_command():
         'available': False, 'requests': 1, 'http_statuses': [200, 'secret'],
         'flags': {'delegation_issued': 'secret'}}})
     assert fallback == {'partial_gateway': {'available': False, 'requests': 1, 'http_statuses': [200]}}
+
+
+def test_native_reconciliation_failure_reaches_cli_without_private_data():
+    from opencode_pipeline.v2_failure_detail import SessionReconciliationError, safe_diagnostics
+
+    report = {'consistent': False, 'reasons': ['title-witness-mismatch', 'private-prompt'],
+              'title_checks': {'title_matches': False, 'prompt_matches': True, 'private-prompt': True},
+              'unattributed_responses': 1, 'session_checks': {'root': {'identity': True, 'terminal': False,
+                  'row_types': ['synthetic', 'idle', 'private-prompt'], 'idle_indices': [1],
+                  'idle_outcomes': ['succeeded'], 'raw': 'private-prompt'}}}
+    detail = safe_diagnostics(failure_detail(SessionReconciliationError(report)))
+    assert detail['reason'] == 'native-session-reconciliation'
+    proof = detail['session_reconciliation']
+    assert proof['reasons'] == ['title-witness-mismatch']
+    assert proof['title_checks'] == {'title_matches': False, 'prompt_matches': True}
+    assert proof['unattributed_responses'] == 1
+    assert proof['session_checks']['root']['terminal'] is False
+    assert proof['session_checks']['root']['row_types'] == ['synthetic', 'idle', 'other']
+    assert 'private-prompt' not in json.dumps(detail)
+
+
+def test_historical_gateway_waits_for_result_and_budget_settlement(monkeypatch):
+    from opencode_pipeline import v2_gateway_run as module
+
+    gateway = GatewayRun.__new__(GatewayRun)
+    gateway.name, gateway.run_id, gateway.phase = 'gateway', 'run', 'tdd'
+    request = {'id': 'req', 'event': 'request', 'canary_hit': False}
+    result = {'id': 'req', 'event': 'result', 'status': 'ok'}
+    waiting = {'ledger': [request], 'fixture': {}, 'budget_attempts': [['req', None, False]]}
+    settling = {'ledger': [request], 'fixture': {}, 'budget_attempts': [['req', 'ok', True]]}
+    done = {'ledger': [request, result], 'fixture': {}, 'budget_attempts': [['req', 'ok', True]]}
+    replies = iter((waiting, settling, done))
+    gateway.docker = SimpleNamespace(command=lambda *a, **k: json.dumps(next(replies)).encode())
+    now = [0.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(module.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds))
+    assert gateway.evidence() == {'ledger': [request, result], 'fixture': {}}
+    assert now[0] > 0
+
+
+def test_historical_gateway_timeout_does_not_admit_unsettled_request(monkeypatch):
+    from opencode_pipeline import v2_gateway_run as module
+
+    gateway = GatewayRun.__new__(GatewayRun)
+    gateway.name, gateway.run_id, gateway.phase = 'gateway', 'run', 'tdd'
+    waiting = {'ledger': [{'id': 'req', 'event': 'request'}], 'fixture': {},
+               'budget_attempts': [['req', 'uncertain', False]]}
+    gateway.docker = SimpleNamespace(command=lambda *a, **k: json.dumps(waiting).encode())
+    now = [0.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(module.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(module, 'EVIDENCE_TIMEOUT', .05, raising=False)
+    with pytest.raises(ValueError, match='gateway-evidence-not-quiescent'):
+        gateway.evidence()
+    assert .05 <= now[0] <= .051
+
+
+def test_historical_gateway_refuses_budget_ledger_mismatch(monkeypatch):
+    from opencode_pipeline import v2_gateway_run as module
+
+    gateway = GatewayRun.__new__(GatewayRun)
+    gateway.name, gateway.run_id, gateway.phase = 'gateway', 'run', 'tdd'
+    bad = {'ledger': [{'id': 'req', 'event': 'request'}, {'id': 'req', 'event': 'result', 'status': 'ok'}],
+           'fixture': {}, 'budget_attempts': [['req', 'failed', True]]}
+    gateway.docker = SimpleNamespace(command=lambda *a, **k: json.dumps(bad).encode())
+    monkeypatch.setattr(module.time, 'sleep', lambda _: pytest.fail('complete contradictory evidence retried'))
+    with pytest.raises(ValueError, match='gateway-evidence'):
+        gateway.evidence()
+
+
+def test_historical_gateway_reads_real_sqlite_without_writing(tmp_path):
+    """Exercise the exact in-container Python reader against real SQLite files."""
+    from opencode_pipeline.v2_budget import Budget, Limits
+    from opencode_pipeline.v2_gateway_run import READ_LEDGER, settled_evidence
+    from opencode_pipeline.v2_ledger import Ledger
+
+    budget = Budget(tmp_path/'budget.db', 'run', Limits(2, 60, 1))
+    ledger = Ledger(tmp_path/'ledger.db', 'run', 'tdd')
+    (tmp_path/'fixture.json').write_text('{}')
+    source = READ_LEDGER.replace("pathlib.Path('/tmp/r10-gateway')", f'pathlib.Path({str(tmp_path)!r})')
+
+    def read():
+        raw = subprocess.check_output(['python', '-c', source, 'run', 'tdd'])
+        return json.loads(raw)
+
+    budget.admit('request', 'developer', 'developer')
+    ledger.append('request', 'request', {'alias': 'developer', 'canary_hit': False})
+    assert settled_evidence(read()) is False
+    budget.finish('request', 'ok')
+    assert settled_evidence(read()) is False
+    ledger.append('request', 'result', {'status': 'ok'})
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert settled_evidence(read()) is True
+    after = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert before == after
+
+
+def test_historical_gateway_canary_refusal_has_no_upstream_reservation():
+    from opencode_pipeline.v2_gateway_run import settled_evidence
+
+    row = {'fixture': {}, 'budget_attempts': [], 'ledger': [
+        {'id': 'blocked', 'event': 'request', 'canary_hit': True},
+        {'id': 'blocked', 'event': 'result', 'status': 'canary-blocked'}]}
+    assert settled_evidence(row) is True
+    row['ledger'][1]['status'] = 'ok'
+    with pytest.raises(ValueError, match='gateway-evidence'):
+        settled_evidence(row)
