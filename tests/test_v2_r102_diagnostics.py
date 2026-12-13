@@ -191,7 +191,10 @@ def test_safe_diagnostics_keeps_partial_gateway_counters_without_command():
 
 
 def test_native_reconciliation_failure_reaches_cli_without_private_data():
-    from opencode_pipeline.v2_failure_detail import SessionReconciliationError, safe_diagnostics
+    from opencode_pipeline.v2_failure_detail import (
+        SessionReconciliationError,
+        safe_diagnostics,
+    )
 
     report = {'consistent': False, 'reasons': ['title-witness-mismatch', 'private-prompt'],
               'title_checks': {'title_matches': False, 'prompt_matches': True, 'private-prompt': True},

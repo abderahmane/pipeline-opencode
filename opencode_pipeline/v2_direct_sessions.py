@@ -20,7 +20,12 @@ from typing import Any, TypedDict
 from urllib.parse import urlencode
 
 from .v2_docker import DockerError, WorkVolume
-from .v2_failure_detail import AgentExit, SessionIdentityError, SessionReconciliationError, agent_output_diagnostic
+from .v2_failure_detail import (
+    AgentExit,
+    SessionIdentityError,
+    SessionReconciliationError,
+    agent_output_diagnostic,
+)
 from .v2_ledger import digest
 from .v2_output_guard import (
     MAX_ARCHIVE,

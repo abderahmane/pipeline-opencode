@@ -15,7 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_ecc_hooks import identity, verify_probe
-from opencode_pipeline.v2_failure_detail import safe_joint_diagnostic, safe_runner_failure
+from opencode_pipeline.v2_failure_detail import (
+    safe_joint_diagnostic,
+    safe_runner_failure,
+)
 from opencode_pipeline.v2_image_lock import load_lock, sha
 from opencode_pipeline.v2_output_guard import MAX_ARCHIVE, validate_archive
 from opencode_pipeline.v2_recovery import durable
