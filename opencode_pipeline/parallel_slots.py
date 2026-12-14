@@ -79,9 +79,14 @@ class Slots:
     def _check_file(self) -> None:
         for suffix in ('', '-journal', '-wal', '-shm'):
             path = self.path.with_name(self.path.name + suffix)
-            if suffix and not os.path.lexists(path):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                # SQLite may remove a transient sidecar during another commit.
+                # The registry itself must always exist; unsafe entries still fail.
+                if not suffix:
+                    raise
                 continue
-            info = path.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or info.st_uid != os.geteuid() or info.st_mode & 0o077):
                 raise SlotError('registre ou journal non fiable')

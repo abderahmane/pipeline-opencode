@@ -408,3 +408,34 @@ def test_operator_reconciliation_exception_rolls_back(slots):
         slots.reconcile_run(A, actor='operator', reason='incident', revoke_and_verify=failed)
     assert slots.counts() == (1, 1, 0)
     assert not slots.reconciliation_log()
+
+
+@pytest.mark.parametrize('suffix', ['-journal', '-wal', '-shm'])
+def test_optional_sqlite_file_disappears_during_inspection(slots, monkeypatch, suffix):
+    sidecar = slots.path.with_name(slots.path.name + suffix)
+    sidecar.touch(mode=0o600)
+    original_lstat = Path.lstat
+
+    def disappearing_lstat(path, *args, **kwargs):
+        if path == sidecar and sidecar.exists():
+            sidecar.unlink()
+        return original_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'lstat', disappearing_lstat)
+    assert slots.counts() == (0, 0, 0)
+    assert not sidecar.exists()
+
+
+@pytest.mark.parametrize('suffix', ['-journal', '-wal', '-shm'])
+@pytest.mark.parametrize('invalid', ['symlink', 'hardlink', 'permissions'])
+def test_optional_sqlite_file_still_rejects_unsafe_entries(slots, suffix, invalid):
+    sidecar = slots.path.with_name(slots.path.name + suffix)
+    if invalid == 'symlink':
+        sidecar.symlink_to(slots.directory / 'missing')
+    elif invalid == 'hardlink':
+        sidecar.hardlink_to(slots.path)
+    else:
+        sidecar.touch(mode=0o600)
+        sidecar.chmod(0o644)
+    with pytest.raises(SlotError, match='registre ou journal non fiable'):
+        slots.counts()
