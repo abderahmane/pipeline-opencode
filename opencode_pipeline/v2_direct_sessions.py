@@ -210,7 +210,7 @@ class _NativeCreate(TypedDict, total=False):
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False, external_cycle_stage: str | None = None) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False, external_cycle_stage: str | None = None, fixture_parent_marker: str | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
     from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
@@ -223,6 +223,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 or agent != 'pipeline-orchestrator' or model != 'pipeline-budget/orchestrator'):
             raise ValueError('external-ecc-command-profile')
         validate_profile(json.loads(cfg), native_command, prompt, role)
+        if fixture_parent_marker is None or not re.fullmatch(r'V2_PARENT_RESULT_[a-f0-9]{24}', fixture_parent_marker):
+            raise ValueError('external-ecc-command-profile')
+    elif fixture_parent_marker is not None:
+        raise ValueError('external-ecc-command-profile')
     external_live_command = external_cycle_stage is not None and native_command is not None
     base_cfg = cfg
     if external_cycle_stage is not None:
@@ -286,7 +290,8 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             entry = '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"'
         if launcher.count(entry) != 1:
             raise ValueError('ecc-native-command-launcher-mismatch')
-        launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command), 1)
+        launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command,
+                                                             settle_fixture=external_command_fixture), 1)
     create_options: _NativeCreate = {'native_ip': parallel_slot or True} if native else {}
     volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([native_command] if native_command else [])], stdin=True, **create_options)
     docker = volume.docker
@@ -303,6 +308,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             if require_success:
                 raise
             return {'available': False}
+    sample_index = 1
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(docker.result, 'start', '-ai', name, data=token.encode()+b'\n', timeout=timeout, limit=8*1024**2, merge_stderr=True)
         try:
@@ -331,6 +337,24 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                             exc.agent_diagnostic = {'output_received': False}
                         raise exc
                     break
+                if fixture_parent_marker is not None:
+                    from .v2_command_api import (
+                        MAX_FIXTURE_SAMPLES,
+                        SAMPLE,
+                        fixture_command_ready,
+                    )
+
+                    if sample_index <= MAX_FIXTURE_SAMPLES:
+                        sample = f'{SAMPLE}-{sample_index}'
+                        code, _ = docker.result('exec', name, 'test', '-f', sample+'.ready', timeout=5)
+                        if code == 0:
+                            raw = docker.command('exec', name, 'cat', sample+'.messages', limit=8*1024**2, timeout=10)
+                            active = docker.command('exec', name, 'cat', sample+'.active', limit=65536, timeout=10)
+                            if any(v and (v in raw or v in active) for v in forbidden):
+                                raise ValueError('reader-output-limit-or-token')
+                            ready = fixture_command_ready(raw, active, fixture_parent_marker)
+                            docker.command('exec', name, 'touch', sample+('.accept' if ready else '.retry'), timeout=5)
+                            sample_index = MAX_FIXTURE_SAMPLES + 1 if ready else sample_index + 1
                 time.sleep(.25)
             else:
                 if pending.done():

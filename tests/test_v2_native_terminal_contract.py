@@ -106,3 +106,159 @@ def test_text_events_rejects_genuine_snapshot_when_notification_not_allowed():
     raw = json.dumps({'data': _genuine_rows()}).encode()
     with pytest.raises(ValueError, match='ecc-native-command-not-succeeded'):
         text_events(raw, 'planner', MODEL)
+
+
+@pytest.mark.parametrize('variant', ['complete', 'premature-idle', 'wrong-marker', 'active',
+                                     'missing-note', 'failed', 'invalid-json', 'unfinished'])
+def test_fixture_readiness_does_not_accept_premature_or_corrupt_evidence(variant):
+    from opencode_pipeline.v2_command_api import fixture_command_ready
+
+    marker = 'V2_PARENT_RESULT_' + 'a' * 24
+    rows = _genuine_rows()
+    rows[1]['content'][0]['text'] = marker
+    active = {'data': {}}
+    if variant == 'premature-idle':
+        # Exact row types and idle position in the reported failure.
+        rows.pop(0)
+    elif variant == 'wrong-marker':
+        rows[1]['content'][0]['text'] = 'other result'
+    elif variant == 'active':
+        active = {'data': {'ses_child': {'type': 'busy'}}}
+    elif variant == 'missing-note':
+        rows.pop(2)
+        rows.pop(2)
+    elif variant == 'failed':
+        rows[0]['outcome'] = 'failed'
+    elif variant == 'unfinished':
+        rows[1]['finish'] = 'tool-calls'
+    raw = json.dumps({'data': rows}).encode() if variant != 'invalid-json' else b'not json'
+    assert fixture_command_ready(raw, json.dumps(active).encode(), marker) is (variant == 'complete')
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_fixture_launcher_polls_without_resubmitting_command(tmp_path, monkeypatch, complete):
+    import subprocess
+    import sys
+    import time
+
+    from opencode_pipeline import v2_command_api as driver
+
+    marker = 'V2_PARENT_RESULT_' + 'a' * 24
+    rows = _genuine_rows()
+    rows[1]['content'][0]['text'] = marker
+    (tmp_path / 'pending.json').write_text(json.dumps({'data': rows[1:]}))
+    (tmp_path / 'complete.json').write_text(json.dumps({'data': rows}))
+    fake = tmp_path / 'opencode'
+    fake.write_text(f'''#!{sys.executable}
+import sys,time
+from pathlib import Path
+base = Path({str(tmp_path)!r})
+args = sys.argv[1:]
+if args[0] == 'serve':
+    time.sleep(30)
+else:
+    with (base/'calls').open('a') as f:
+        f.write(args[3]+' '+(' '.join(args[4:5]))+'\\n')
+    if args[3] == 'session.create':
+        print('{{"id":"ses_root"}}')
+    elif args[3] == 'GET' and '/message?' in args[4]:
+        count = base/'count'
+        n = int(count.read_text()) if count.exists() else 0
+        count.write_text(str(n+1))
+        print((base/('complete.json' if n and {complete!r} else 'pending.json')).read_text())
+    elif args[3] == 'GET' and args[4] == '/api/session/active':
+        print('{{"data":{{}}}}')
+    else:
+        print('{{}}')
+''')
+    fake.chmod(0o700)
+    monkeypatch.setattr(driver, 'MAX_FIXTURE_SAMPLES', 2)
+    source = driver.launcher('prompt', AGENT, MODEL, 'tdd', settle_fixture=True)
+    source = source.replace('/usr/local/bin/opencode', str(fake)).replace('/tmp/r1221-command-', str(tmp_path / 'r1221-command-'))
+    subprocess.run(['/bin/sh', '-n'], input=source.encode(), check=True)
+    proc = subprocess.Popen(['/bin/sh', '-c', source], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for i in (1, 2):
+            sample = tmp_path / f'r1221-command-sample-{i}'
+            deadline = time.monotonic()+8
+            while not sample.with_suffix('.ready').exists():
+                assert proc.poll() is None
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            ready = driver.fixture_command_ready(sample.with_suffix('.messages').read_bytes(),
+                                                 sample.with_suffix('.active').read_bytes(), marker)
+            assert ready is (i == 2 and complete)
+            sample.with_suffix('.accept' if ready else '.retry').touch()
+        _, err = proc.communicate(timeout=8)
+        assert proc.returncode == (0 if complete else 73), err
+        calls = (tmp_path / 'calls').read_text().splitlines()
+        assert sum(line.startswith('session.command ') for line in calls) == 1
+        assert sum(line.startswith('POST ') for line in calls) == 1
+        assert (tmp_path / 'r1221-command-messages.json').exists() is complete
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate(timeout=8)
+
+
+def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from opencode_pipeline import v2_direct_sessions as sessions
+    from opencode_pipeline.v2_command_api import RESULT, SAMPLE
+    from scripts import v2_external_ecc as ecc
+
+    marker = 'V2_PARENT_RESULT_' + 'b' * 24
+    rows = _genuine_rows()
+    rows[1]['content'][0]['text'] = marker
+    pending = json.dumps({'data': rows[1:]}).encode()
+    complete = json.dumps({'data': rows}).encode()
+    release = Event()
+    decisions = []
+    captured = []
+
+    class Docker:
+        def result(self, *args, **kwargs):
+            if args[0] == 'start':
+                assert release.wait(10)
+                return 0, b''
+            if args[-1] == '/tmp/r10-cli-exit':
+                return (0, b'0') if decisions == ['retry', 'accept'] else (1, b'')
+            assert args[-1] in (SAMPLE+'-1.ready', SAMPLE+'-2.ready')
+            return 0, b''
+
+        def command(self, *args, **kwargs):
+            if args[-1].endswith('.messages'):
+                return pending if args[-1] == SAMPLE+'-1.messages' else complete
+            if args[-1].endswith('.active'):
+                return b'{"data":{}}'
+            if args[-1].endswith(('.retry', '.accept')):
+                decisions.append(args[-1].rsplit('.', 1)[1])
+                return b''
+            if args[-1] == RESULT:
+                assert decisions == ['retry', 'accept']
+                return complete
+            if args[-1] == '/tmp/r10-release':
+                release.set()
+                return b''
+            assert args[-1] == 'cd /home/agent; tar -cf - data state'
+            assert decisions == ['retry', 'accept']
+            captured.append('snapshot')
+            return b'snapshot'
+
+        def stopped(self, name):
+            return 0
+
+        def remove(self, name):
+            release.set()
+
+    volume = SimpleNamespace(name='test', docker=Docker(), create=lambda *a, **kw: None)
+    monkeypatch.setattr(sessions, 'normalize_snapshot', lambda raw, forbidden: raw)
+    cfg = ecc.command_config('tdd', {'command': 'tdd', 'template': '$ARGUMENTS', 'agent': 'tdd-guide'})
+    rc, output, snapshot = sessions.agent_snapshot(volume, 'image', 'network', cfg, ecc.PROMPT, 'token', 10, (),
+                                                  agent=AGENT, model=MODEL, native_command='tdd',
+                                                  external_command_fixture=True, fixture_parent_marker=marker)
+    assert rc == 0 and snapshot == b'snapshot'
+    assert json.loads(output)['part']['text'] == marker
+    assert decisions == ['retry', 'accept'] and captured == ['snapshot', 'snapshot']

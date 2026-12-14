@@ -11,16 +11,38 @@ import shlex
 from typing import Any
 
 from .v2_failure_detail import CommandOutcomeError, agent_output_diagnostic
-from .v2_session_audit import terminal_succeeded
+from .v2_session_audit import active_empty, terminal_succeeded
 
 RESULT = '/tmp/r1221-command-messages.json'
+SAMPLE = '/tmp/r1221-command-sample'
+MAX_FIXTURE_SAMPLES = 60
 
 
-def launcher(prompt: str, agent: str, model: str, command: str) -> str:
+def fixture_command_ready(raw: bytes, active: bytes, expected: str) -> bool:
+    """Readiness only; the independent store/ledger audit remains mandatory."""
+    try:
+        page = json.loads(raw)
+        rows = page['data']
+        if (not active_empty(json.loads(active))
+                or not terminal_succeeded(rows, allow_notification=True)
+                or rows[0].get('type') != 'idle'):
+            return False
+        note = next((i for i, row in enumerate(rows) if row.get('type') == 'synthetic'), None)
+        # An initial idle is not completion of the asynchronous delegated turn.
+        final = next((i for i, row in enumerate(rows) if row.get('type') == 'assistant'), None)
+        if note is None or final is None or final >= note:
+            return False
+        events = text_events(raw, 'pipeline-orchestrator', 'pipeline-budget/orchestrator')
+        return ''.join(json.loads(line)['part']['text'] for line in events.splitlines()) == expected
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return False
+
+
+def launcher(prompt: str, agent: str, model: str, command: str, *, settle_fixture: bool = False) -> str:
     provider, _, identifier = model.partition('/')
     def arg(value: dict[str, object]) -> str:
         return shlex.quote(json.dumps(value, ensure_ascii=False))
-    return r'''(
+    script = r'''(
 set -eu
 umask 022
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
@@ -44,7 +66,30 @@ api session.switchAgent --param "sessionID=$sid" --data ''' + arg({'agent': agen
 api session.switchModel --param "sessionID=$sid" --data ''' + arg({'model': {'providerID': provider, 'id': identifier}}) + r''' >/dev/null
 api session.command --param "sessionID=$sid" --data ''' + arg({'name': command, 'text': prompt}) + r''' >/dev/null
 api POST "/api/experimental/session/$sid/wait" --data '{}' >/dev/null
-api GET "/api/session/$sid/message?limit=20" >''' + RESULT + '\n)'
+'''
+    if not settle_fixture:
+        return script + r'''api GET "/api/session/$sid/message?limit=20" >''' + RESULT + '\n)'
+    return script + r'''
+# Keep the same server alive while the trusted host observes completion.
+# Only metadata reads follow the initial wait: never resubmit the command.
+for i in $(seq 1 ''' + str(MAX_FIXTURE_SAMPLES) + r'''); do
+    sample=''' + SAMPLE + r'''-$i
+    api GET "/api/session/$sid/message?limit=20" >"$sample.messages"
+    api GET /api/session/active >"$sample.active"
+    touch "$sample.ready"
+    while [ ! -f "$sample.accept" ] && [ ! -f "$sample.retry" ]; do
+        sleep 0.25
+    done
+    if [ -f "$sample.accept" ]; then
+        mv "$sample.messages" ''' + RESULT + r'''
+        exit 0
+    fi
+    rm -f "$sample.messages" "$sample.active" "$sample.ready" "$sample.retry"
+    sleep 0.25
+done
+echo ecc-native-command-settlement >&2
+exit 73
+)'''
 
 
 def command_diagnostic(rows: Any) -> dict[str, Any]:
