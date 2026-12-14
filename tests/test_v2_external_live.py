@@ -548,3 +548,17 @@ def test_staged_read_only_first_tool(tmp_path, scenario):
     else:
         assert 'tool_choice' not in outbound
     assert quota.summary(route)['attempts'] == 1
+
+
+def test_http_400_public_diagnostic_contains_no_payload(route):
+    events = []
+    send = Mock(return_value=gate.Reply(400, {}, b'', error_class='tool_use_failed'))
+    observed = harness.observe_transport(send, events)
+    result = observed(route, 'private-key', {'model': route.model, 'messages': [
+        {'role': 'user', 'content': 'private-prompt'}], 'tool_choice': {'type': 'function',
+        'function': {'name': 'private-tool'}}, 'tools': [{}], 'max_tokens': 4096})
+    assert result.status == 400
+    assert events == [{'kind': 'completion', 'http_status': 400, 'error_class': 'tool_use_failed',
+                       'request_shape': {'tool_choice': 'named', 'tool_count': 1, 'max_tokens': 4096}}]
+    assert 'private' not in json.dumps(events)
+    send.assert_called_once()
