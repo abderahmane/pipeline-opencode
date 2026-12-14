@@ -512,7 +512,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             quota.start_native_run(rid, route, pilot_role)
             transport = native_transport(route, quota, confirmed=confirmed, send=send,
                                          synthetic_canary=scoped_canary, run_id=rid, role=pilot_role,
-                                         require_initial_read=cycle_spec is not None and spec is not None)
+                                         require_initial_read=cycle_spec is not None and spec is not None,
+                                         guide_edit=scoped_canary and cycle_spec is not None and spec is None)
             if spec is None:
                 app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                     readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),

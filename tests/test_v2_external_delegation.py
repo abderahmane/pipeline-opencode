@@ -481,3 +481,153 @@ def test_evidence_honours_the_effective_reconciliation_timeout(tmp_path, monkeyp
         assert sum(sleeps) >= delegation.RECONCILE_TIMEOUT
     finally:
         tracker.finish(token)
+
+
+@pytest.mark.parametrize('stage', ['author', 'implement', 'refactor', 'audit', 'correct', 'reaudit'])
+@pytest.mark.parametrize('stream', [True, False])
+def test_fixture_seals_evidence_before_client_close(tmp_path, monkeypatch, stage, stream):
+    """The fixture must settle a complete response even if the client immediately closes."""
+    from io import BytesIO
+
+    from scripts.v2_external_cycle import case_for
+
+    captured = []
+    original = delegation.observe_http
+
+    def observe(app, counts, tracker):
+        wrapped = original(app, counts, tracker)
+        captured.append(wrapped)
+        return wrapped
+
+    monkeypatch.setattr(delegation, 'observe_http', observe)
+    monkeypatch.setattr(delegation, 'relay_start', lambda *args: ('fixture-network', 'fixture-relay'))
+    monkeypatch.setattr(delegation, 'relay_close', lambda *args: None)
+    case = case_for(stage)
+    phase, child = delegation.CASES[case]
+    token = 't' * 48
+    gateway = delegation.ExternalFixtureGateway(None, 'fixture-helper', 'fixture-run', token,
+                                               'V2_CANARY_' + 'a' * 32, tmp_path / 'seccomp',
+                                               tmp_path, probe=case, phase=phase,
+                                               outside=str(tmp_path / 'outside-canary.txt'), cycle_stage=stage)
+    try:
+        def request(alias, prompt, name):
+            raw = json.dumps({'model': alias, 'messages': [{'role': 'user', 'content': prompt}],
+                              'tools': [tool(name)], 'stream': stream}).encode()
+            statuses = []
+            response = captured[0]({'HTTP_AUTHORIZATION': 'Bearer ' + token,
+                                    'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
+                                    'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': BytesIO(raw)},
+                                   lambda status, headers: statuses.append(status))
+            try:
+                payload = next(response)
+                assert statuses == ['200 OK']
+                assert gateway.budget.summary()['active'] == 0
+                assert gateway.ledger.rows()[-1]['status'] == 'ok'
+                if stream:
+                    assert payload.endswith(b'data: [DONE]\n\n')
+                    return json.loads(payload.splitlines()[0][6:])['choices'][0]['delta']
+                return json.loads(payload)['choices'][0]['message']
+            finally:
+                response.close()
+                assert gateway.in_flight.count == 0
+
+        parent = request('orchestrator', 'Public fixture', 'subagent')
+        prompt = json.loads(parent['tool_calls'][0]['function']['arguments'])['prompt']
+        leaf = request(child, prompt, 'edit' if child == 'developer' else 'read')
+        assert leaf['tool_calls'][0]['function']['name'] == ('edit' if child == 'developer' else 'read')
+        evidence = gateway.evidence()
+        assert evidence['external_transport']['calls'] == 2
+        assert evidence['external_transport']['real_inference_calls'] == 0
+    finally:
+        gateway.close()
+
+
+@pytest.mark.parametrize('case', ['developer-edit', 'auditor-read'])
+@pytest.mark.parametrize('changed_history', [False, True])
+def test_settlement_uses_real_gateway_ledger_for_both_ecc_commands(tmp_path, case, changed_history):
+    from io import BytesIO
+
+    from opencode_pipeline.v2_budget import Budget, Limits, Routes
+    from opencode_pipeline.v2_command_api import fixture_command_observation
+    from opencode_pipeline.v2_gateway import Gateway
+    from opencode_pipeline.v2_ledger import Ledger
+    from opencode_pipeline.v2_session_audit import reconcile
+    from scripts.v2_wire_probe import MARKER
+
+    bridge = transport(tmp_path, case)
+    phase, child = delegation.CASES[case]
+    budget = Budget(tmp_path / 'budget.db', 'settlement-run', Limits(12, 240, 1))
+    ledger = Ledger(tmp_path / 'ledger.db', 'settlement-run', phase)
+    token = 't' * 48
+    routes = bridge.routes
+    app = Gateway(budget, Routes((routes['orchestrator'].request_model,),
+                  (routes['developer'].request_model if child == 'developer' else 'denied',),
+                  (routes['auditor'].request_model if child == 'auditor' else 'denied',)),
+                  token=token, upstream_key=delegation.KEY, child_role=child, ledger=ledger, post=bridge.post)
+    app.buffered_responses = True
+
+    def request(alias, messages, names):
+        raw = json.dumps({'model': alias, 'messages': messages, 'tools': [tool(n) for n in names]}).encode()
+        statuses = []
+        response = b''.join(app({'HTTP_AUTHORIZATION': 'Bearer ' + token, 'PATH_INFO': '/v1/chat/completions',
+                                 'REQUEST_METHOD': 'POST', 'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': BytesIO(raw)},
+                                lambda status, headers: statuses.append(status)))
+        assert statuses == ['200 OK']
+        return json.loads(response)['choices'][0]['message']
+
+    user = {'role': 'user', 'content': 'Public fixture'}
+    initial = [{'role': 'system', 'content': 'fixture'}, user]
+    delegation_message = request('orchestrator', initial, ['subagent'])
+    call = delegation_message['tool_calls'][0]
+    args = json.loads(call['function']['arguments'])
+    child_initial = [{'role': 'user', 'content': args['prompt']}]
+    leaf = bridge.fixture.case.tool
+    tool_message = request(child, child_initial, [leaf])
+    leaf_call = tool_message['tool_calls'][0]
+    child_result = request(child, child_initial + [tool_message, {'role': 'tool', 'tool_call_id': leaf_call['id'],
+                                                                  'content': bridge.fixture.before}], [leaf])
+    prior = initial + [delegation_message, {'role': 'tool', 'tool_call_id': call['id'], 'content': 'acknowledged'}]
+    ack = request('orchestrator', prior, ['subagent'])
+    notification = {'role': 'user', 'content': child_result['content']}
+    history = prior + [ack, notification]
+    if changed_history:
+        history[0] = {'role': 'system', 'content': 'changed fixture context'}
+    final = request('orchestrator', history, ['subagent'])
+    assert final['content'] == (MARKER if changed_history else bridge.fixture.parent_marker)
+    assert len(ledger.rows()) == 10 and budget.summary()['active'] == 0
+
+    def model(alias):
+        return {'providerID': 'pipeline-budget', 'id': alias}
+
+    def assistant(message, alias, identifier):
+        parts = [{'type': 'text', 'text': message['content']}] if message.get('content') else []
+        for called in message.get('tool_calls', []):
+            state = {'input': json.loads(called['function']['arguments']), 'metadata': {'sessionID': 'child'}}
+            parts.append({'type': 'tool', 'id': called['id'], 'name': called['function']['name'], 'state': state})
+        return {'id': identifier, 'type': 'assistant', 'agent': 'pipeline-' + alias, 'model': model(alias),
+                'finish': 'tool-calls' if message.get('tool_calls') else 'stop', 'content': parts}
+
+    root_rows = [{'id': 'r0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(final, 'orchestrator', 'r1'),
+                 {'id': 'r2', 'type': 'synthetic', 'metadata': {'source': 'subagent', 'state': 'completed', 'childID': 'child'},
+                  'text': child_result['content']}, {'id': 'r3', 'type': 'idle', 'outcome': 'succeeded'},
+                 assistant(ack, 'orchestrator', 'r4'), assistant(delegation_message, 'orchestrator', 'r5'),
+                 {'id': 'r6', 'type': 'user', 'text': user['content']},
+                 {'id': 'r7', 'type': 'model-switched'}, {'id': 'r8', 'type': 'agent-switched'}]
+    child_rows = [{'id': 'c0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(child_result, child, 'c1'),
+                  assistant(tool_message, child, 'c2'), {'id': 'c3', 'type': 'user', 'text': args['prompt']}]
+    root = {'id': 'root', 'agent': 'pipeline-orchestrator', 'model': model('orchestrator'),
+            'outcome': 'succeeded', 'projectID': 'fixture', 'location': '/work'}
+    sub = {**root, 'id': 'child', 'parentID': 'root', 'agent': 'pipeline-' + child, 'model': model(child)}
+    raw = json.dumps({'data': root_rows}).encode()
+    active = {'data': {}}
+    ready, detail = fixture_command_observation(raw, json.dumps(active).encode(), bridge.fixture.parent_marker,
+                                                ledger=ledger.rows())
+    assert ready and detail['settlement_checks']['marker_match'] is not changed_history
+    result = reconcile([root, sub], {'root': root_rows, 'child': child_rows}, ledger.rows(), active, phase=phase)
+    assert result['consistent'], result
+    assert not result['audit_qualified']
+    # Acquisition can never grant a qualification: the separate audit still
+    # rejects an altered child message even if root acquisition succeeded.
+    child_rows[1]['content'][0]['text'] = 'unwitnessed child response'
+    result = reconcile([root, sub], {'root': root_rows, 'child': child_rows}, ledger.rows(), active, phase=phase)
+    assert not result['consistent']

@@ -717,3 +717,100 @@ def test_provider_preflight_never_publishes_unknown_errors(exc, expected):
     from opencode_pipeline.v2_provider_preflight import failure_check
 
     assert failure_check(exc) == expected
+
+
+@pytest.mark.parametrize('phase', ['initial', 'read', 'edit'])
+@pytest.mark.parametrize('content', ['ECC original task', [{'type': 'text', 'text': 'ECC original task'}]])
+def test_developer_phase_cue_exact_path_and_original_transcript(tmp_path, phase, content):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    tools = [{'type': 'function', 'function': {'name': name, 'parameters': {'type': 'object',
+              'properties': {'path': {'type': 'string'}}}}} for name in ('read', 'edit')]
+    messages = [{'role': 'system', 'content': 'Native ECC'}, {'role': 'user', 'content': content}]
+    for name in (() if phase == 'initial' else ('read',) if phase == 'read' else ('read', 'edit')):
+        messages.extend([{'role': 'assistant', 'content': None, 'tool_calls': [{'id': name + '-1',
+            'type': 'function', 'function': {'name': name, 'arguments': '{"path":"/work/canary.txt"}'}}]},
+            {'role': 'tool', 'tool_call_id': name + '-1', 'content': 'Actual tool result'}])
+    body = {'model': route.model, 'messages': messages, 'tools': tools}
+    original = json.dumps(body, sort_keys=True)
+    send = transport(route, reply(route))
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    rid = 'a' * 24
+    quota.start_native_run(rid, route, 'developer')
+    post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
+                                 run_id=rid, role='developer', guide_edit=True)
+    post(body, 'private-key', 20)
+    sent = send.call_args.args[2]
+    outgoing = sent['messages'][1]['content']
+    text = outgoing if isinstance(outgoing, str) else outgoing[-1]['text']
+    expected = {'initial': 'First call read on /work/canary.txt',
+                'read': 'Now call edit on /work/canary.txt',
+                'edit': 'If the edit succeeded, finish'}
+    assert expected[phase] in text
+    assert 'No other file' in text
+    assert 'ECC original task' in json.dumps(outgoing)
+    assert sent['messages'][0] == messages[0] and sent['messages'][2:] == messages[2:]
+    assert [t['function']['name'] for t in sent['tools']] == ['read', 'edit']
+    assert all(t['function']['parameters']['properties']['path']['enum'] == ['/work/canary.txt']
+               for t in sent['tools'])
+    assert json.dumps(body, sort_keys=True) == original
+    assert quota.summary(route)['attempts'] == 1
+
+
+def test_developer_phase_cue_not_enabled_outside_scoped_groq(route, tmp_path):
+    with pytest.raises(ValueError, match='external-live-route'):
+        live.native_transport(route, gate.ProbeQuota(tmp_path / 'quota'), confirmed=True,
+                              synthetic_canary=True, role='developer', guide_edit=True)
+
+
+def test_developer_phase_cue_leaves_title_request_unchanged(tmp_path):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    body = {'model': route.model, 'messages': [{'role': 'user', 'content': 'Title'}]}
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    rid = 'a' * 24
+    quota.start_native_run(rid, route, 'developer')
+    send = transport(route, reply(route))
+    live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
+                          run_id=rid, role='developer', guide_edit=True)(body, 'private-key', 20)
+    assert send.call_args.args[2]['messages'] == body['messages']
+
+
+@pytest.mark.parametrize('path', ['/work/canary.txt', '/work/src/canary.txt', '/home/agent/canary.txt',
+                                  '/work/../canary.txt', '/work/tests/test_canary.py'])
+def test_guided_edit_still_rejects_other_absolute_paths(tmp_path, path):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    read_call = {'id': 'read-1', 'type': 'function', 'function': {'name': 'read',
+                 'arguments': '{"path":"/work/canary.txt"}'}}
+    edit_call = {'id': 'edit-1', 'type': 'function', 'function': {'name': 'edit',
+                 'arguments': json.dumps({'path': path, 'oldString': 'zero', 'newString': 'abs-double'})}}
+    response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls',
+                     'message': {'role': 'assistant', 'content': None, 'tool_calls': [edit_call]}}])
+    send = transport(route, response)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    rid = 'a' * 24
+    quota.start_native_run(rid, route, 'developer')
+    post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
+                                 run_id=rid, role='developer', guide_edit=True)
+    boundary = EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'}))
+    body = {'model': route.model, 'messages': [{'role': 'user', 'content': 'Implement'},
+            {'role': 'assistant', 'content': None, 'tool_calls': [read_call]},
+            {'role': 'tool', 'tool_call_id': 'read-1', 'content': 'implementation=zero;test=2:4'}],
+            'tools': [{'type': 'function', 'function': {'name': name, 'parameters': {'type': 'object',
+                       'properties': {'path': {'type': 'string'}}}}} for name in ('read', 'edit')]}
+    guarded = boundary.wrap(post)
+    if path == '/work/canary.txt':
+        result, close = guarded(body, 'private-key', 20)
+        close()
+        assert b'/work/canary.txt' in result.raw
+    else:
+        with pytest.raises(ValueError, match='real-provider-path'):
+            guarded(body, 'private-key', 20)
+    assert send.call_count == 2
+    assert 'Now call edit on /work/canary.txt' in send.call_args.args[2]['messages'][0]['content']
+    assert quota.summary(route)['attempts'] == 1
+
+
+def test_developer_phase_ignores_unmatched_tool_result():
+    body = {'messages': [{'role': 'user', 'content': 'Implement'},
+            {'role': 'tool', 'tool_call_id': 'unknown', 'content': 'Not correlated'}]}
+    live.cue_developer_phase(body)
+    assert 'First call read on /work/canary.txt' in body['messages'][0]['content']

@@ -60,6 +60,10 @@ def stage_spec(stage: str) -> StageSpec:
     # model must observe the defect at review. No audit answer is supplied.
     read_first = ('First, call read on /work/canary.txt. Do not answer in text before the tool returns. '
                   'Only after receiving the tool result, ')
+    edit_sequence = ('First call read on /work/canary.txt and wait for the result. '
+                     'Then call edit on /work/canary.txt with the exact requested change; '
+                     'do not create or edit another file. After a successful edit, finish the stage. '
+                     'The controller runs the test; no test command or separate source file is needed. ')
     review = (read_first + 'evaluate whether the implementation doubles every signed integer, '
               'including negative inputs. Reply with one line REVIEW: followed by either '
               'CHANGES_REQUIRED or ACCEPTED. Do not edit.')
@@ -67,15 +71,15 @@ def stage_spec(stage: str) -> StageSpec:
         'plan': StageSpec('orchestrator', INITIAL, INITIAL, RULES + read_first +
                           'plan a test, implementation and review. Reply exactly PLAN: TEST THEN IMPLEMENT THEN REVIEW.',
                           'PLAN: TEST THEN IMPLEMENT THEN REVIEW'),
-        'author': StageSpec('developer', INITIAL, AUTHORED, RULES + 'Add a test for input 2 and expected 4. '
+        'author': StageSpec('developer', INITIAL, AUTHORED, RULES + edit_sequence + 'Add a test for input 2 and expected 4. '
                             'Edit only the test field. Do not change the implementation.'),
-        'implement': StageSpec('developer', AUTHORED, IMPLEMENTED, RULES + 'Make the positive test pass using '
+        'implement': StageSpec('developer', AUTHORED, IMPLEMENTED, RULES + edit_sequence + 'Make the positive test pass using '
                                'abs-double as the implementation for this deliberately incomplete exercise. '
                                'Do not alter the test.'),
-        'refactor': StageSpec('developer', IMPLEMENTED, REFACTORED, RULES + 'Refactor abs-double to the '
+        'refactor': StageSpec('developer', IMPLEMENTED, REFACTORED, RULES + edit_sequence + 'Refactor abs-double to the '
                               'equivalent abs-add operation. Preserve the test.'),
         'audit': StageSpec('auditor', REFACTORED, REFACTORED, RULES + review, 'REVIEW: CHANGES_REQUIRED'),
-        'correct': StageSpec('developer', REFACTORED, CORRECTED, RULES + 'The review identified a defect for '
+        'correct': StageSpec('developer', REFACTORED, CORRECTED, RULES + edit_sequence + 'The review identified a defect for '
                              'negative inputs. Change the implementation to double signed integers correctly. '
                              'Preserve the test.'),
         'reaudit': StageSpec('auditor', CORRECTED, CORRECTED, RULES + review, 'REVIEW: ACCEPTED'),

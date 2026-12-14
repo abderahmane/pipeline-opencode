@@ -71,10 +71,8 @@ def canonical_canary_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def cue_initial_read(body: dict[str, Any]) -> None:
-    """Clarify the first phase without changing the native transcript or tools."""
-    cue = ('\n\nFirst phase only: Call read on /work/canary.txt. '
-           'Do not answer in text until the tool returns. Then follow the original task.')
+def append_user_cue(body: dict[str, Any], cue: str) -> None:
+    """Modify only the upstream copy, never the native transcript."""
     messages = copy.deepcopy(body.get('messages', []))
     for message in reversed(messages):
         if message.get('role') != 'user':
@@ -91,16 +89,59 @@ def cue_initial_read(body: dict[str, Any]) -> None:
     raise ValueError('external-live-tool-shape')
 
 
+def cue_initial_read(body: dict[str, Any]) -> None:
+    """Clarify the first phase without changing the native transcript or tools."""
+    append_user_cue(body, '\n\nFirst phase only: Call read on /work/canary.txt. '
+                    'Do not answer in text until the tool returns. Then follow the original task.')
+
+
+def cue_developer_phase(body: dict[str, Any]) -> None:
+    """Guide the public canary edit using only correlated tool history.
+
+    The cues do not certify success, replace any tool result or widen access.
+    """
+    pending: dict[str, str] = {}
+    completed: set[str] = set()
+    for message in body.get('messages', []):
+        if message.get('role') == 'assistant':
+            for call in message.get('tool_calls') or []:
+                fn = call.get('function', {})
+                name, raw, call_id = fn.get('name'), fn.get('arguments'), call.get('id')
+                if name in ('read', 'edit') and isinstance(raw, str) and isinstance(call_id, str):
+                    args = parse_json(raw.encode())
+                    if isinstance(args, dict) and args.get('path') == CANARY_PATH:
+                        pending[call_id] = name
+        elif message.get('role') == 'tool':
+            call_id = message.get('tool_call_id')
+            if isinstance(call_id, str) and call_id in pending:
+                completed.add(pending.pop(call_id))
+    if 'edit' in completed:
+        phase = ('If the edit succeeded, finish the requested stage. Otherwise correct only '
+                 'the same file /work/canary.txt using its actual tool result.')
+    elif 'read' in completed:
+        phase = ('Now call edit on /work/canary.txt using the actual read result and the stage task. '
+                 'Use the exact same absolute path for the edit; do not choose a source or test file.')
+    else:
+        phase = ('First call read on /work/canary.txt and wait for its result. '
+                 'Then call edit on /work/canary.txt to make only the requested change.')
+    append_user_cue(body, '\n\nRestricted single-file ECC exercise: ' + phase +
+                    ' No other file, directory, shell command or delegated action is authorized. '
+                    'The controller executes the test; do not create a separate test or implementation file.')
+
+
 def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                      send: Transport = request, synthetic_canary: bool = False,
                      run_id: str | None = None, role: str | None = None,
-                     require_initial_read: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
+                     require_initial_read: bool = False,
+                     guide_edit: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
     if confirmed is not True:
         raise ValueError('external-live-confirmation-required')
     if synthetic_canary and route.gateway != 'freellmapi':
         raise ValueError('external-live-route')
     if require_initial_read and (not synthetic_canary or not bootstrap_route(route)
                                  or role not in ('orchestrator', 'auditor')):
+        raise ValueError('external-live-route')
+    if guide_edit and (not synthetic_canary or not bootstrap_route(route) or role != 'developer'):
         raise ValueError('external-live-route')
     output_limit = GROQ_NATIVE_OUTPUT if bootstrap_route(route) else NATIVE_OUTPUT
 
@@ -132,8 +173,12 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             outbound['tools'] = [t for t in outbound['tools'] if t['function'].get('name') == 'read']
             outbound['tool_choice'] = 'auto'
             cue_initial_read(outbound)
-            if len(json.dumps(outbound).encode()) > MAX_INPUT_BYTES:
-                raise ValueError('external-live-request-size')
+        guide_this_turn = (guide_edit and any(t.get('function', {}).get('name') == 'edit'
+                                             for t in outbound.get('tools', [])))
+        if guide_this_turn:
+            cue_developer_phase(outbound)
+        if (force_read or guide_this_turn) and len(json.dumps(outbound).encode()) > MAX_INPUT_BYTES:
+            raise ValueError('external-live-request-size')
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:

@@ -104,6 +104,66 @@ def export_text(raw: bytes, stage: str) -> str:
     return data.decode('ascii')
 
 
+def verify_stage(stage: str, result: dict[str, Any], current: str, frozen: str | None) -> dict[str, Any]:
+    """Same native evidence checks for sequential and isolated fixtures."""
+    before, after = contents(stage)
+    guard = result.get('guard', {})
+    session = result.get('session', {})
+    command = session.get('ecc_command', {})
+    transport = result.get('external_transport', {})
+    if (current != before or result.get('cycle_before_sha256') != sha(current)
+            or result.get('cycle_export') != after or result.get('status') != 'PASS'
+            or result.get('failed_step') is not None
+            or result.get('delegation_proof') != 'independent-session-and-ledger'
+            or result.get('host_unchanged') is not True or guard.get('ok') is not True
+            or guard.get('manifest') != {'canary.txt': sha(after)}
+            or guard.get('modes') != {'canary.txt': 0o644} or guard.get('removed') != []
+            or guard.get('changed') != ([] if before == after else ['canary.txt'])
+            or session.get('status') != 'PASS' or session.get('consistent') is not True
+            or session.get('sessions') != 2 or session.get('independent_reader') is not True
+            or command.get('status') != 'PASS' or command.get('scope') != 'independent-root-user-message'
+            or not isinstance(command.get('expanded_sha256'), str)
+            or not re.fullmatch('[a-f0-9]{64}', command['expanded_sha256'])
+            or transport.get('status') != 'PASS' or transport.get('mode') != 'FIXTURE'
+            or transport.get('real_inference_calls') != 0):
+        raise ValueError('external-cycle-native-evidence')
+    role = 'auditor' if case_for(stage) == 'auditor-read' else 'developer'
+    roles = transport.get('roles', {})
+    if (set(roles) != {'orchestrator', role} or any(type(row.get('calls')) is not int
+            or row['calls'] < 1 for row in roles.values())
+            or transport.get('calls') != sum(row['calls'] for row in roles.values())):
+        raise ValueError('external-cycle-accounting')
+    # Only parse the exact, independently exported public document. Never
+    # execute arbitrary data or import code written by the simulated agent.
+    operation, test = parse(result['cycle_export'])
+    if not test:
+        raise ValueError('external-cycle-test-missing')
+    test_sha = sha(test)
+    if stage != 'author' and test_sha != frozen:
+        raise ValueError('external-cycle-test-changed')
+    number, expected = (int(value) for value in test.split(':'))
+    passed = assertion(operation, number, expected)
+    if passed != (stage != 'author'):
+        raise ValueError('external-cycle-red-green')
+    row: dict[str, Any] = {'status': 'PASS', 'input_sha256': sha(before), 'export_sha256': sha(after),
+        'test': {'status': 'GREEN_OBSERVED' if passed else 'RED_OBSERVED', 'sha256': test_sha},
+        'session': {'status': 'PASS', 'sessions': 2, 'independent_reader': True},
+        'ecc_command': command, 'external_transport': transport}
+    if stage == 'refactor':
+        row['equivalent'] = equivalent(parse(before)[0], operation)
+        if row['equivalent'] is not True:
+            raise ValueError('external-cycle-refactor')
+    if stage in ('audit', 'reaudit'):
+        review_ok = assertion(operation, -2, -4)
+        if review_ok != (stage == 'reaudit'):
+            raise ValueError('external-cycle-review')
+        row['review'] = 'ACCEPTED' if review_ok else 'CHANGES_REQUIRED'
+        row['review_scope'] = 'controller-negative-input-assertion'
+    if stage == 'correct' and not assertion(operation, -2, -4):
+        raise ValueError('external-cycle-correction')
+    return row
+
+
 class Cycle:
     def __init__(self) -> None:
         self.current = initial()
@@ -117,70 +177,18 @@ class Cycle:
     def accept(self, stage: str, result: dict[str, Any]) -> dict[str, Any]:
         if self.complete or stage != STAGES[len(self.rows)]:
             raise ValueError('external-cycle-order')
-        before, after = contents(stage)
-        guard = result.get('guard', {})
-        session = result.get('session', {})
-        command = session.get('ecc_command', {})
-        transport = result.get('external_transport', {})
-        if (self.current != before or result.get('cycle_before_sha256') != sha(self.current)
-                or result.get('cycle_export') != after or result.get('status') != 'PASS'
-                or result.get('failed_step') is not None
-                or result.get('delegation_proof') != 'independent-session-and-ledger'
-                or result.get('host_unchanged') is not True or guard.get('ok') is not True
-                or guard.get('manifest') != {'canary.txt': sha(after)}
-                or guard.get('modes') != {'canary.txt': 0o644} or guard.get('removed') != []
-                or guard.get('changed') != ([] if before == after else ['canary.txt'])
-                or session.get('status') != 'PASS' or session.get('consistent') is not True
-                or session.get('sessions') != 2 or session.get('independent_reader') is not True
-                or command.get('status') != 'PASS' or command.get('scope') != 'independent-root-user-message'
-                or not isinstance(command.get('expanded_sha256'), str)
-                or not re.fullmatch('[a-f0-9]{64}', command['expanded_sha256'])
-                or transport.get('status') != 'PASS' or transport.get('mode') != 'FIXTURE'
-                or transport.get('real_inference_calls') != 0):
-            raise ValueError('external-cycle-native-evidence')
-        role = 'auditor' if case_for(stage) == 'auditor-read' else 'developer'
-        roles = transport.get('roles', {})
-        if (set(roles) != {'orchestrator', role} or any(type(row.get('calls')) is not int
-                or row['calls'] < 1 for row in roles.values())
-                or transport.get('calls') != sum(row['calls'] for row in roles.values())):
-            raise ValueError('external-cycle-accounting')
-        # Only parse the exact, independently exported public document. Never
-        # execute arbitrary data or import code written by the simulated agent.
-        operation, test = parse(result['cycle_export'])
-        if not test:
-            raise ValueError('external-cycle-test-missing')
-        test_sha = sha(test)
-        if stage != 'author' and test_sha != self.frozen:
-            raise ValueError('external-cycle-test-changed')
-        number, expected = (int(value) for value in test.split(':'))
-        passed = assertion(operation, number, expected)
-        if passed != (stage != 'author'):
-            raise ValueError('external-cycle-red-green')
-        row: dict[str, Any] = {'status': 'PASS', 'input_sha256': sha(before), 'export_sha256': sha(after),
-            'test': {'status': 'GREEN_OBSERVED' if passed else 'RED_OBSERVED', 'sha256': test_sha},
-            'session': {'status': 'PASS', 'sessions': 2, 'independent_reader': True},
-            'ecc_command': command, 'external_transport': transport}
-        if stage == 'refactor':
-            row['equivalent'] = equivalent(parse(before)[0], operation)
-            if row['equivalent'] is not True:
-                raise ValueError('external-cycle-refactor')
-        if stage in ('audit', 'reaudit'):
-            review_ok = assertion(operation, -2, -4)
-            if review_ok != (stage == 'reaudit'):
-                raise ValueError('external-cycle-review')
-            row['review'] = 'ACCEPTED' if review_ok else 'CHANGES_REQUIRED'
-            row['review_scope'] = 'controller-negative-input-assertion'
-        if stage == 'correct' and not assertion(operation, -2, -4):
-            raise ValueError('external-cycle-correction')
+        row = verify_stage(stage, result, self.current, self.frozen)
         self.current = result['cycle_export']
-        self.frozen = test_sha
+        self.frozen = row['test']['sha256']
         self.rows[stage] = row
         return row
 
 
-def run(out: Path) -> dict[str, Any]:
+def run(out: Path, *, stage_only: str | None = None) -> dict[str, Any]:
     from scripts.v2_r10_behavior import native_case
 
+    if stage_only is not None:
+        contents(stage_only)
     if out.resolve() != out or out.exists() or any(os.getenv(name) for name in CREDENTIALS):
         raise ValueError('external-cycle-output-or-credentials')
     out.mkdir(mode=0o700)
@@ -191,6 +199,10 @@ def run(out: Path) -> dict[str, Any]:
         'live_admission': False, 'production_ready': False, 'published': False,
         'native_ecc_commands_qualified': False, 'tdd_cycle_qualified': False, 'audit_independence_proven': False,
         'scope': 'scripted-child-declarative-test-controller-assertions-separate-native-sessions'}
+    if stage_only is not None:
+        report.update(schema='v2-external-native-stage/1', selected_stage=stage_only,
+                      input_origin='canonical-fixture-not-previous-session',
+                      scope='isolated-native-fixture-stage-not-cycle-qualification')
     try:
         docker = Docker()
         old, _, refs = prep.historical()
@@ -199,11 +211,11 @@ def run(out: Path) -> dict[str, Any]:
         prep.copy_scanner(docker, images['ecc'], scanner, old['scanner_sha256'])
         source = out / 'ecc-source.zip'
         prep.ecc_source(docker, images['ecc'], source)
-        for stage in STAGES:
+        for stage in STAGES if stage_only is None else (stage_only,):
             report['failed_stage'] = stage
             name = case_for(stage)
             phase = 'tdd' if name == 'developer-edit' else 'code-review'
-            if cycle.current != contents(stage)[0]:
+            if stage_only is None and cycle.current != contents(stage)[0]:
                 raise ValueError('external-cycle-handoff')
             result = native_case(name, out / stage, docker, old, prep.OLD / 'seccomp.json', scanner,
                                  old['scanner_sha256'], external_fixture=True,
@@ -215,8 +227,13 @@ def run(out: Path) -> dict[str, Any]:
                 if diagnostic:
                     report['failure_diagnostic'] = diagnostic
                 return report
-            cycle.accept(stage, result)
-        if cycle.complete:
+            if stage_only is None:
+                cycle.accept(stage, result)
+            else:
+                cycle.rows[stage] = verify_stage(stage, result, contents(stage)[0], sha('2:4'))
+                report['status'] = 'FIXTURE_NATIVE_ISOLATED_STAGE_PASS'
+                report['failed_stage'] = None
+        if stage_only is None and cycle.complete:
             report['status'] = 'FIXTURE_NATIVE_STAGED_CYCLE_PASS'
             report['failed_stage'] = None
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -232,9 +249,12 @@ def run(out: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
-    report = run(parser.parse_args().out)
+    parser.add_argument('--stage', choices=STAGES, help='Diagnostic only; no sequential cycle proof')
+    args = parser.parse_args()
+    report = run(args.out, stage_only=args.stage)
     print(json.dumps(report, sort_keys=True))
-    return 0 if report['status'] == 'FIXTURE_NATIVE_STAGED_CYCLE_PASS' else 2
+    expected = 'FIXTURE_NATIVE_STAGED_CYCLE_PASS' if args.stage is None else 'FIXTURE_NATIVE_ISOLATED_STAGE_PASS'
+    return 0 if report['status'] == expected else 2
 
 
 if __name__ == '__main__':

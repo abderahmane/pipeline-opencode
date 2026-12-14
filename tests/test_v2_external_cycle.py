@@ -157,3 +157,61 @@ def test_stage_runner_blocks_after_missing_evidence(tmp_path, monkeypatch):
     assert list(report['stages']) == ['author']
     assert report['tdd_cycle_qualified'] is False
     assert json.loads((tmp_path / 'out' / 'summary.json').read_text()) == report
+
+
+@pytest.mark.parametrize('stage', cycle.STAGES)
+def test_isolated_stage_runs_only_selected_stage(tmp_path, monkeypatch, stage):
+    from scripts import v2_r10_behavior
+
+    monkeypatch.setattr(cycle, 'Docker', lambda: None)
+    monkeypatch.setattr(cycle.prep, 'historical', lambda: ({'scanner_sha256': 'fixture'}, {}, {}))
+    monkeypatch.setattr(cycle.prep, 'restore_pinned', lambda *a: {'ecc': 'fixture'})
+    monkeypatch.setattr(cycle.prep, 'copy_scanner', lambda *a: None)
+    monkeypatch.setattr(cycle.prep, 'ecc_source', lambda *a: None)
+    monkeypatch.setattr(cycle, 'guidance', lambda *a: {})
+    called = []
+
+    def fake_case(*args, **kwargs):
+        selected = kwargs['cycle_stage']
+        called.append(selected)
+        return evidence(selected, cycle.contents(selected)[1])
+
+    monkeypatch.setattr(v2_r10_behavior, 'native_case', fake_case)
+    report = cycle.run(tmp_path / 'out', stage_only=stage)
+    assert called == [stage]
+    assert report['schema'] == 'v2-external-native-stage/1'
+    assert report['status'] == 'FIXTURE_NATIVE_ISOLATED_STAGE_PASS'
+    assert report['input_origin'] == 'canonical-fixture-not-previous-session'
+    assert report['failed_stage'] is None
+    assert list(report['stages']) == [stage]
+    assert report['selected_stage'] == stage
+    assert report['tdd_cycle_qualified'] is False
+    assert report['live_admission'] is False
+    assert report['production_ready'] is False
+    assert json.loads((tmp_path / 'out' / 'summary.json').read_text()) == report
+
+
+@pytest.mark.parametrize('stage', cycle.STAGES)
+def test_isolated_stage_rejects_missing_independent_evidence(tmp_path, monkeypatch, stage):
+    from scripts import v2_r10_behavior
+
+    monkeypatch.setattr(cycle, 'Docker', lambda: None)
+    monkeypatch.setattr(cycle.prep, 'historical', lambda: ({'scanner_sha256': 'fixture'}, {}, {}))
+    monkeypatch.setattr(cycle.prep, 'restore_pinned', lambda *a: {'ecc': 'fixture'})
+    monkeypatch.setattr(cycle.prep, 'copy_scanner', lambda *a: None)
+    monkeypatch.setattr(cycle.prep, 'ecc_source', lambda *a: None)
+    monkeypatch.setattr(cycle, 'guidance', lambda *a: {})
+    result = evidence(stage, cycle.contents(stage)[1])
+    result['session']['independent_reader'] = False
+    monkeypatch.setattr(v2_r10_behavior, 'native_case', lambda *a, **kw: result)
+    report = cycle.run(tmp_path / 'out', stage_only=stage)
+    assert report['status'] == 'BLOCKED'
+    assert report['failed_stage'] == stage
+    assert not report['stages']
+
+
+def test_isolated_stage_rejects_unknown_stage_before_docker(tmp_path, monkeypatch):
+    monkeypatch.setattr(cycle, 'Docker', lambda: pytest.fail('Docker reached'))
+    with pytest.raises(ValueError):
+        cycle.run(tmp_path / 'out', stage_only='unknown')
+    assert not (tmp_path / 'out').exists()
