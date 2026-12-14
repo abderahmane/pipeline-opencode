@@ -332,6 +332,15 @@ def _bad_request_class(response: http.client.HTTPResponse, deadline: float) -> s
     return 'unknown'
 
 
+def retry_after_seconds(value: str | None) -> int | None:
+    # Groq documents delay-seconds. Reject dates, arbitrary text and oversized
+    # values instead of publishing or interpreting untrusted header contents.
+    if value is None or not re.fullmatch(r'[0-9]{1,5}', value):
+        return None
+    delay = int(value)
+    return delay if delay <= 86400 else None
+
+
 def request(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
     """Only numeric IPv4 loopback, no proxies, redirects, or client retries."""
     if not key or len(key) > 4096 or any(not 33 <= ord(c) <= 126 for c in key):
@@ -350,7 +359,13 @@ def request(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
                 error_class = (_bad_request_class(response, deadline)
                                if response.status == 400 and body is not None and bootstrap_route(route)
                                else None)
-                return Reply(response.status, {}, b'', error_class)
+                safe_error: dict[str, str] = {}
+                if response.status == 429 and body is not None and bootstrap_route(route):
+                    values = [v for n, v in response.getheaders() if n.lower() == 'retry-after']
+                    delay = retry_after_seconds(values[0]) if len(values) == 1 else None
+                    if delay is not None:
+                        safe_error['retry-after'] = str(delay)
+                return Reply(response.status, safe_error, b'', error_class)
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
                 raise ValueError('gateway-response-encoding')
             raw = bytearray()

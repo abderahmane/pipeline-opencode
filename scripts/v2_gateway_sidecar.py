@@ -29,6 +29,7 @@ from opencode_pipeline.v2_external_gateway import (
     catalog,
     request,
 )
+from opencode_pipeline.v2_external_live import GroqPacer
 from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
 from opencode_pipeline.v2_provider_preflight import run_probes
 from opencode_pipeline.v2_recovery import durable
@@ -301,7 +302,8 @@ def main() -> int:
                     send = observe_transport(request, events)
                     if args.github_reserved:
                         send = hosted_live.guarded_transport(send)
-                    result = run_probes(route, key, quota, role=args.pilot_role, confirmed=True, send=send)
+                    result = run_probes(route, key, quota, role=args.pilot_role, confirmed=True, send=send,
+                                        pacer=GroqPacer(quota.path))
                     result['upstream_http'] = events
                     args.out.mkdir(mode=0o700)
                     durable(args.out / 'summary.json', json.dumps(result, sort_keys=True).encode())

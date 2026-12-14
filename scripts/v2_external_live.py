@@ -40,11 +40,15 @@ from opencode_pipeline.v2_external_gateway import (
     catalog,
     native_call_limit,
     request,
+    retry_after_seconds,
 )
 from opencode_pipeline.v2_external_handoff import Handoff
 from opencode_pipeline.v2_external_live import (
     CANARY_ALIASES,
     CANARY_PATH,
+    GROQ_RELAY_SECONDS,
+    GROQ_STAGE_SECONDS,
+    GroqPacer,
     native_transport,
 )
 from opencode_pipeline.v2_external_roles import (
@@ -185,7 +189,7 @@ def readonly_fixture_transport(route: Route, role: str) -> Transport:
     return send
 
 
-def relay_start(docker: Docker, image: str, rid: str, seccomp: Path, path: Path) -> tuple[str, str]:
+def relay_start(docker: Docker, image: str, rid: str, seccomp: Path, path: Path, *, paced: bool = False) -> tuple[str, str]:
     network, name = 'pl2-' + rid + '-external-net', 'pl2-' + rid + '-external-relay'
     docker.command('network', 'create', '--internal', '--label', 'pl2.run=' + rid, network)
     try:
@@ -198,7 +202,8 @@ def relay_start(docker: Docker, image: str, rid: str, seccomp: Path, path: Path)
                        '--security-opt', 'seccomp=' + str(seccomp), '--ipc', 'none', '--user', '1000:1000',
                        '--pids-limit', '64', '--memory', '256m', '--memory-swap', '256m', '--cpus', '1',
                        '--log-driver', 'none', '--mount', f'type=bind,src={path},dst=/relay.sock,readonly',
-                       '--entrypoint', 'python3', image, '-c', RELAY)
+                       '--entrypoint', 'python3', image, '-c',
+                       RELAY.replace('time.monotonic()+120', f'time.monotonic()+{GROQ_RELAY_SECONDS}') if paced else RELAY)
         row = docker.inspect('inspect', name)
         host = row['HostConfig']
         opts = host.get('SecurityOpt') or []
@@ -344,6 +349,10 @@ def observe_transport(send: Transport, events: list[dict[str, Any]]) -> Transpor
             raise
         if type(reply.status) is int and 100 <= reply.status <= 599:
             event['http_status'] = reply.status
+        if body is not None and reply.status == 429 and route.gateway == 'freellmapi':
+            delay = retry_after_seconds(reply.headers.get('retry-after'))
+            if delay is not None:
+                event['retry_after_seconds'] = delay
         if body is not None and reply.status == 400 and reply.error_class in PUBLIC_ERROR_CLASSES:
             choice = body.get('tool_choice')
             choice_kind = ('named' if isinstance(choice, dict) else choice
@@ -477,6 +486,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
         runtime['runtime_step'] = 'quota-initialization'
         quota_dir = out / 'fixture-quota' if fixture else Path.home() / '.opencode-v2-gateway-probes'
         quota = hosted_live.campaign_quota(quota_dir) if hosted_cycle else ProbeQuota(quota_dir)
+        pacer = GroqPacer(quota.path) if cycle_spec is not None else None
+        session_seconds = GROQ_STAGE_SECONDS if pacer is not None else 240
         campaign = Campaign(quota, cycle_id) if cycle_id is not None else None
         handoff = Handoff(quota, campaign_id) if campaign_id is not None else None
         audit_input = handoff.claim(rid, route, pilot_role) if handoff is not None else None
@@ -506,14 +517,15 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             volume = WorkVolume(docker, journal, images['helper'], seccomp, raw)
             native_step = 'budget-and-ledger'
             call_limit = hosted_live.campaign_budget() if hosted_cycle else native_call_limit(route)
-            budget = Budget(journal.root / 'budget.db', rid, Limits(call_limit, 240, 1))
+            budget = Budget(journal.root / 'budget.db', rid, Limits(call_limit, session_seconds, 1))
             ledger = Ledger(journal.root / 'ledger.db', rid, 'code-review' if spec is not None else 'tdd')
             native_step = 'trusted-gateway'
             quota.start_native_run(rid, route, pilot_role)
             transport = native_transport(route, quota, confirmed=confirmed, send=send,
                                          synthetic_canary=scoped_canary, run_id=rid, role=pilot_role,
                                          require_initial_read=cycle_spec is not None and spec is not None,
-                                         guide_edit=scoped_canary and cycle_spec is not None and spec is None)
+                                         guide_edit=scoped_canary and cycle_spec is not None and spec is None,
+                                         pacer=pacer)
             if spec is None:
                 app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                     readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
@@ -537,7 +549,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                         thread.start()
                         try:
                             native_step = 'relay-start'
-                            network, relay = relay_start(docker, images['helper'], rid, seccomp, path)
+                            network, relay = relay_start(docker, images['helper'], rid, seccomp, path,
+                                                         paced=pacer is not None)
                             try:
                                 cfg = (json.dumps(edit_config({'OPENCODE_RUNTIME': 'v2'}), sort_keys=True)
                                        if spec is None else role_config(pilot_role))
@@ -553,10 +566,10 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
                                     cycle_options['native_command'] = command_name
                                 if spec is None:
                                     code, output, snapshot = agent_snapshot(volume, images['agent'], network,
-                                        cfg, prompt, token, 240, forbidden, ecc_observation=observed, **cycle_options)
+                                        cfg, prompt, token, session_seconds, forbidden, ecc_observation=observed, **cycle_options)
                                 else:
                                     code, output, snapshot = agent_snapshot(volume, images['agent'], network,
-                                        cfg, prompt, token, 240, forbidden, agent=spec.agent, role='auditor',
+                                        cfg, prompt, token, session_seconds, forbidden, agent=spec.agent, role='auditor',
                                         model='pipeline-budget/' + pilot_role, external_readonly=True, **cycle_options)
                                 journal.transition('EXITED')
                                 if code:

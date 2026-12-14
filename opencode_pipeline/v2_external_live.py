@@ -7,25 +7,114 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
 import time
 from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from .v2_contract import parse_json
 from .v2_external_gateway import (
     NATIVE_RESERVATION,
+    TIMEOUT,
     ProbeQuota,
     Route,
     Transport,
     bootstrap_route,
     catalog,
     request,
+    retry_after_seconds,
 )
 from .v2_real_provider import BufferedResponse
 
 NATIVE_OUTPUT = 1024
 GROQ_NATIVE_OUTPUT = 4096
 MAX_INPUT_BYTES = 65536
+# Conservative host-local policy for the two pinned public Groq routes only.
+# These are NOT verified limits for the operator's account. Token admission is
+# an estimate, not provider tokenization or evidence of upstream attempts.
+GROQ_WINDOW = 62
+GROQ_MIN_GAP = 8
+GROQ_LOCAL_RPM = 8
+GROQ_LOCAL_TPM = 7000
+GROQ_PREFLIGHT_SECONDS = 180
+GROQ_STAGE_SECONDS = 600
+GROQ_RELAY_SECONDS = 180
+
+
+class GroqPacer:
+    """One shared rolling window across both pinned models on one runner.
+
+    A completed call charges reported usage if valid, otherwise its estimate.
+    An outstanding/uncertain process is never silently reclaimed. There is
+    no automatic retry, refund, cross-runner or provider-quota claim.
+    """
+
+    def __init__(self, path: Path, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.path, self.clock, self.sleep = path, clock, sleep
+        with closing(sqlite3.connect(path, timeout=5)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS groq_pacing (id TEXT PRIMARY KEY, '
+                       'started REAL NOT NULL, finished REAL, tokens INTEGER NOT NULL, blocked_until REAL NOT NULL)')
+
+    @staticmethod
+    def estimate(body: dict[str, Any], output_limit: int) -> int:
+        # Approximation only; charge a full window for oversized requests,
+        # never imply that the model/tokenizer will accept them.
+        size = len(json.dumps(body, ensure_ascii=False).encode())
+        return min(GROQ_LOCAL_TPM, output_limit + (size + 2) // 3 + 256)
+
+    def acquire(self, attempt: str, charge: int, seconds: float) -> None:
+        if type(charge) is not int or not 1 <= charge <= GROQ_LOCAL_TPM:
+            raise ValueError('groq-pacing-charge')
+        deadline = self.clock() + seconds
+        while True:
+            now = self.clock()
+            if now >= deadline:
+                raise ValueError('groq-pacing-deadline')
+            with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                rows = db.execute('SELECT started,finished,tokens,blocked_until FROM groq_pacing '
+                                  'WHERE finished IS NULL OR finished>? OR blocked_until>? '
+                                  'ORDER BY started', (now - GROQ_WINDOW, now)).fetchall()
+                if any(row[1] is None for row in rows):
+                    raise ValueError('groq-pacing-active')
+                if any(row[0] > now or row[1] > now for row in rows):
+                    raise ValueError('groq-pacing-clock')
+                current = [row for row in rows if row[1] > now - GROQ_WINDOW]
+                wait = max((row[3] - now for row in rows), default=0.0)
+                if current:
+                    wait = max(wait, current[-1][0] + GROQ_MIN_GAP - now)
+                # Wait until enough completed calls expire from the rolling window.
+                total = sum(row[2] for row in current)
+                count = len(current)
+                for row in sorted(current, key=lambda r: r[1]):
+                    if count < GROQ_LOCAL_RPM and total + charge <= GROQ_LOCAL_TPM:
+                        break
+                    wait = max(wait, row[1] + GROQ_WINDOW - now)
+                    count -= 1
+                    total -= row[2]
+                if wait <= 0:
+                    db.execute('INSERT INTO groq_pacing VALUES(?,?,NULL,?,0)', (attempt, now, charge))
+                    return
+            # Never hold a write lock while waiting. Recheck after waking.
+            if now + wait >= deadline:
+                raise ValueError('groq-pacing-deadline')
+            self.sleep(wait)
+
+    def finish(self, attempt: str, tokens: int | None, *, retry_after: int | None = None) -> None:
+        now = self.clock()
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT started,tokens FROM groq_pacing WHERE id=? AND finished IS NULL',
+                             (attempt,)).fetchone()
+            if row is None or row[0] > now:
+                raise ValueError('groq-pacing-attempt')
+            charge = tokens if type(tokens) is int and 0 < tokens <= NATIVE_RESERVATION else row[1]
+            blocked = now + max(GROQ_WINDOW, retry_after) if retry_after is not None else 0
+            db.execute('UPDATE groq_pacing SET finished=?,tokens=?,blocked_until=? WHERE id=?',
+                       (now, charge, blocked, attempt))
 
 
 CANARY_PATH = '/work/canary.txt'
@@ -133,7 +222,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                      send: Transport = request, synthetic_canary: bool = False,
                      run_id: str | None = None, role: str | None = None,
                      require_initial_read: bool = False,
-                     guide_edit: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
+                     guide_edit: bool = False, pacer: GroqPacer | None = None) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
     if confirmed is not True:
         raise ValueError('external-live-confirmation-required')
     if synthetic_canary and route.gateway != 'freellmapi':
@@ -142,6 +231,8 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                                  or role not in ('orchestrator', 'auditor')):
         raise ValueError('external-live-route')
     if guide_edit and (not synthetic_canary or not bootstrap_route(route) or role != 'developer'):
+        raise ValueError('external-live-route')
+    if pacer is not None and (not bootstrap_route(route) or not route.qualified_dispatch):
         raise ValueError('external-live-route')
     output_limit = GROQ_NATIVE_OUTPUT if bootstrap_route(route) else NATIVE_OUTPUT
 
@@ -185,7 +276,13 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             raise ValueError('external-live-deadline')
         slot = quota.reserve(route, native=True, run_id=run_id, role=role)
         report: dict[str, Any] = {'status': 'REFUSED'}
+        paced = False
+        retry_after: int | None = None
         try:
+            if pacer is not None:
+                pacer.acquire(slot.attempt, pacer.estimate(outbound, output_limit),
+                              min(GROQ_WINDOW + 1, deadline - time.monotonic() - TIMEOUT))
+                paced = True
             if time.monotonic() >= deadline:
                 raise ValueError('external-live-deadline')
             reply = send(route, key, outbound)
@@ -193,6 +290,10 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 raise ValueError('external-live-deadline')
             report['http'] = reply.status
             if reply.status != 200:
+                if reply.status == 429 and pacer is not None:
+                    retry_after = retry_after_seconds(reply.headers.get('retry-after'))
+                    if retry_after is None:
+                        retry_after = GROQ_WINDOW
                 raise ValueError('external-live-http')
             if reply.headers.get('x-fallback-attempts') not in (None, '0') or reply.headers.get('x-fallback-trail'):
                 raise ValueError('external-live-fallback')
@@ -261,6 +362,11 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             report['status'] = 'SYNTHETIC_PASS' if route.gateway == 'freellmapi' else 'INCONCLUSIVE'
             return BufferedResponse(raw), lambda: None
         finally:
-            quota.finish(slot, report, native=True)
+            try:
+                if paced and pacer is not None:
+                    tokens = report['usage']['total_tokens'] if report['status'] == 'SYNTHETIC_PASS' else None
+                    pacer.finish(slot.attempt, tokens, retry_after=retry_after)
+            finally:
+                quota.finish(slot, report, native=True)
 
     return post

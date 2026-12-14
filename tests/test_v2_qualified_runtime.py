@@ -155,7 +155,8 @@ def test_cycle_runtime_uses_qualified_helper_and_never_restores_historical(quali
     monkeypatch.setattr(runner, 'Docker', Mock())
     monkeypatch.setattr(runner.prep, 'restore_pinned', Mock(side_effect=AssertionError('historical fallback')))
     monkeypatch.setattr(runner, 'catalog', Mock(return_value={'status': 'LISTED'}))
-    monkeypatch.setattr(runner, 'ProbeQuota', Mock())
+    # Keep the actual private host quota: the LIVE controller now also
+    # initializes a rolling pacing ledger there, before mounting any source.
     campaign = Mock()
     campaign.claim.side_effect = lambda stage, rid, route, raw: raw
     monkeypatch.setattr(runner, 'Campaign', Mock(return_value=campaign))
@@ -177,6 +178,7 @@ def test_cycle_runtime_uses_qualified_helper_and_never_restores_historical(quali
     assert report['status'] == 'BLOCKED'
     assert report['qualified_runtime'] == actual.identity
     assert runner.WorkVolume.call_args.args[2:4] == (ids['helper'], resources / 'seccomp.json')
+    assert (tmp_path / '.opencode-v2-gateway-probes' / 'gateway-quota.sqlite3').is_file()
     runner.prep.restore_pinned.assert_not_called()
 
 

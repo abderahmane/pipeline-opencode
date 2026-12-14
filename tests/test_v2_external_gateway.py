@@ -216,3 +216,24 @@ def test_groq_bad_request_only_exposes_bounded_class(monkeypatch, payload, expec
     assert 'secret' not in repr(result)
     assert connection.request.call_count == 1
     connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize('headers,expected', [
+    ([('Retry-After', '75'), ('X-Private', 'secret')], {'retry-after': '75'}),
+    ([('Retry-After', 'secret')], {}),
+    ([('Retry-After', '75'), ('retry-after', '60')], {}),
+    ([], {}),
+])
+def test_groq_rate_limit_only_retains_numeric_retry_after(route, monkeypatch, headers, expected):
+    from contextlib import nullcontext
+
+    incoming = Mock(status=429)
+    incoming.getheaders.return_value = headers
+    connection = Mock()
+    connection.getresponse.return_value = nullcontext(incoming)
+    monkeypatch.setattr(gateway.http.client, 'HTTPConnection', Mock(return_value=connection))
+    result = gateway.request(route, 'private-key', route.body(tools=False))
+    assert result.status == 429 and result.headers == expected and result.raw == b''
+    incoming.read1.assert_not_called()
+    connection.request.assert_called_once()
+    connection.close.assert_called_once()
