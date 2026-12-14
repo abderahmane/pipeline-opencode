@@ -31,7 +31,10 @@ def reply(route, **changes):
 
 
 def transport(route, response):
-    return Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': [{'id': route.request_model}]}).encode()), response])
+    row = {'id': route.request_model}
+    if route.qualified_dispatch:
+        row.update(execution_status='ready', available=True, owned_by='freellmapi')
+    return Mock(side_effect=[gate.Reply(200, {}, json.dumps({'data': [row]}).encode()), response])
 
 
 @pytest.mark.parametrize('stream', [True, False])
@@ -490,3 +493,58 @@ def test_canary_scope_rejects_unknown_schema_before_inference(route, tmp_path):
     with pytest.raises(ValueError, match='external-live-tool-shape'):
         post({'model': route.request_model, 'tools': [{'function': {'name': 'edit'}}]}, 'private-key', 20)
     send.assert_not_called()
+
+
+@pytest.mark.parametrize('model', sorted(gate.BOOTSTRAP_MODELS))
+@pytest.mark.parametrize('finish,accepted', [('stop', True), ('length', False)])
+def test_groq_native_generation_budget(tmp_path, model, finish, accepted):
+    route = gate.Route('freellmapi', 'groq', model, model, 3001, True)
+    response = reply(route, choices=[{'index': 0, 'finish_reason': finish,
+        'message': {'role': 'assistant', 'content': 'OK'}}],
+        usage={'prompt_tokens': 1508, 'completion_tokens': 2048, 'total_tokens': 3556})
+    send = transport(route, response)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    post = live.native_transport(route, quota, confirmed=True, send=send)
+    if accepted:
+        post({'model': route.model}, 'private-key', 20)
+    else:
+        with pytest.raises(ValueError, match='external-live-choice'):
+            post({'model': route.model}, 'private-key', 20)
+    assert send.call_args.args[2]['max_tokens'] == 4096
+    with sqlite3.connect(quota.path) as db:
+        assert db.execute('SELECT status FROM attempts').fetchone() == (
+            'SYNTHETIC_PASS' if accepted else 'REFUSED',)
+
+
+@pytest.mark.parametrize('scenario', ['initial-read', 'missing-read', 'title', 'after-read'])
+def test_staged_read_only_first_tool(tmp_path, scenario):
+    model = 'openai/gpt-oss-20b'
+    route = gate.Route('freellmapi', 'groq', model, model, 3001, True)
+    body = {'model': model, 'messages': [{'role': 'user', 'content': 'Read the file'}]}
+    if scenario != 'title':
+        body['tools'] = [{'type': 'function', 'function': {'name': 'read', 'parameters': {
+            'type': 'object', 'properties': {'path': {'type': 'string'}}}}}]
+    if scenario == 'after-read':
+        body['messages'].append({'role': 'tool', 'content': 'file data', 'tool_call_id': 'read-1'})
+    response = reply(route)
+    if scenario == 'initial-read':
+        response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls', 'message': {
+            'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'read-1', 'type': 'function',
+                'function': {'name': 'read', 'arguments': '{"path":"/work/canary.txt"}'}}]}}])
+    send = transport(route, response)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    run_id = 'a' * 24
+    quota.start_native_run(run_id, route, 'orchestrator')
+    post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
+                                 run_id=run_id, role='orchestrator', require_initial_read=True)
+    if scenario == 'missing-read':
+        with pytest.raises(ValueError, match='external-live-required-read'):
+            post(body, 'private-key', 20)
+    else:
+        post(body, 'private-key', 20)
+    outbound = send.call_args.args[2]
+    if scenario in ('initial-read', 'missing-read'):
+        assert outbound['tool_choice'] == {'type': 'function', 'function': {'name': 'read'}}
+    else:
+        assert 'tool_choice' not in outbound
+    assert quota.summary(route)['attempts'] == 1

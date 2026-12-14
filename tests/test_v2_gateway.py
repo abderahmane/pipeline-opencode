@@ -149,3 +149,57 @@ def test_gateway_duplicate_json_rejected(tmp_path):
     status, result = request(gateway, CONTENT_LENGTH=str(len(raw)), **{'wsgi.input': io.BytesIO(raw)})
     b''.join(result)
     assert status == ['400 Bad Request'] and calls == []
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_buffered_pilot_seals_before_client_receives_stream(tmp_path, complete):
+    from opencode_pipeline.v2_gateway import IncompleteResponse
+    from opencode_pipeline.v2_ledger import Ledger, digest
+
+    budget = Budget(tmp_path / 'budget', 'run', Limits(4, 60, 1))
+    ledger = Ledger(tmp_path / 'ledger', 'run', 'tdd')
+    chunks = (b'data: {"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}\n\n',
+              b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+              b'data: [DONE]\n\n')
+    response = Response(200, chunks if complete else chunks[:-1])
+    g = Gateway(budget, Routes(('main',), ('dev',), ('audit',)), token=TOKEN,
+                upstream_key='upstream-key', child_role='developer', ledger=ledger,
+                post=lambda *_: (response, lambda: None))
+    g.buffered_responses = True
+    status, out = request(g)
+    if complete:
+        assert next(out) == b''.join(chunks)
+        # Client receives the full response and disconnects immediately.
+        assert ledger.rows()[-1]['status'] == 'ok'
+        assert ledger.rows()[-1]['text_sha256'] == digest('hello')
+        assert budget.summary()['active'] == 0
+        budget.cancel()
+        out.close()
+        assert status == ['200 OK']
+    else:
+        with pytest.raises(IncompleteResponse):
+            next(out)
+        assert status == []
+        assert ledger.rows()[-1]['status'] == 'uncertain'
+        assert budget.summary()['active'] == 1
+    assert response.closed
+
+
+def test_buffered_pilot_nonstream_seals_before_delivery(tmp_path):
+    from opencode_pipeline.v2_ledger import Ledger, digest
+
+    budget = Budget(tmp_path / 'budget', 'run', Limits(4, 60, 1))
+    ledger = Ledger(tmp_path / 'ledger', 'run', 'tdd')
+    raw = b'{"choices":[{"index":0,"message":{"content":"hello"},"finish_reason":"stop"}]}'
+    response = Response(200, (raw,))
+    g = Gateway(budget, Routes(('main',), ('dev',), ('audit',)), token=TOKEN,
+                upstream_key='upstream-key', child_role='developer', ledger=ledger,
+                post=lambda *_: (response, lambda: None))
+    g.buffered_responses = True
+    status, out = request(g, {'model': 'developer', 'messages': [], 'stream': False})
+    assert next(out) == raw
+    assert ledger.rows()[-1]['status'] == 'ok'
+    assert ledger.rows()[-1]['text_sha256'] == digest('hello')
+    assert budget.summary()['active'] == 0
+    out.close()
+    assert status == ['200 OK'] and response.closed

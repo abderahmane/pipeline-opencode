@@ -499,7 +499,8 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             native_step = 'trusted-gateway'
             quota.start_native_run(rid, route, pilot_role)
             transport = native_transport(route, quota, confirmed=confirmed, send=send,
-                                         synthetic_canary=scoped_canary, run_id=rid, role=pilot_role)
+                                         synthetic_canary=scoped_canary, run_id=rid, role=pilot_role,
+                                         require_initial_read=cycle_spec is not None and spec is not None)
             if spec is None:
                 app = build_gateway(budget, ledger, model=route.request_model, token=token, upstream_key=key,
                                     readable=frozenset({'canary.txt'}), editable=frozenset({'canary.txt'}),
@@ -507,6 +508,9 @@ def run(route: Route, key: str, out: Path, *, confirmed: bool, fixture: bool = F
             else:
                 app = readonly_gateway(pilot_role, budget, ledger, model=route.request_model,
                                        token=token, key=key, transport=transport)
+            # FreeLLMAPI already validates bounded complete replies. Seal the
+            # host witness before delivery; leave OmniRoute unchanged.
+            app.buffered_responses = route.gateway == 'freellmapi'
             # Unix path stays short enough for AF_UNIX; the private directory is
             # not mounted. Only its socket is exposed to the trusted relay.
             native_step = 'unix-relay-server'
