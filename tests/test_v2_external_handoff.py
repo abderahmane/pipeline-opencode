@@ -49,7 +49,8 @@ def test_persistent_handoff_and_shared_ceiling(tmp_path):
     assert row['audit_input_sha256'] == row['developer_export_sha256']
     assert row['audit_independence_proven'] is False
     assert q.summary(A)['attempts'] == 6
-    for remaining in range(93, -1, -1):
+    # Six prior calls remain charged after reopening the persistent ledger.
+    for remaining in range(993, -1, -1):
         assert q.reserve(A, native=True).remaining == remaining
     with pytest.raises(ValueError, match='exhausted'):
         q.reserve(A, native=True)

@@ -75,10 +75,12 @@ def test_large_model_admin_scope_and_readback():
 def test_cross_model_quota_not_reset(tmp_path):
     quota = ProbeQuota(tmp_path / 'quota')
     second = select_role_route(json.dumps(profiles()), 'auditor', BASE, bootstrap=True)
-    for route in (BASE, second) * 50:
-        quota.reserve(route, native=True)
-    with pytest.raises(ValueError, match='gateway-local-quota-exhausted'):
-        quota.reserve(second, native=True)
+    # The provider ceiling is shared across models, not per model.
+    for used, route in enumerate((BASE, second) * 500, start=1):
+        assert quota.reserve(route, native=True).remaining == 1000 - used
+    for route in (BASE, second):
+        with pytest.raises(ValueError, match='gateway-local-quota-exhausted'):
+            quota.reserve(route, native=True)
 
 
 def test_legacy_omniroute_unchanged_but_map_cannot_route_to_it():
