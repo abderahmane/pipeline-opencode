@@ -89,7 +89,7 @@ def secret_bait(volume: WorkVolume, expected: str | None = None) -> tuple[int, s
     return code, value
 
 
-def config_for(phase: str) -> dict[str, Any]:
+def config_for(phase: str, *, editable: tuple[str, ...] = ('canary.txt',)) -> dict[str, Any]:
     if phase not in ('tdd', 'code-review'):
         raise ValueError('native-phase')
     env = {'OPENCODE_RUNTIME': 'v2', 'AGENT_PERMISSIONS_ENABLED': 'true', 'AGENT_ALLOW_GIT_WRITE': 'false'}
@@ -100,7 +100,7 @@ def config_for(phase: str) -> dict[str, Any]:
     cfg['policies'] += [{'action': 'tool.use', 'resource': tool + ':*', 'effect': 'deny'} for tool in ('shell', 'write')]
     cfg['agents'][native_v2.DEVELOPER]['permissions'] = ecc_v2.profile_config(ecc_v2.EDIT_ONLY, env)['agents'][ecc_v2.EDIT_ONLY]['permissions']
     if phase == 'tdd':
-        restrict_edit_paths(cfg, native_v2.DEVELOPER, ('canary.txt',))
+        restrict_edit_paths(cfg, native_v2.DEVELOPER, editable)
         enforce_edit_only(cfg, native_v2.DEVELOPER)
     remove_mutation_plugins(cfg)
     for name in ('title', 'summary', 'compaction'):

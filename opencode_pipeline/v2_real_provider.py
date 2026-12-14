@@ -49,6 +49,8 @@ class StrictWitness(OutputWitness):
 class EditBoundary:
     """Filter advertised tools; validate a complete upstream reply before release."""
 
+    max_response_calls = 128
+
     def __init__(self, readable: frozenset[str], editable: frozenset[str], *, read_only: bool = False):
         if (not readable or (not editable and not read_only) or (read_only and editable) or not editable <= readable
                 or any(classify_name(p) != 'keep' for p in readable)):
@@ -81,6 +83,9 @@ class EditBoundary:
         else:
             raise ValueError('real-provider-tool-forbidden')
 
+    def allows_tool(self, name: str) -> bool:
+        return name == 'read' or (name == 'edit' and bool(self.editable))
+
     def wrap(self, transport: Callable[..., Any] = _post, *, forbidden: tuple[str, ...] = ()) -> Callable[..., Any]:
         def post(body: dict[str, Any], key: str, timeout: float) -> tuple[Any, Any]:
             # Never send unsupported tool definitions upstream. Preserve actual
@@ -95,7 +100,7 @@ class EditBoundary:
                     if not isinstance(tool, dict) or tool.get('type') != 'function' or not isinstance(tool.get('function'), dict):
                         raise ValueError('real-provider-tool-shape')
                     name = tool['function'].get('name')
-                    if name == 'read' or (name == 'edit' and self.editable):
+                    if self.allows_tool(name):
                         if name in offered:
                             raise ValueError('real-provider-tool-duplicate')
                         offered.add(name)
@@ -129,6 +134,8 @@ class EditBoundary:
                 decoded = json.dumps(witness.calls, ensure_ascii=False) + ''.join(witness.text)
                 if any(marker and (marker in decoded or marker.encode() in raw) for marker in forbidden):
                     raise ValueError('real-provider-secret-in-response')
+                if len(witness.calls) > self.max_response_calls:
+                    raise ValueError('real-provider-tool-count')
                 for call in witness.calls.values():
                     if call['name'] not in offered:
                         raise ValueError('real-provider-unadvertised-tool')

@@ -425,7 +425,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
 def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, evidence: dict[str, Any],
                      scanner: Path, scanner_sha: str, forbidden: tuple[bytes, ...], *, native_phase: str | None = None, parent_only: bool = False, real_prompt: str | None = None,
                      external_role: str | None = None, expected_command_text: str | None = None,
-                     cycle_stage: str | None = None) -> dict[str, Any]:
+                     cycle_stage: str | None = None,
+                     delegation_check: Callable[[list[dict[str, Any]], dict[str, list[dict[str, Any]]], Any], dict[str, Any]] | None = None) -> dict[str, Any]:
+    if delegation_check is not None and (native_phase not in ('tdd', 'code-review') or parent_only or external_role is not None or cycle_stage is not None):
+        raise ValueError('issue-reader-delegation-scope')
     if cycle_stage is not None:
         from .v2_live_cycle import stage_spec
 
@@ -526,6 +529,11 @@ def independent_read(volume: WorkVolume, image: str, cfg: str, snapshot: bytes, 
                 docker.remove(name)
             journal.transition('EXITED')
             journal.transition('EXPORTING')
+            if delegation_check is not None:
+                # Complete pages come only from the stopped, network-disabled reader.
+                report['issue_export'] = delegation_check(sessions, messages, active)
+                if report['issue_export'].get('status') != 'CANDIDATE_EVIDENCE_PASS':
+                    raise ValueError('issue-reader-export-unverified')
             journal.transition('VERIFIED', evidence_sha256=hashlib.sha256(snapshot).hexdigest())
             reader.remove_verified()
             return report

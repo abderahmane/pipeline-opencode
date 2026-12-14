@@ -209,3 +209,236 @@ def test_mismatched_ledger_run_refused(tmp_path):
 def test_readonly_role_cannot_receive_writable_inventory(tmp_path):
     with pytest.raises(ValueError, match='real-provider-inventory'):
         fixture(tmp_path, 'auditor', editable=EDITABLE)
+
+
+@pytest.mark.parametrize('child', ['developer', 'auditor'])
+@pytest.mark.parametrize('scenario', ['success', 'child-first', 'repeat', 'premature-seal'])
+def test_native_delegation_routes_and_seals(tmp_path, child, scenario):
+    from opencode_pipeline.native_v2 import AUDITOR, DEVELOPER
+    from opencode_pipeline.v2_r13_issue_gateway import delegation_gateway_candidate
+
+    agent = DEVELOPER if child == 'developer' else AUDITOR
+    prompt = 'Review the approved public fixture.'
+    delegation = {'id': 'delegation1', 'type': 'function', 'function': {'name': 'subagent',
+                  'arguments': json.dumps({'agent': agent, 'description': 'Qualification', 'prompt': prompt})}}
+    calls = [delegation, call('edit' if child == 'developer' else 'read', '/work/src/app.py', 2), None]
+    sent = []
+    quota = ProbeQuota(tmp_path / 'quota')
+    clock = Clock()
+    budget = Budget(tmp_path / 'budget.db', RUN, Limits(8, 600, 1))
+    ledger = Ledger(tmp_path / 'ledger.db', RUN, 'tdd' if child == 'developer' else 'code-review')
+
+    def send(route, key, body):
+        if body is None:
+            return Reply(200, {}, json.dumps({'data': [{'id': 'group', 'owned_by': 'freellmapi',
+                'available': True, 'execution_status': 'ready'}]}).encode())
+        result = calls[len(sent)]
+        sent.append((route, body))
+        return Reply(200, {'x-routed-via': route.identity, 'x-fallback-attempts': '0'},
+                     completion(route.model, False, 'done', result))
+
+    controller = delegation_gateway_candidate(child=child, prompt=prompt, quota=quota,
+        pacer=GroqPacer(quota.path, clock=clock, sleep=clock.sleep), budget=budget, ledger=ledger,
+        token=TOKEN, key=KEY, readable=READABLE, editable=EDITABLE if child == 'developer' else frozenset(),
+        confirmed=True, send=send)
+
+    # Actual WSGI invocation; parent may only delegate, child may only read/edit.
+    def request(role, tools, messages=None):
+        raw = json.dumps({'model': role, 'messages': messages or [{'role': 'user', 'content': prompt}],
+                          'tools': tools, 'stream': False}).encode()
+        start = Mock()
+        result = b''.join(controller.app({'HTTP_AUTHORIZATION': 'Bearer ' + TOKEN,
+            'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
+            'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': io.BytesIO(raw)}, start))
+        return start.call_args.args[0], result
+
+    sub = {'type': 'function', 'function': {'name': 'subagent', 'parameters': {'type': 'object',
+           'properties': {k: {'type': 'string'} for k in ('agent', 'description', 'prompt')},
+           'required': ['agent', 'description', 'prompt']}}}
+    if scenario == 'child-first':
+        assert not request(child, [tool('read')])[0].startswith('200')
+        assert not sent
+        with pytest.raises(ValueError, match='accounting'):
+            controller.seal()
+        return
+    assert request('orchestrator', [tool('read'), sub])[0].startswith('200')
+    if scenario == 'premature-seal':
+        with pytest.raises(ValueError, match='accounting'):
+            controller.seal()
+        assert budget.summary()['cancelled'] is True
+        return
+    assert request(child, [tool('read'), tool('edit'), sub])[0].startswith('200')
+    if scenario == 'repeat':
+        calls[2] = delegation
+    status, _ = request('orchestrator', [sub], [{'role': 'assistant', 'tool_calls': [delegation]},
+        {'role': 'tool', 'tool_call_id': 'delegation1', 'content': 'done'}])
+    if scenario == 'repeat':
+        assert not status.startswith('200')
+        with pytest.raises(ValueError, match='accounting'):
+            controller.seal()
+        return
+    assert status.startswith('200')
+    assert [r.model for r, _ in sent] == [route_for('orchestrator').model, route_for(child).model,
+                                         route_for('orchestrator').model]
+    assert [t['function']['name'] for t in sent[0][1]['tools']] == ['subagent']
+    assert [t['function']['name'] for t in sent[1][1]['tools']] == (['read', 'edit'] if child == 'developer' else ['read'])
+    assert sent[2][1]['tools'] == []
+    report = controller.seal()
+    assert report['calls'] == 3 and report['roles']['orchestrator']['attempts'] == 2
+    assert report['roles'][child]['attempts'] == 1 and report['production_ready'] is False
+    assert report['native_delegation_qualified'] is False
+    assert budget.summary()['cancelled'] is True
+
+
+@pytest.mark.parametrize('change', ['wrong-child', 'wrong-prompt', 'two-calls', 'parent-read'])
+def test_delegation_boundary_refuses_unapproved_output(change):
+    from opencode_pipeline.native_v2 import AUDITOR, DEVELOPER
+    from opencode_pipeline.v2_r13_issue_gateway import DelegationBoundary
+    from opencode_pipeline.v2_real_provider import BufferedResponse
+
+    boundary = DelegationBoundary(READABLE, 'developer', 'Approved prompt', lambda: False)
+    args = {'agent': AUDITOR if change == 'wrong-child' else DEVELOPER,
+            'description': 'Qualification', 'prompt': 'Other prompt' if change == 'wrong-prompt' else 'Approved prompt'}
+    first = {'id': 'one', 'type': 'function', 'function': {'name': 'subagent', 'arguments': json.dumps(args)}}
+    if change == 'parent-read':
+        first = call('read', '/work/src/app.py')
+    row = json.loads(completion('model', False, '', first))
+    if change == 'two-calls':
+        row['choices'][0]['message']['tool_calls'].append({**first, 'id': 'two'})
+    send = Mock(return_value=(BufferedResponse(json.dumps(row).encode()), lambda: None))
+    guarded = boundary.wrap(send)
+    with pytest.raises(ValueError):
+        guarded({'model': 'model', 'messages': [], 'tools': [tool('subagent'), tool('read')]}, KEY, 20)
+    assert [t['function']['name'] for t in send.call_args.args[0]['tools']] == ['subagent']
+
+
+@pytest.mark.parametrize('child', ['developer', 'auditor'])
+@pytest.mark.parametrize('fault', ['none', 'other-file', 'mode', 'missing-file', 'wrong-prompt',
+                                   'wrong-text', 'active', 'wrong-parent', 'new-file', 'wrong-content', 'extra-dir', 'missing-required-read', 'unexpected-verdict',
+                                   'private-volume', 'private-volume-wrong-mode'])
+def test_delegated_export_evidence(tmp_path, child, fault):
+    import tarfile
+
+    from opencode_pipeline.native_v2 import AUDITOR, DEVELOPER
+    from opencode_pipeline.v2_r13_issue_gateway import delegation_gateway_candidate
+
+    prompt = 'Review approved project.'
+    root_prompt = 'Delegate approved task.'
+    args = {'agent': DEVELOPER if child == 'developer' else AUDITOR,
+            'description': 'Qualification', 'prompt': prompt}
+    delegation = {'id': 'delegation1', 'type': 'function', 'function': {
+        'name': 'subagent', 'arguments': json.dumps(args)}}
+    leaf = call('edit' if child == 'developer' else 'read', '/work/src/app.py', 2)
+    outputs = [(delegation, ''), (leaf, ''), (None, 'child done'), (None, 'parent done')]
+    quota = ProbeQuota(tmp_path / 'quota')
+    clock = Clock()
+    budget = Budget(tmp_path / 'budget.db', RUN, Limits(8, 600, 1))
+    ledger = Ledger(tmp_path / 'ledger.db', RUN, 'tdd' if child == 'developer' else 'code-review')
+
+    def send(route, key, body):
+        if body is None:
+            return Reply(200, {}, json.dumps({'data': [{'id': 'group', 'owned_by': 'freellmapi',
+                'available': True, 'execution_status': 'ready'}]}).encode())
+        called, text = outputs.pop(0)
+        return Reply(200, {'x-routed-via': route.identity, 'x-fallback-attempts': '0'},
+                     completion(route.model, False, text, called))
+
+    candidate = delegation_gateway_candidate(child=child, prompt=prompt, quota=quota,
+        pacer=GroqPacer(quota.path, clock=clock, sleep=clock.sleep), budget=budget, ledger=ledger,
+        token=TOKEN, key=KEY, readable=READABLE, editable=EDITABLE if child == 'developer' else frozenset(),
+        confirmed=True, send=send)
+    sub = {'type': 'function', 'function': {'name': 'subagent', 'parameters': {'type': 'object',
+           'properties': {k: {'type': 'string'} for k in ('agent', 'description', 'prompt')}}}}
+
+    def request(role, tools, text):
+        raw = json.dumps({'model': role, 'messages': [{'role': 'user', 'content': text}],
+                          'tools': tools, 'stream': False}).encode()
+        start = Mock()
+        result = b''.join(candidate.app({'HTTP_AUTHORIZATION': 'Bearer ' + TOKEN,
+            'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
+            'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': io.BytesIO(raw)}, start))
+        assert start.call_args.args[0].startswith('200')
+        return json.loads(result)['choices'][0]['message']
+
+    p1 = request('orchestrator', [sub], root_prompt)
+    c1 = request(child, [tool('read'), tool('edit')], prompt)
+    c2 = request(child, [tool('read')], prompt)
+    p2 = request('orchestrator', [sub], root_prompt)
+
+    def model(alias):
+        return {'providerID': 'pipeline-budget', 'id': alias}
+
+    def assistant(message, alias, identifier):
+        parts = [{'type': 'text', 'text': message['content']}] if message.get('content') else []
+        for called in message.get('tool_calls', []):
+            parts.append({'type': 'tool', 'id': called['id'], 'name': called['function']['name'],
+                'state': {'input': json.loads(called['function']['arguments']), 'metadata': {'sessionID': 'child'}}})
+        return {'id': identifier, 'type': 'assistant', 'agent': 'pipeline-' + alias,
+                'model': model(alias), 'content': parts}
+
+    root = {'id': 'root', 'agent': 'pipeline-orchestrator', 'model': model('orchestrator'),
+            'outcome': 'succeeded', 'projectID': 'project', 'location': '/work'}
+    sub_session = {**root, 'id': 'child', 'parentID': 'other' if fault == 'wrong-parent' else 'root',
+                   'agent': 'pipeline-' + child, 'model': model(child)}
+    messages = {'root': [{'id': 'r0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(p2, 'orchestrator', 'r1'),
+        {'id': 'r2', 'type': 'synthetic', 'metadata': {'source': 'subagent', 'state': 'completed', 'childID': 'child'},
+         'text': 'child done'}, assistant(p1, 'orchestrator', 'r3'), {'id': 'r4', 'type': 'user', 'text': root_prompt}],
+        'child': [{'id': 'c0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(c2, child, 'c1'),
+         assistant(c1, child, 'c2'), {'id': 'c3', 'type': 'user', 'text': 'wrong' if fault == 'wrong-prompt' else prompt}]}
+    if fault == 'wrong-text':
+        messages['child'][1]['content'][0]['text'] = 'wrong'
+
+    def archive(files, mode=0o644, extra_dir=False, directory_mode=0o755):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w') as tar:
+            if extra_dir:
+                entry = tarfile.TarInfo('extra')
+                entry.type = tarfile.DIRTYPE
+                entry.mode = 0o755
+                tar.addfile(entry)
+            if fault.startswith('private-volume'):
+                for name in ('src', 'tests'):
+                    entry = tarfile.TarInfo(name)
+                    entry.type = tarfile.DIRTYPE
+                    entry.mode = directory_mode
+                    tar.addfile(entry)
+            for path, data in sorted(files.items()):
+                entry = tarfile.TarInfo(path)
+                entry.size = len(data)
+                entry.mode = mode if path == 'src/app.py' else 0o644
+                tar.addfile(entry, io.BytesIO(data))
+        return stream.getvalue()
+
+    before = dict.fromkeys(READABLE, b'a')
+    after = dict(before)
+    if child == 'developer':
+        after['src/app.py'] = b'b'
+    if fault == 'other-file':
+        after['tests/test_app.py'] = b'not witnessed'
+    if fault == 'missing-file':
+        del after['README.md']
+    if fault == 'new-file':
+        after['new.py'] = b'new'
+    if fault == 'wrong-content':
+        after['src/app.py'] = b'not witnessed'
+    kwargs = dict(sessions=[root, sub_session], messages=messages,
+                  active={'data': {'child': 'busy'}} if fault == 'active' else {'data': {}},
+                  root_prompt=root_prompt, baseline=archive(before),
+                  exported=archive(after, 0o755 if fault == 'mode' else 0o644, fault == 'extra-dir'))
+    if fault == 'missing-required-read':
+        kwargs['required_reads'] = frozenset({'README.md'})
+    if fault == 'unexpected-verdict':
+        kwargs['expected_child_text'] = 'REVIEW: ACCEPTED'
+    if fault.startswith('private-volume'):
+        kwargs['private_volume'] = True
+        kwargs['exported'] = archive(after, directory_mode=0o700 if fault == 'private-volume' else 0o777)
+    if fault not in ('none', 'private-volume'):
+        with pytest.raises(ValueError, match='issue-phase-'):
+            candidate.verify_export(**kwargs)
+    else:
+        report = candidate.verify_export(**kwargs)
+        assert report['status'] == 'CANDIDATE_EVIDENCE_PASS'
+        assert report['changed'] == (['src/app.py'] if child == 'developer' else [])
+        assert report['accounting']['calls'] == 4
+        assert report['production_ready'] is False
+    assert budget.summary()['cancelled'] is True

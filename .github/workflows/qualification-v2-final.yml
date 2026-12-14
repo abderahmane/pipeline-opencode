@@ -55,6 +55,11 @@ on:
       - opencode_pipeline/v2_gateway.py
       - opencode_pipeline/v2_gateway_run.py
       - opencode_pipeline/v2_direct_sessions.py
+      - opencode_pipeline/v2_r13_issue_gateway.py
+      - opencode_pipeline/v2_real_provider.py
+      - scripts/v2_r13_issue_controller.py
+      - tests/test_v2_r13_issue_gateway.py
+      - tests/test_v2_r13_issue_controller.py
       - opencode_pipeline/v2_session_audit.py
       - opencode_pipeline/v2_command_api.py
       - scripts/v2_ecc_pipeline_check.py
