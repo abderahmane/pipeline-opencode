@@ -11,7 +11,7 @@ agent-cli-exit agent-process-exit agent-release-missing agent-exit-marker-invali
 snapshot-content-or-size snapshot-entry snapshot-total snapshot-trailer snapshot-empty snapshot-mutated snapshot-secret-scan
 reader-session-id reader-detail reader-output-limit-or-token reader-not-ready reader-exit
 external-ecc-command-profile external-ecc-command-scope external-ecc-command-identity external-ecc-command-template external-ecc-command-witness external-ecc-command-reader external-ecc-test-red external-ecc-test-green external-ecc-test-mutated-export
-ecc-native-command-server ecc-native-command-session ecc-native-command-not-registered ecc-native-command-launcher-mismatch ecc-native-command-not-succeeded ecc-native-command-identity ecc-native-command-content
+ecc-native-command-server ecc-native-command-session ecc-native-command-settlement ecc-native-command-not-registered ecc-native-command-launcher-mismatch ecc-native-command-not-succeeded ecc-native-command-identity ecc-native-command-content
 fresh-ecc-joint-check-failed native-session-reconciliation direct-session-inventory direct-session-identity direct-assistant-identity
 unexpected-subagent direct-ledger-result direct-ledger-mismatch direct-unattributed-response direct-real-tool-inventory
 external-live-catalog external-live-agent-exit external-live-export external-relay-network external-relay-seccomp external-relay-attestation external-relay-not-ready
@@ -147,6 +147,7 @@ class AgentExit(ValueError):
         self.code = code
         self.agent_diagnostic: dict[str, Any] = {}
         self.gateway_diagnostic: dict[str, Any] = {}
+        self.command_diagnostic: dict[str, Any] = {}
 
 
 # Fixed classifications, not snippets of the agent's untrusted output. Even
@@ -296,6 +297,10 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
         if isinstance(command.get('error_categories'), list):
             clean['error_categories'] = sorted({v for v in command['error_categories']
                                                 if isinstance(v, str) and v in _AGENT_MARKERS})
+        settlement = _bool_checks(command.get('settlement_checks'),
+                                  ('active_empty', 'terminal', 'notification', 'final_response'))
+        if settlement:
+            clean['settlement_checks'] = settlement
         if clean:
             result['command'] = clean
     gateway = value.get('gateway')
@@ -380,7 +385,8 @@ def failure_detail(exc: BaseException) -> dict[str, Any]:
         result.update(safe_diagnostics({'command': exc.diagnostic}))
     if isinstance(exc, AgentExit) and type(exc.code) is int and -255 <= exc.code <= 255:
         result['exit_code'] = exc.code
-        result.update(safe_diagnostics({'agent': exc.agent_diagnostic, 'gateway': exc.gateway_diagnostic}))
+        result.update(safe_diagnostics({'agent': exc.agent_diagnostic, 'gateway': exc.gateway_diagnostic,
+                                        'command': exc.command_diagnostic}))
     if isinstance(exc, subprocess.TimeoutExpired):
         result['reason'] = 'timeout'
     if isinstance(exc, OSError) and type(exc.errno) is int:

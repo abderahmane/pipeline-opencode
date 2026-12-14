@@ -201,12 +201,15 @@ else:
             proc.communicate(timeout=8)
 
 
-def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch):
+@pytest.mark.parametrize('settled', [True, False])
+def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch, settled):
     from threading import Event
     from types import SimpleNamespace
 
+    from opencode_pipeline import v2_command_api as driver
     from opencode_pipeline import v2_direct_sessions as sessions
     from opencode_pipeline.v2_command_api import RESULT, SAMPLE
+    from opencode_pipeline.v2_failure_detail import AgentExit, failure_detail
     from scripts import v2_external_ecc as ecc
 
     marker = 'V2_PARENT_RESULT_' + 'b' * 24
@@ -224,13 +227,13 @@ def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch):
                 assert release.wait(10)
                 return 0, b''
             if args[-1] == '/tmp/r10-cli-exit':
-                return (0, b'0') if decisions == ['retry', 'accept'] else (1, b'')
+                return (0, b'0' if settled else b'73') if len(decisions) == 2 else (1, b'')
             assert args[-1] in (SAMPLE+'-1.ready', SAMPLE+'-2.ready')
             return 0, b''
 
         def command(self, *args, **kwargs):
             if args[-1].endswith('.messages'):
-                return pending if args[-1] == SAMPLE+'-1.messages' else complete
+                return complete if settled and args[-1] == SAMPLE+'-2.messages' else pending
             if args[-1].endswith('.active'):
                 return b'{"data":{}}'
             if args[-1].endswith(('.retry', '.accept')):
@@ -254,11 +257,61 @@ def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch):
             release.set()
 
     volume = SimpleNamespace(name='test', docker=Docker(), create=lambda *a, **kw: None)
+    monkeypatch.setattr(driver, 'MAX_FIXTURE_SAMPLES', 2)
     monkeypatch.setattr(sessions, 'normalize_snapshot', lambda raw, forbidden: raw)
     cfg = ecc.command_config('tdd', {'command': 'tdd', 'template': '$ARGUMENTS', 'agent': 'tdd-guide'})
+    if not settled:
+        with pytest.raises(AgentExit, match='ecc-native-command-settlement') as error:
+            sessions.agent_snapshot(volume, 'image', 'network', cfg, ecc.PROMPT, 'token', 10, (),
+                                    agent=AGENT, model=MODEL, native_command='tdd',
+                                    external_command_fixture=True, fixture_parent_marker=marker)
+        detail = failure_detail(error.value)
+        assert detail['exit_code'] == 73
+        assert detail['command']['settlement_checks']['terminal'] is False
+        assert decisions == ['retry', 'retry'] and captured == []
+        return
     rc, output, snapshot = sessions.agent_snapshot(volume, 'image', 'network', cfg, ecc.PROMPT, 'token', 10, (),
                                                   agent=AGENT, model=MODEL, native_command='tdd',
                                                   external_command_fixture=True, fixture_parent_marker=marker)
     assert rc == 0 and snapshot == b'snapshot'
     assert json.loads(output)['part']['text'] == marker
     assert decisions == ['retry', 'accept'] and captured == ['snapshot', 'snapshot']
+
+
+@pytest.mark.parametrize('ordering', ['idle-note-final', 'note-idle-final'])
+def test_fixture_readiness_matches_independent_terminal_contract(ordering):
+    from opencode_pipeline.v2_command_api import fixture_command_ready
+
+    marker = 'V2_PARENT_RESULT_' + 'a' * 24
+    idle, final, note, *_ = _genuine_rows()
+    final['content'][0]['text'] = marker
+    rows = [idle, note, final] if ordering == 'idle-note-final' else [note, idle, final]
+    assert terminal_succeeded(rows, allow_notification=True)
+    assert fixture_command_ready(json.dumps({'data': rows}).encode(), b'{"data":{}}', marker)
+
+
+def test_settlement_diagnostic_retains_only_bounded_predicates():
+    from opencode_pipeline.v2_command_api import fixture_command_observation
+    from opencode_pipeline.v2_failure_detail import (
+        AgentExit,
+        failure_detail,
+        safe_diagnostics,
+    )
+
+    marker = 'V2_PARENT_RESULT_' + 'b' * 24
+    rows = _genuine_rows()
+    rows[1]['content'][0]['text'] = 'secret-text'
+    ready, detail = fixture_command_observation(json.dumps({'data': rows}).encode(),
+                                                b'{"data":{}}', marker)
+    assert not ready
+    assert detail['settlement_checks'] == {'active_empty': True, 'terminal': True,
+                                          'notification': True, 'final_response': False}
+    detail['settlement_checks']['untrusted'] = True
+    detail['secret'] = 'secret-text'
+    exc = AgentExit('ecc-native-command-settlement', 73)
+    exc.command_diagnostic = detail
+    safe = safe_diagnostics(failure_detail(exc))
+    assert safe['reason'] == 'ecc-native-command-settlement'
+    assert safe['exit_code'] == 73
+    assert safe['command']['settlement_checks']['final_response'] is False
+    assert 'untrusted' not in str(safe) and 'secret-text' not in str(safe)

@@ -18,24 +18,27 @@ SAMPLE = '/tmp/r1221-command-sample'
 MAX_FIXTURE_SAMPLES = 60
 
 
-def fixture_command_ready(raw: bytes, active: bytes, expected: str) -> bool:
-    """Readiness only; the independent store/ledger audit remains mandatory."""
+def fixture_command_observation(raw: bytes, active: bytes, expected: str) -> tuple[bool, dict[str, Any]]:
+    """Observe only fixed predicates; the independent store/ledger audit remains mandatory."""
+    checks = {'active_empty': False, 'terminal': False, 'notification': False, 'final_response': False}
+    rows: Any = None
     try:
-        page = json.loads(raw)
-        rows = page['data']
-        if (not active_empty(json.loads(active))
-                or not terminal_succeeded(rows, allow_notification=True)
-                or rows[0].get('type') != 'idle'):
-            return False
-        note = next((i for i, row in enumerate(rows) if row.get('type') == 'synthetic'), None)
-        # An initial idle is not completion of the asynchronous delegated turn.
-        final = next((i for i, row in enumerate(rows) if row.get('type') == 'assistant'), None)
-        if note is None or final is None or final >= note:
-            return False
-        events = text_events(raw, 'pipeline-orchestrator', 'pipeline-budget/orchestrator')
-        return ''.join(json.loads(line)['part']['text'] for line in events.splitlines()) == expected
+        rows = json.loads(raw)['data']
+        checks['active_empty'] = active_empty(json.loads(active))
+        checks['terminal'] = terminal_succeeded(rows, allow_notification=True)
+        checks['notification'] = isinstance(rows, list) and any(
+            isinstance(row, dict) and row.get('type') == 'synthetic' for row in rows)
+        # Use the shared terminal contract, not a second incompatible ordering.
+        if checks['terminal']:
+            events = text_events(raw, 'pipeline-orchestrator', 'pipeline-budget/orchestrator')
+            checks['final_response'] = ''.join(json.loads(line)['part']['text'] for line in events.splitlines()) == expected
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
-        return False
+        pass
+    return all(checks.values()), {**command_diagnostic(rows), 'settlement_checks': checks}
+
+
+def fixture_command_ready(raw: bytes, active: bytes, expected: str) -> bool:
+    return fixture_command_observation(raw, active, expected)[0]
 
 
 def launcher(prompt: str, agent: str, model: str, command: str, *, settle_fixture: bool = False) -> str:

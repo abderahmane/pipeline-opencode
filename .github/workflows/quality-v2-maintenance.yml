@@ -3,9 +3,14 @@
 name: quality-v2-maintenance
 on:
   push:
-    branches: [opencode-v2-maintenance, opencode-v2-freellmapi, opencode-v2-qualification-r1271f, main]
+    branches: [opencode-v2-maintenance, opencode-v2-freellmapi, opencode-v2-qualification-r1271f, opencode-v2-diagnostic, main]
   workflow_dispatch:
     inputs:
+      qualification_mode:
+        description: 'Full qualification or offline diagnostic (no provider calls)'
+        type: choice
+        options: [full, static, regression, native-developer, native-auditor, native-orchestrator, native-delegation, native-ecc, native-cycle, cycle-author, cycle-implement, cycle-refactor, cycle-audit, cycle-correct, cycle-reaudit, native-suite]
+        default: full
       live_gateway:
         description: 'Optional real synthetic inference (protected environment)'
         type: choice
@@ -19,6 +24,9 @@ permissions:
   contents: read
 jobs:
   static-quality:
+    if: >-
+      github.ref_name != 'opencode-v2-diagnostic'
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -32,6 +40,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - name: Dépendances verrouillées
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Contrôle statique et diagnostics complets
@@ -59,7 +69,9 @@ jobs:
           retention-days: 7
 
   gateway-regression:
-    if: github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f'
+    if: >-
+      (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -69,6 +81,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
@@ -84,7 +98,9 @@ jobs:
           path: ${{ runner.temp }}/gateway-regression.xml
           retention-days: 7
   gateway-native-fixture:
-    if: github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f'
+    if: >-
+      (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -105,6 +121,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Native OpenCode + ECC, simulated upstream
         env:
@@ -122,7 +140,9 @@ jobs:
           path: ${{ runner.temp }}/gateway-fixture/summary.json
           retention-days: 7
   gateway-native-delegation-fixture:
-    if: github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f'
+    if: >-
+      (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -133,6 +153,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Native parent and child via simulated external transport
         run: python -m scripts.v2_external_delegation --out "$RUNNER_TEMP/gateway-delegation"
@@ -144,8 +166,10 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   gateway-native-ecc-fixture:
-    if: github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f'
-    needs: [static-quality, gateway-regression, gateway-native-delegation-fixture]
+    if: >-
+      (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
+    needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -155,6 +179,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Original ECC native commands and controller RED GREEN via simulated transport
         run: python -m scripts.v2_external_ecc --out "$RUNNER_TEMP/gateway-ecc"
@@ -166,8 +192,10 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   gateway-native-cycle-fixture:
-    if: github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f'
-    needs: [static-quality, gateway-regression, gateway-native-ecc-fixture]
+    if: >-
+      (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
+      && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
+    needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -177,6 +205,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Staged native ECC cycle with scripted child edits and controller assertions
         run: python -m scripts.v2_external_cycle --out "$RUNNER_TEMP/gateway-cycle"
@@ -187,9 +217,102 @@ jobs:
           path: ${{ runner.temp }}/gateway-cycle/summary.json
           retention-days: 7
           if-no-files-found: warn
+  qualification-diagnostic:
+    # Never a release gate; never reserves quota or receives provider secrets.
+    if: >-
+      (github.ref_name == 'opencode-v2-diagnostic'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+      || (github.event_name == 'workflow_dispatch' && inputs.qualification_mode != 'full'
+      && contains(fromJSON('["opencode-v2-freellmapi","opencode-v2-qualification-r1271f"]'), github.ref_name))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse LIVE options in diagnostic mode
+        env:
+          LIVE_GATEWAY: ${{ inputs.live_gateway || 'none' }}
+          CONFIRM_FREE_ONLY: ${{ inputs.confirm_free_only || false }}
+          TARGET: ${{ inputs.qualification_mode || 'regression' }}
+        run: |
+          test "$LIVE_GATEWAY" = none
+          test "$CONFIRM_FREE_ONLY" = false
+          if [ "$TARGET" = full ]; then
+            echo 'Use a full-qualification branch or select an offline diagnostic.' >&2
+            exit 2
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Static checks before native diagnostic
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          ruff --version
+          ruff check .
+          mypy --version
+          mypy --show-error-codes --no-pretty
+      - name: Execute selected offline diagnostic
+        shell: bash
+        env:
+          TARGET: ${{ inputs.qualification_mode || 'regression' }}
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/v2-diagnostic"
+          out="$RUNNER_TEMP/v2-diagnostic"
+          native_role() {
+            python -m scripts.v2_external_live freellmapi --provider fixture --model fixture-model \
+              --request-model fixture-model --pilot-role "$1" --fixture --out "$out/native-$1"
+          }
+          case "$TARGET" in
+            static) ;;
+            regression)
+              python -m pytest tests/test_v2_gateway.py tests/test_v2_external_gateway.py tests/test_v2_external_live.py \
+              tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py \
+              tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py \
+              tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py \
+              tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py \
+              tests/test_v2_github_live.py tests/test_v2_direct_provider.py tests/test_v2_native_provider.py \
+              tests/test_v2_actions.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py \
+              tests/test_v2_r102_diagnostics.py tests/test_v2_native_terminal_contract.py \
+              tests/test_v2_consolidation_blocks.py tests/test_v2_ecc_pipeline_check.py tests/test_v2_final_qualification.py \
+              --tb=short --junitxml="$RUNNER_TEMP/gateway-regression.xml"
+              ;;
+            native-developer|native-auditor|native-orchestrator) native_role "${TARGET#native-}" ;;
+            native-delegation) python -m scripts.v2_external_delegation --out "$out/delegation" ;;
+            native-ecc) python -m scripts.v2_external_ecc --out "$out/ecc" ;;
+            native-cycle) python -m scripts.v2_external_cycle --out "$out/cycle" ;;
+            cycle-author|cycle-implement|cycle-refactor|cycle-audit|cycle-correct|cycle-reaudit)
+              python -m scripts.v2_external_cycle --stage "${TARGET#cycle-}" --out "$out/stage"
+              ;;
+            native-suite)
+              # One daemon; restore_pinned checks and reuses exact local image IDs.
+              for role in developer auditor orchestrator; do native_role "$role"; done
+              python -m scripts.v2_external_delegation --out "$out/delegation"
+              python -m scripts.v2_external_ecc --out "$out/ecc"
+              python -m scripts.v2_external_cycle --out "$out/cycle"
+              ;;
+            *) exit 2 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v2-diagnostic/*/summary.json
+            ${{ runner.temp }}/gateway-regression.xml
+          retention-days: 7
+          if-no-files-found: ignore
   gateway-native-live:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
+      && inputs.qualification_mode == 'full'
       && inputs.live_gateway == 'omniroute' && inputs.confirm_free_only == true
     needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
     runs-on: ubuntu-24.04
@@ -235,6 +358,7 @@ jobs:
   gateway-live-reserve:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
+      && inputs.qualification_mode == 'full'
       && vars.V2_GITHUB_E2E_DAY != ''
       && ((inputs.live_gateway == 'freellmapi' && inputs.confirm_free_only == true)
       || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))

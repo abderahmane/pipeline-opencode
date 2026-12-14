@@ -309,6 +309,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 raise
             return {'available': False}
     sample_index = 1
+    settlement_diagnostic: dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(docker.result, 'start', '-ai', name, data=token.encode()+b'\n', timeout=timeout, limit=8*1024**2, merge_stderr=True)
         try:
@@ -325,7 +326,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     if result != b'0':
                         # The attached stream is still open until the launcher
                         # receives release. Capture its bounded output before rm.
-                        exc = AgentExit('agent-cli-exit', int(result))
+                        reason = ('ecc-native-command-settlement'
+                                  if fixture_parent_marker is not None and result == b'73' else 'agent-cli-exit')
+                        exc = AgentExit(reason, int(result))
+                        exc.command_diagnostic = settlement_diagnostic
                         if native:
                             exc.gateway_diagnostic = collect_native()
                         try:
@@ -341,7 +345,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     from .v2_command_api import (
                         MAX_FIXTURE_SAMPLES,
                         SAMPLE,
-                        fixture_command_ready,
+                        fixture_command_observation,
                     )
 
                     if sample_index <= MAX_FIXTURE_SAMPLES:
@@ -352,7 +356,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                             active = docker.command('exec', name, 'cat', sample+'.active', limit=65536, timeout=10)
                             if any(v and (v in raw or v in active) for v in forbidden):
                                 raise ValueError('reader-output-limit-or-token')
-                            ready = fixture_command_ready(raw, active, fixture_parent_marker)
+                            ready, settlement_diagnostic = fixture_command_observation(raw, active, fixture_parent_marker)
                             docker.command('exec', name, 'touch', sample+('.accept' if ready else '.retry'), timeout=5)
                             sample_index = MAX_FIXTURE_SAMPLES + 1 if ready else sample_index + 1
                 time.sleep(.25)
@@ -360,6 +364,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 if pending.done():
                     early_code, raw = pending.result()
                     exc = AgentExit('agent-process-exit' if early_code else 'agent-release-missing', early_code)
+                    exc.command_diagnostic = settlement_diagnostic
                     exc.agent_diagnostic = agent_output_diagnostic(raw)
                     raise exc
                 raise subprocess.TimeoutExpired('agent-snapshot', timeout)
