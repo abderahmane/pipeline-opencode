@@ -135,6 +135,14 @@ def test_archive_exact_and_audit_prompt_does_not_supply_answer(tmp_path):
         verify_archive(archive(tmp_path, 'wrong'), spec.before)
 
 
+@pytest.mark.parametrize('stage', ['plan', 'audit', 'reaudit'])
+def test_read_only_stage_defers_final_answer_until_tool_result(stage):
+    prompt = stage_spec(stage).prompt
+    assert 'Do not answer in text before the tool returns.' in prompt
+    assert 'Only after receiving the tool result' in prompt
+    assert prompt.index('Do not answer in text before the tool returns.') < prompt.index('Only after receiving the tool result')
+
+
 def test_live_cycle_refuses_hosted_or_fixture_before_runtime(tmp_path, monkeypatch):
     from scripts import v2_external_live as runner
 

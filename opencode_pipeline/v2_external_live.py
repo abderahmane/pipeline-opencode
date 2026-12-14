@@ -71,6 +71,26 @@ def canonical_canary_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def cue_initial_read(body: dict[str, Any]) -> None:
+    """Clarify the first phase without changing the native transcript or tools."""
+    cue = ('\n\nFirst phase only: Call read on /work/canary.txt. '
+           'Do not answer in text until the tool returns. Then follow the original task.')
+    messages = copy.deepcopy(body.get('messages', []))
+    for message in reversed(messages):
+        if message.get('role') != 'user':
+            continue
+        content = message.get('content')
+        if isinstance(content, str):
+            message['content'] = content + cue
+        elif isinstance(content, list):
+            content.append({'type': 'text', 'text': cue})
+        else:
+            raise ValueError('external-live-tool-shape')
+        body['messages'] = messages
+        return
+    raise ValueError('external-live-tool-shape')
+
+
 def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                      send: Transport = request, synthetic_canary: bool = False,
                      run_id: str | None = None, role: str | None = None,
@@ -111,6 +131,9 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
             # and independent native witness still make the read mandatory.
             outbound['tools'] = [t for t in outbound['tools'] if t['function'].get('name') == 'read']
             outbound['tool_choice'] = 'auto'
+            cue_initial_read(outbound)
+            if len(json.dumps(outbound).encode()) > MAX_INPUT_BYTES:
+                raise ValueError('external-live-request-size')
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:

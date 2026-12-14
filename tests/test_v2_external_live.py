@@ -556,6 +556,36 @@ def test_staged_read_only_first_tool(tmp_path, scenario, model, role):
         assert [t['function']['name'] for t in outbound['tools']] == ['read']
     else:
         assert 'tool_choice' not in outbound
+        assert outbound['messages'] == body['messages']
+    assert quota.summary(route)['attempts'] == 1
+
+
+@pytest.mark.parametrize('content', ['Original stage task', [{'type': 'text', 'text': 'Original stage task'}]])
+def test_staged_read_first_phase_cue_preserves_original_request(tmp_path, content):
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    body = {'model': route.model, 'messages': [{'role': 'system', 'content': 'Read-only'},
+            {'role': 'user', 'content': content}], 'tools': [{'type': 'function', 'function': {
+                'name': 'read', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}}}}]}
+    original = json.dumps(body, sort_keys=True)
+    call = {'id': 'read-1', 'type': 'function', 'function': {'name': 'read',
+            'arguments': '{"path":"/work/canary.txt"}'}}
+    response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls', 'message': {
+        'role': 'assistant', 'content': None, 'tool_calls': [call]}}])
+    send = transport(route, response)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    rid = 'a' * 24
+    quota.start_native_run(rid, route, 'orchestrator')
+    post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
+                                 run_id=rid, role='orchestrator', require_initial_read=True)
+    post(body, 'private-key', 20)
+    messages = send.call_args.args[2]['messages']
+    assert messages[0] == body['messages'][0]
+    assert len(messages) == 2
+    outgoing = messages[1]['content']
+    text = outgoing if isinstance(outgoing, str) else outgoing[-1]['text']
+    assert 'Call read' in text and 'Do not answer in text' in text
+    assert 'Original stage task' in json.dumps(outgoing)
+    assert json.dumps(body, sort_keys=True) == original
     assert quota.summary(route)['attempts'] == 1
 
 
