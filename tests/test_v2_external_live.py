@@ -516,9 +516,10 @@ def test_groq_native_generation_budget(tmp_path, model, finish, accepted):
             'SYNTHETIC_PASS' if accepted else 'REFUSED',)
 
 
-@pytest.mark.parametrize('scenario', ['initial-read', 'missing-read', 'title', 'after-read'])
-def test_staged_read_only_first_tool(tmp_path, scenario):
-    model = 'openai/gpt-oss-20b'
+@pytest.mark.parametrize('model,role', [('openai/gpt-oss-20b', 'orchestrator'),
+                                       ('openai/gpt-oss-120b', 'auditor')])
+@pytest.mark.parametrize('scenario', ['initial-read', 'missing-read', 'wrong-tool', 'mixed-tools', 'title', 'after-read'])
+def test_staged_read_only_first_tool(tmp_path, scenario, model, role):
     route = gate.Route('freellmapi', 'groq', model, model, 3001, True)
     body = {'model': model, 'messages': [{'role': 'user', 'content': 'Read the file'}]}
     if scenario != 'title':
@@ -527,24 +528,32 @@ def test_staged_read_only_first_tool(tmp_path, scenario):
     if scenario == 'after-read':
         body['messages'].append({'role': 'tool', 'content': 'file data', 'tool_call_id': 'read-1'})
     response = reply(route)
-    if scenario == 'initial-read':
+    if scenario in ('initial-read', 'wrong-tool', 'mixed-tools'):
+        calls = [{'id': 'read-1', 'type': 'function', 'function': {'name': 'read',
+                  'arguments': '{"path":"/work/canary.txt"}'}}]
+        wrong = {'id': 'wrong-1', 'type': 'function', 'function': {'name': 'edit',
+                 'arguments': '{"path":"/work/canary.txt"}'}}
+        if scenario == 'wrong-tool':
+            calls = [wrong]
+        elif scenario == 'mixed-tools':
+            calls.append(wrong)
         response = reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls', 'message': {
-            'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'read-1', 'type': 'function',
-                'function': {'name': 'read', 'arguments': '{"path":"/work/canary.txt"}'}}]}}])
+            'role': 'assistant', 'content': None, 'tool_calls': calls}}])
     send = transport(route, response)
     quota = gate.ProbeQuota(tmp_path / 'quota')
     run_id = 'a' * 24
-    quota.start_native_run(run_id, route, 'orchestrator')
+    quota.start_native_run(run_id, route, role)
     post = live.native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True,
-                                 run_id=run_id, role='orchestrator', require_initial_read=True)
-    if scenario == 'missing-read':
+                                 run_id=run_id, role=role, require_initial_read=True)
+    if scenario in ('missing-read', 'wrong-tool', 'mixed-tools'):
         with pytest.raises(ValueError, match='external-live-required-read'):
             post(body, 'private-key', 20)
     else:
         post(body, 'private-key', 20)
     outbound = send.call_args.args[2]
-    if scenario in ('initial-read', 'missing-read'):
-        assert outbound['tool_choice'] == {'type': 'function', 'function': {'name': 'read'}}
+    if scenario not in ('title', 'after-read'):
+        assert outbound['tool_choice'] == 'required'
+        assert [t['function']['name'] for t in outbound['tools']] == ['read']
     else:
         assert 'tool_choice' not in outbound
     assert quota.summary(route)['attempts'] == 1

@@ -106,7 +106,10 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                       and any(t.get('function', {}).get('name') == 'read' for t in outbound.get('tools', []))
                       and not any(m.get('role') == 'tool' for m in outbound.get('messages', [])))
         if force_read:
-            outbound['tool_choice'] = {'type': 'function', 'function': {'name': 'read'}}
+            # A single allowed tool plus 'required' avoids named-choice
+            # compatibility failures without making the read optional.
+            outbound['tools'] = [t for t in outbound['tools'] if t['function'].get('name') == 'read']
+            outbound['tool_choice'] = 'required'
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:
@@ -164,7 +167,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 msg['tool_calls'] = calls
             if bool(calls) != (choice['finish_reason'] == 'tool_calls'):
                 raise ValueError('external-live-finish')
-            if force_read and (not calls or not any(
+            if force_read and (not calls or not all(
                     isinstance(call.get('function'), dict) and call['function'].get('name') == 'read'
                     for call in calls)):
                 raise ValueError('external-live-required-read')
