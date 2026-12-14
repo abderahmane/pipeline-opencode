@@ -17,12 +17,14 @@ from .v2_external_gateway import (
     ProbeQuota,
     Route,
     Transport,
+    bootstrap_route,
     catalog,
     request,
 )
 from .v2_real_provider import BufferedResponse
 
 NATIVE_OUTPUT = 1024
+GROQ_NATIVE_OUTPUT = 4096
 MAX_INPUT_BYTES = 65536
 
 
@@ -71,11 +73,16 @@ def canonical_canary_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                      send: Transport = request, synthetic_canary: bool = False,
-                     run_id: str | None = None, role: str | None = None) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
+                     run_id: str | None = None, role: str | None = None,
+                     require_initial_read: bool = False) -> Callable[[dict[str, Any], str, float], tuple[BufferedResponse, Callable[[], None]]]:
     if confirmed is not True:
         raise ValueError('external-live-confirmation-required')
     if synthetic_canary and route.gateway != 'freellmapi':
         raise ValueError('external-live-route')
+    if require_initial_read and (not synthetic_canary or not bootstrap_route(route)
+                                 or role not in ('orchestrator', 'auditor')):
+        raise ValueError('external-live-route')
+    output_limit = GROQ_NATIVE_OUTPUT if bootstrap_route(route) else NATIVE_OUTPUT
 
     def post(body: dict[str, Any], key: str, timeout: float) -> tuple[BufferedResponse, Callable[[], None]]:
         if body.get('model') != route.request_model or timeout <= 0:
@@ -89,9 +96,17 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
         streaming = outbound.pop('stream', False)
         outbound.pop('stream_options', None)
         outbound.pop('max_completion_tokens', None)
-        outbound.update(model=route.wire_model, stream=False, max_tokens=NATIVE_OUTPUT)
+        outbound.update(model=route.wire_model, stream=False, max_tokens=output_limit)
         if synthetic_canary:
             constrain_canary_tools(outbound)
+        # Title requests have no tools. On the first actual read-only turn,
+        # select only the read tool already advertised by the native client.
+        # A later turn may produce its verdict; never synthesize tool results.
+        force_read = (require_initial_read
+                      and any(t.get('function', {}).get('name') == 'read' for t in outbound.get('tools', []))
+                      and not any(m.get('role') == 'tool' for m in outbound.get('messages', [])))
+        if force_read:
+            outbound['tool_choice'] = {'type': 'function', 'function': {'name': 'read'}}
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:
@@ -124,7 +139,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 raise ValueError('external-live-usage')
             p, c, t = (usage.get(k) for k in ('prompt_tokens', 'completion_tokens', 'total_tokens'))
             if (type(p) is not int or type(c) is not int or type(t) is not int
-                    or min(p, c, t) < 0 or p + c != t or t > NATIVE_RESERVATION or c > NATIVE_OUTPUT
+                    or min(p, c, t) < 0 or p + c != t or t > NATIVE_RESERVATION or c > output_limit
                     or any(usage.get(k, 0) != 0 for k in ('cost', 'total_cost'))):
                 raise ValueError('external-live-usage')
             report['usage'] = {'total_tokens': t}
@@ -149,6 +164,10 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 msg['tool_calls'] = calls
             if bool(calls) != (choice['finish_reason'] == 'tool_calls'):
                 raise ValueError('external-live-finish')
+            if force_read and (not calls or not any(
+                    isinstance(call.get('function'), dict) and call['function'].get('name') == 'read'
+                    for call in calls)):
+                raise ValueError('external-live-required-read')
             common = {'id': data.get('id'), 'created': data.get('created'), 'model': route.request_model}
             if not isinstance(common['id'], str) or type(common['created']) is not int:
                 raise ValueError('external-live-response-id')

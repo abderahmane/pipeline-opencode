@@ -22,7 +22,7 @@ a genuine issue or production admission. It delivers the actual final sealed
    variables and its bootstrap-only `V2_GATEWAY_ENV_FILE` secret. Set repository
    Actions variable `V2_GITHUB_E2E_DAY` to `manual` for any-hour authorization
    or the intended current UTC date (YYYY-MM-DD) for a date-limited launch.
-   Optional `V2_GITHUB_E2E_BUDGET` is an integer 7–100 (default 50). It is the
+   Optional `V2_GITHUB_E2E_BUDGET` is an integer 7–1000 (default 50). It is the
    **maximum reserved attempts per entire campaign**, not a promise that seven
    sessions fit. Configure only after automatic qualification passes.
 4. Manually dispatch **quality-v2-maintenance** on `opencode-v2-freellmapi`.
@@ -38,7 +38,7 @@ a genuine issue or production admission. It delivers the actual final sealed
    binds the source tree/commit, repo/run/attempt, provider, budget and covered
    dates. First append creates the ref; further appends use non-force updates
    with the previous head as sole parent. A competing sibling loses. The sum
-   of all budgets for each day must be at most 100. No refunds, retries, force
+   of all budgets for each day must be at most 1000. Historical schema-2 entries with cap 100 remain charged and must satisfy the original cap before the one-way transition. No refunds, retries, force
    updates or deletion, even after zero calls, cancellation or partial two-day
    reservation. Old schema-1 day reservations remain fully burned. Protect
    these refs from outside updates/deletion and use an exclusive account.
@@ -64,8 +64,8 @@ a genuine issue or production admission. It delivers the actual final sealed
 ## Limits
 
 The two-hour coverage is not a launch deadline. A default 50-attempt allocation
-permits up to two campaigns on an otherwise unused UTC day; crossing midnight
-can consume half of the next day before any calls. If a job is queued unusually
+permits up to twenty campaigns on an otherwise unused UTC day; crossing midnight
+can consume 50 attempts of the next day before any calls. If a job is queued unusually
 long and its reserved coverage expires, it fails closed. A multi-day reservation
 can be partial on failure; all entries that were created remain burned.
 

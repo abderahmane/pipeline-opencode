@@ -187,7 +187,7 @@ _TRANSPORT_REASONS = frozenset("""
     real-provider-choice real-provider-legacy-call real-provider-call-type real-provider-deadline
     external-live-route external-live-request-size external-live-catalog external-live-deadline external-live-http
     external-live-fallback external-live-identity external-live-cache-or-route external-live-model external-live-usage
-    external-live-choice external-live-tool-shape external-live-finish external-live-response-id external-live-secret
+    external-live-choice external-live-tool-shape external-live-finish external-live-response-id external-live-secret external-live-required-read
     gateway-local-quota-exhausted gateway-key gateway-response-encoding gateway-response-bound gateway-duplicate-header
     gateway-secret-echo gateway-catalog gateway-ledger-status gateway-ledger-result gateway-ledger-attempt
     ambiguous-choice message-shape json-size json-duplicate-key json-nonfinite

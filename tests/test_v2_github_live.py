@@ -65,9 +65,10 @@ class FakeApi:
 
 def test_daily_budget_and_replay(context, monkeypatch):
     api = FakeApi()
+    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '500')
     receipt = live.reserve(api)
-    assert receipt['metadata']['cap'] == 100
-    assert receipt['metadata']['budget'] == 50
+    assert receipt['metadata']['cap'] == 1000
+    assert receipt['metadata']['budget'] == 500
     assert receipt['metadata']['day'] == '2026-12-12'
     with pytest.raises(ValueError, match='cap-or-replay'):
         live.reserve(api)
@@ -84,7 +85,7 @@ def test_daily_budget_and_replay(context, monkeypatch):
     assert len(api.commits) == 2
 
 
-@pytest.mark.parametrize('value', ['0', '6', '101', 'x'])
+@pytest.mark.parametrize('value', ['0', '6', '1001', 'x'])
 def test_invalid_budget_refused(context, monkeypatch, value):
     api = FakeApi()
     monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', value)
@@ -95,10 +96,10 @@ def test_invalid_budget_refused(context, monkeypatch, value):
 
 def test_configurable_budget(context, monkeypatch):
     api = FakeApi()
-    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '20')
+    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '200')
     for n in range(5):
         monkeypatch.setenv('GITHUB_RUN_ID', str(123 + n))
-        assert live.reserve(api)['metadata']['budget'] == 20
+        assert live.reserve(api)['metadata']['budget'] == 200
     monkeypatch.setenv('GITHUB_RUN_ID', '999')
     with pytest.raises(ValueError, match='cap-or-replay'):
         live.reserve(api)
@@ -240,6 +241,7 @@ def test_crossing_reserves_both_days_even_if_no_calls(context, monkeypatch):
     monkeypatch.setenv('GITHUB_RUN_ID', '124')
     monkeypatch.setenv('V2_GITHUB_E2E_DAY', 'manual')
     monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 13, 12, tzinfo=UTC))
+    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '950')
     live.reserve(api)
     monkeypatch.setenv('GITHUB_RUN_ID', '125')
     with pytest.raises(ValueError, match='cap-or-replay'):
@@ -249,7 +251,7 @@ def test_crossing_reserves_both_days_even_if_no_calls(context, monkeypatch):
 def test_partial_two_day_reservation_burns_first_without_permit(context, monkeypatch):
     api = FakeApi()
     monkeypatch.setenv('V2_GITHUB_E2E_DAY', 'manual')
-    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '100')
+    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '1000')
     monkeypatch.setattr(live, 'now', lambda: datetime(2026, 12, 13, 12, tzinfo=UTC))
     live.reserve(api)
     monkeypatch.setenv('GITHUB_RUN_ID', '124')
@@ -258,7 +260,7 @@ def test_partial_two_day_reservation_burns_first_without_permit(context, monkeyp
         live.reserve(api)
     day = '2026-12-12'
     rows = live._ledger(api, day)
-    assert len(rows) == 1 and rows[0][1]['budget'] == 100
+    assert len(rows) == 1 and rows[0][1]['budget'] == 1000
     with pytest.raises(ValueError):
         live.verify(api, rows[0][0], day)
     with pytest.raises(ValueError):
@@ -329,7 +331,7 @@ def test_receipt_tampering_refused(context):
     live.install_receipt(live.verify(api, receipt['sha'], receipt['metadata']['day']))
     live.begin()
     path = live._directory() / 'receipt.json'
-    path.write_text(path.read_text().replace('"cap":100', '"cap":101'))
+    path.write_text(path.read_text().replace('"cap":1000', '"cap":100'))
     with pytest.raises(ValueError):
         live.require()
 
@@ -349,3 +351,54 @@ def test_protected_dispatch_workflow_wiring():
     assert execute.index('scripts.v2_final_qualification') < execute.index('secrets.V2_GATEWAY_ENV_FILE')
     assert 'environment: v2-gateway-freellmapi' in execute
     assert 'V2_GATEWAY_API_KEY' not in execute and 'V2_GATEWAY_STATE_B64' not in execute
+
+
+def _legacy_append(api, day, run, previous=None, budget=50):
+    metadata = live._metadata(day, [day], budget)
+    metadata.update(cap=100, run_id=run)
+    entry = {'metadata': metadata, 'ledger_day': day, 'previous': previous}
+    row = api.call('POST', 'git/commits', 201, {'message': live._message(entry),
+                   'tree': metadata['tree'], 'parents': [previous or metadata['commit']]})
+    ref = live.REF_PREFIX + day
+    if previous is None:
+        api.call('POST', 'git/refs', 201, {'ref': ref, 'sha': row['sha']})
+    else:
+        api.call('PATCH', 'git/refs/' + ref.removeprefix('refs/'), 200,
+                 {'sha': row['sha'], 'force': False})
+    return row['sha']
+
+
+def test_mixed_cap_history_preserves_both_old_reservations(context, monkeypatch):
+    api = FakeApi()
+    day = '2026-12-12'
+    first = _legacy_append(api, day, '101')
+    second = _legacy_append(api, day, '102', first)
+    receipt = live.reserve(api)
+    assert receipt['metadata']['cap'] == 1000
+    assert receipt['metadata']['budget'] == 50
+    assert live.verify(api, receipt['sha'], day) == receipt
+    rows = live._ledger(api, day)
+    assert [key for key, _ in rows] == [receipt['sha'], second, first]
+    assert sum(row['budget'] for _, row in rows) == 150
+    monkeypatch.setenv('GITHUB_RUN_ID', '124')
+    monkeypatch.setenv('V2_GITHUB_E2E_BUDGET', '850')
+    live.reserve(api)
+    monkeypatch.setenv('GITHUB_RUN_ID', '125')
+    with pytest.raises(ValueError, match='cap-or-replay'):
+        live.reserve(api)
+
+
+@pytest.mark.parametrize('case', ['legacy-over-cap', 'legacy-after-new', 'legacy-budget-over-cap'])
+def test_invalid_mixed_history_refused(context, case):
+    api = FakeApi()
+    day = '2026-12-12'
+    if case == 'legacy-after-new':
+        previous = live.reserve(api)['sha']
+        _legacy_append(api, day, '101', previous)
+    elif case == 'legacy-over-cap':
+        previous = _legacy_append(api, day, '101', budget=60)
+        _legacy_append(api, day, '102', previous, budget=50)
+    else:
+        _legacy_append(api, day, '101', budget=101)
+    with pytest.raises(ValueError):
+        live._ledger(api, day)

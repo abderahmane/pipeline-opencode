@@ -72,7 +72,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py tests/test_v2_github_live.py
+          python -m pytest tests/test_v2_gateway.py tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py tests/test_v2_github_live.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py tests/test_v2_r102_diagnostics.py
           tests/test_v2_native_terminal_contract.py tests/test_v2_consolidation_blocks.py tests/test_v2_ecc_pipeline_check.py tests/test_v2_final_qualification.py

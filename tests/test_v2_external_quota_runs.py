@@ -52,16 +52,16 @@ def test_cross_run_cap_and_failed_attempts(tmp_path):
     q = quota(tmp_path)
     r = route('openai/gpt-oss-120b')
     q.start_native_run(OTHER, r, 'auditor')
-    for _ in range(97):
+    for _ in range(997):
         finish(q, q.reserve(r, native=True, run_id=OTHER, role='auditor'))
     with pytest.raises(ValueError, match='exhausted'):
         q.reserve(r, native=True, run_id=OTHER, role='auditor')
-    assert q.summary(r)['by_role'] == {'auditor': 97, 'developer': 3}
+    assert q.summary(r)['by_role'] == {'auditor': 997, 'developer': 3}
     assert q.summary(r)['unreported_attempts'] == 3
-    assert q.summary(r)['attempts'] == 100
-    assert q.seal_native_run(OTHER, r, 'auditor', 97)['attempts'] == 97
+    assert q.summary(r)['attempts'] == 1000
+    assert q.seal_native_run(OTHER, r, 'auditor', 997)['attempts'] == 997
     q2 = ProbeQuota(tmp_path / 'private', day=lambda: '2026-12-13')
-    assert q2.reserve(r, native=True).remaining == 99
+    assert q2.reserve(r, native=True).remaining == 999
 
 
 @pytest.mark.parametrize('role,model', [('auditor', 'openai/gpt-oss-20b'), ('developer', 'openai/gpt-oss-120b')])
@@ -179,7 +179,7 @@ def test_reconcile_rejects_untrusted_or_incomplete_evidence(tmp_path, change):
 def test_groq_native_limit_concurrent_and_other_limits_unchanged(tmp_path):
     q = quota(tmp_path)
     r = route()
-    for _ in range(95):
+    for _ in range(995):
         q.reserve(r, native=True)
 
     def reserve(_):
@@ -190,7 +190,7 @@ def test_groq_native_limit_concurrent_and_other_limits_unchanged(tmp_path):
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         assert sorted(pool.map(reserve, range(8))) == [-1, -1, -1, 0, 1, 2, 3, 4]
-    assert q.summary(r)['attempts'] == 100
+    assert q.summary(r)['attempts'] == 1000
     other = Route('freellmapi', 'fixture-developer', 'model', 'model', 3001)
     for _ in range(6):
         q.reserve(other, native=True)

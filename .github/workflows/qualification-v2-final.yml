@@ -50,6 +50,7 @@ on:
       - scripts/v2_r10_behavior.py
       - scripts/v2_r10_native_fixture.py
       - opencode_pipeline/v2_external_gateway.py
+      - opencode_pipeline/v2_external_live.py
       - opencode_pipeline/v2_gateway.py
       - opencode_pipeline/v2_gateway_run.py
       - opencode_pipeline/v2_direct_sessions.py
@@ -66,6 +67,8 @@ on:
       - tests/test_v2_external_cycle.py
       - tests/test_v2_external_ecc.py
       - tests/test_v2_external_gateway.py
+      - tests/test_v2_external_live.py
+      - tests/test_v2_gateway.py
       - tests/test_v2_r102_diagnostics.py
 permissions:
   contents: read
