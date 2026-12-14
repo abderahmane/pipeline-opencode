@@ -22,7 +22,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from opencode_pipeline.v2_docker import Docker, host_env
-from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Route, catalog, request
+from opencode_pipeline.v2_external_gateway import (
+    PORTS,
+    ProbeQuota,
+    Route,
+    catalog,
+    request,
+)
 from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
 from opencode_pipeline.v2_provider_preflight import run_probes
 from opencode_pipeline.v2_recovery import durable

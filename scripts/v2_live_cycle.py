@@ -26,7 +26,6 @@ from opencode_pipeline.v2_role_routes import select_role_route
 from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
 
-
 PREFLIGHT_STAGES = ('author', 'audit')
 PREFLIGHT_CALLS = sum(len(steps_for(stage_spec(stage).role)) for stage in PREFLIGHT_STAGES)
 
