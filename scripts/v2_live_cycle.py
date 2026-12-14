@@ -40,6 +40,16 @@ def sidecar_command(out: Path, stage: str, campaign_id: str, *, hosted: bool,
             *(['--native-ecc'] if native_ecc else []), *(['--provider-preflight'] if preflight else [])]
 
 
+def valid_preflight(row: Any, role: str, model: str) -> bool:
+    """Same preflight contract for fresh and resumed local campaigns."""
+    return not (not isinstance(row, dict) or row.get('schema') != 'v2-provider-preflight/1'
+                or row.get('status') != 'PASS_SYNTHETIC_WIRE' or row.get('route') != 'groq/' + model
+                or row.get('role') != role or row.get('synthetic') is not True
+                or row.get('production_ready') is not False or row.get('live_admission') is not False
+                or row.get('failed_step') is not None or row.get('client_calls') != len(steps_for(role))
+                or row.get('steps') != dict.fromkeys(steps_for(role), 'PASS'))
+
+
 def provider_preflights(out: Path, campaign_id: str, *, hosted: bool,
                         qualification: qualified.Qualification) -> dict[str, Any]:
     """Two distinct pinned routes before the first native session, no retries."""
@@ -58,12 +68,7 @@ def provider_preflights(out: Path, campaign_id: str, *, hosted: bool,
             if child.returncode != 0 or not path.is_file() or not 0 < path.stat().st_size <= 65536:
                 return result
             row = json.loads(path.read_bytes())
-            if (not isinstance(row, dict) or row.get('schema') != 'v2-provider-preflight/1'
-                    or row.get('status') != 'PASS_SYNTHETIC_WIRE' or row.get('route') != 'groq/' + spec.model
-                    or row.get('role') != spec.role or row.get('synthetic') is not True
-                    or row.get('production_ready') is not False or row.get('live_admission') is not False
-                    or row.get('failed_step') is not None or row.get('client_calls') != len(steps_for(spec.role))
-                    or row.get('steps') != dict.fromkeys(steps_for(spec.role), 'PASS')):
+            if not valid_preflight(row, spec.role, spec.model):
                 return result
             result['routes'][spec.role] = row['route']
             result['passed_calls'] += row['client_calls']
@@ -108,8 +113,6 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
     out.mkdir(mode=0o700)
     campaign_id = secrets.token_hex(12)
     campaign = Campaign(quota, campaign_id)
-    failed_stage: str | None = None
-    reason: str | None = None
     command_proofs: dict[str, Any] = {}
     preflight = provider_preflights(out, campaign_id, hosted=hosted, qualification=qualification) if native_ecc else None
     if preflight is not None and preflight['status'] != 'PASS_SYNTHETIC_WIRE':
@@ -119,7 +122,22 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
                       native_ecc_stage_commands={}, native_ecc_stage_commands_observed=False)
         durable(out / 'summary.json', json.dumps(report, sort_keys=True).encode())
         return report
-    for stage in STAGES:
+    return continue_stages(out, campaign, hosted=hosted, qualification=qualification,
+                           native_ecc=native_ecc, runtime_identity=current.identity,
+                           preflight=preflight, command_proofs=command_proofs)
+
+
+def continue_stages(out: Path, campaign: Campaign, *, hosted: bool,
+                    qualification: qualified.Qualification, native_ecc: bool,
+                    runtime_identity: dict[str, Any], preflight: dict[str, Any] | None,
+                    command_proofs: dict[str, Any], start_index: int = 0) -> dict[str, Any]:
+    """Fresh campaigns start at zero; only an explicit local recovery may skip."""
+    if start_index != 0 and (hosted or not 0 < start_index < len(STAGES)
+                             or set(campaign.summary()['stages']) != set(STAGES[:start_index])):
+        raise ValueError('live-cycle-resume-prefix')
+    failed_stage: str | None = None
+    reason: str | None = None
+    for stage in STAGES[start_index:]:
         failed_stage = stage
         # Child is trusted controller code, not an agent. The sidecar removes
         # credentials from its environment before launching Docker processes.
@@ -127,7 +145,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
         try:
             if hosted:
                 hosted_live.require()
-            result = subprocess.run(sidecar_command(out / stage, stage, campaign_id, hosted=hosted,
+            result = subprocess.run(sidecar_command(out / stage, stage, campaign.campaign, hosted=hosted,
                                      qualification=qualification, native_ecc=native_ecc), check=False, timeout=1800)
         except (OSError, ValueError, subprocess.SubprocessError):
             reason = 'stage-process-failed'
@@ -148,7 +166,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
                 break
         failed_stage = None
     report = campaign.summary()
-    report['qualified_runtime'] = current.identity
+    report['qualified_runtime'] = runtime_identity
     if native_ecc:
         report['provider_preflight'] = preflight
         report['native_ecc_stage_commands'] = command_proofs

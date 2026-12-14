@@ -149,9 +149,10 @@ def test_diagnostic_never_replaces_full_live_gates():
     assert '${{ secrets.' not in diagnostic and 'contents: write' not in diagnostic
     assert '-m scripts.v2_github_live' not in diagnostic
     reserve, execute = live.split('  gateway-live-e2e:', 1)
-    assert reserve.count("inputs.qualification_mode == 'full'") == 2
+    assert reserve.count("inputs.qualification_mode == 'full'") == 3
     gates = 'needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]'
-    assert reserve.count(gates) == 2
+    assert reserve.count(gates) == 1
+    assert gates.removesuffix(']') + ', final-offline]' in reserve
     assert 'needs: gateway-live-reserve' in execute
     assert 'scripts.v2_final_qualification' in execute
     assert before.count('needs: [static-quality, gateway-regression]') == 4

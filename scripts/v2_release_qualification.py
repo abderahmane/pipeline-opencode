@@ -44,6 +44,28 @@ def read_proof(path: Path, expected: object) -> dict[str, Any]:
     return row
 
 
+def verify_stage(out: Path, cid: str, stage: str, receipt: dict[str, Any],
+                 runtime_identity: dict[str, Any]) -> None:
+    """Reconcile one sealed stage before reuse or final verification."""
+    rid = receipt.get('run_id')
+    if not isinstance(rid, str) or not re.fullmatch('[a-f0-9]{24}', rid):
+        raise ValueError('release-run-id')
+    row = read_proof(out / stage / rid / 'evidence.json', receipt['evidence_sha256'])
+    spec = stage_spec(stage)
+    session = row.get('native_session')
+    if (row.get('status') != 'SYNTHETIC_NATIVE_PASS' or row.get('cycle_id') != cid
+            or row.get('cycle_stage') != stage or row.get('transport_mode') != 'LIVE_SYNTHETIC'
+            or row.get('pilot_only') is not True or row.get('production_ready') is not False
+            or row.get('live_admission') is not False or row.get('published') is not False
+            or row.get('route') != 'groq/' + spec.model
+            or row.get('qualified_runtime') != runtime_identity
+            or row.get('export_sha256') != receipt['export_sha256']
+            or not isinstance(session, dict) or session.get('status') != 'PASS'
+            or session.get('independent_reader') is not True or session.get('sessions') != 1
+            or session.get('model_result_sha256') != receipt['model_result_sha256']):
+        raise ValueError('release-stage-evidence')
+
+
 def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[str, Any]) -> dict[str, Any]:
     """Reconcile trusted local receipts and evidence bytes, not a copied JSON alone."""
     cid = report.get('campaign')
@@ -63,23 +85,7 @@ def verify_campaign(out: Path, report: dict[str, Any], runtime_identity: dict[st
     calls = 0
     for stage in STAGES:
         receipt = sealed['stages'][stage]
-        rid = receipt.get('run_id')
-        if not isinstance(rid, str) or not re.fullmatch('[a-f0-9]{24}', rid):
-            raise ValueError('release-run-id')
-        row = read_proof(out / stage / rid / 'evidence.json', receipt['evidence_sha256'])
-        spec = stage_spec(stage)
-        session = row.get('native_session')
-        if (row.get('status') != 'SYNTHETIC_NATIVE_PASS' or row.get('cycle_id') != cid
-                or row.get('cycle_stage') != stage or row.get('transport_mode') != 'LIVE_SYNTHETIC'
-                or row.get('pilot_only') is not True or row.get('production_ready') is not False
-                or row.get('live_admission') is not False or row.get('published') is not False
-                or row.get('route') != 'groq/' + spec.model
-                or row.get('qualified_runtime') != runtime_identity
-                or row.get('export_sha256') != receipt['export_sha256']
-                or not isinstance(session, dict) or session.get('status') != 'PASS'
-                or session.get('independent_reader') is not True or session.get('sessions') != 1
-                or session.get('model_result_sha256') != receipt['model_result_sha256']):
-            raise ValueError('release-stage-evidence')
+        verify_stage(out, cid, stage, receipt, runtime_identity)
         if command_for(stage) is not None:
             commands[stage] = stage_evidence(out, stage, receipt)
         calls += receipt['calls']

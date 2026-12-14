@@ -145,6 +145,10 @@ class Campaign:
                        'status TEXT NOT NULL, input_sha256 TEXT NOT NULL, export BLOB, export_sha256 TEXT, '
                        'evidence_sha256 TEXT, model_result_sha256 TEXT, '
                        'PRIMARY KEY(campaign,ordinal), UNIQUE(campaign,stage))')
+            db.execute('CREATE TABLE IF NOT EXISTS live_cycle_abandoned (campaign TEXT NOT NULL, '
+                       'stage TEXT NOT NULL, ordinal INTEGER NOT NULL, day TEXT NOT NULL, '
+                       'rid TEXT UNIQUE NOT NULL, input_sha256 TEXT NOT NULL, http INTEGER NOT NULL, '
+                       'calls INTEGER NOT NULL, PRIMARY KEY(campaign,stage))')
 
     def _rows(self, db: sqlite3.Connection) -> list[tuple[Any, ...]]:
         return db.execute('SELECT stage,ordinal,day,rid,status,input_sha256,export,export_sha256,'
@@ -199,6 +203,10 @@ class Campaign:
                 raise ValueError('live-cycle-order-or-replay')
             raw = rows[-1][6] if rows else fresh
             digest = verify_archive(raw, spec.before)
+            abandoned = db.execute('SELECT day,input_sha256 FROM live_cycle_abandoned '
+                                   'WHERE campaign=? AND stage=?', (self.campaign, stage)).fetchone()
+            if abandoned is not None and abandoned != (self.quota.day(), digest):
+                raise ValueError('live-cycle-recovery-input-changed')
             try:
                 db.execute('INSERT INTO live_cycle_stages VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)',
                            (self.campaign, stage, len(rows), self.quota.day(), rid, 'CLAIMED', digest))
@@ -231,6 +239,56 @@ class Campaign:
             return {'status': 'VERIFIED', 'stage': stage, 'role': spec.role, 'run_id': rid,
                     'input_sha256': rows[-1][5], 'export_sha256': digest, 'calls': count,
                     'evidence_sha256': evidence_sha256, 'model_result_sha256': verdict, **observed}
+
+    def abandon_transient(self, stage: str, rid: str, *, http: int, calls: int) -> dict[str, Any]:
+        """Retire one failed claim, never a verified stage or a quota charge.
+
+        Trusted host primitive. The caller must first reconcile the stopped
+        process and its private evidence. No inference or retry is performed.
+        A second abandonment of the same stage requires a new campaign.
+        """
+        if type(http) is not int or http not in (429, 502, 503, 504) or type(calls) is not int or calls < 1:
+            raise ValueError('live-cycle-recovery-transient')
+        spec = stage_spec(stage)
+        route = Route('freellmapi', 'groq', spec.model, spec.model, PORTS['freellmapi'], True)
+        check_route(stage, rid, route)
+        with closing(sqlite3.connect(self.quota.path, timeout=5)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = self._rows(db)
+            self._verify(db, rows)
+            day = self.quota.day()
+            if not rows or rows[-1][:5] != (stage, STAGES.index(stage), day, rid, 'CLAIMED'):
+                raise ValueError('live-cycle-recovery-claim')
+            binding = (day, route.gateway, route.provider, route.model, route.request_model,
+                       route.port, 1, spec.role, 'OPEN')
+            native = db.execute('SELECT day,gateway,provider,model,request_model,port,dispatch,role,status '
+                                'FROM native_runs WHERE id=?', (rid,)).fetchone()
+            if native != binding:
+                raise ValueError('live-cycle-recovery-native-run')
+            attempts = db.execute('SELECT day,gateway,provider,model,request_model,role,status,http,tokens '
+                                  'FROM attempts WHERE run_id=?', (rid,)).fetchall()
+            if (len(attempts) != calls or calls > native_call_limit(route)
+                    or any(row[:6] != (*binding[:5], spec.role) for row in attempts)
+                    or sum(row[6:] == ('REFUSED', http, None) for row in attempts) != 1
+                    or any(row[6:] != ('REFUSED', http, None) and
+                           (row[6:8] != ('SYNTHETIC_PASS', 200) or type(row[8]) is not int
+                            or not 0 <= row[8] <= NATIVE_RESERVATION) for row in attempts)):
+                raise ValueError('live-cycle-recovery-attempts')
+            if db.execute("SELECT 1 FROM attempts WHERE provider='groq' AND status='PENDING'").fetchone():
+                raise ValueError('live-cycle-recovery-pending')
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='groq_pacing'").fetchone()
+                    and db.execute('SELECT 1 FROM groq_pacing WHERE finished IS NULL').fetchone()):
+                raise ValueError('live-cycle-recovery-pacing-active')
+            try:
+                db.execute('INSERT INTO live_cycle_abandoned VALUES (?,?,?,?,?,?,?,?)',
+                           (self.campaign, stage, STAGES.index(stage), day, rid, rows[-1][5], http, calls))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('live-cycle-recovery-already-abandoned') from exc
+            db.execute('UPDATE native_runs SET status=? WHERE id=?', ('ABANDONED', rid))
+            db.execute('DELETE FROM live_cycle_stages WHERE campaign=? AND rid=? AND status=?',
+                       (self.campaign, rid, 'CLAIMED'))
+            return {'status': 'ABANDONED', 'stage': stage, 'run_id': rid, 'http': http,
+                    'calls': calls, 'input_sha256': rows[-1][5]}
 
     def final_export(self) -> bytes:
         """Return the sealed final archive, never an intermediate or failed one."""

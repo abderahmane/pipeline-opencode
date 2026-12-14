@@ -3,7 +3,7 @@
 name: quality-v2-maintenance
 on:
   push:
-    branches: [opencode-v2-maintenance, opencode-v2-freellmapi, opencode-v2-qualification-r1271f, opencode-v2-diagnostic, main]
+    branches: [opencode-v2-maintenance, opencode-v2-qualification-r1271f, opencode-v2-diagnostic, main]
   workflow_dispatch:
     inputs:
       qualification_mode:
@@ -86,7 +86,7 @@ jobs:
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Targeted gateway regression (no secrets, no inference)
         run: >-
-          python -m pytest tests/test_v2_gateway.py tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py tests/test_v2_github_live.py
+          python -m pytest tests/test_v2_gateway.py tests/test_v2_external_gateway.py tests/test_v2_external_live.py tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py tests/test_v2_live_recovery_r13.py tests/test_v2_live_resume_r13.py tests/test_v2_r13_single_qualification.py tests/test_v2_r13_issue_gateway.py tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py tests/test_v2_github_live.py
           tests/test_v2_direct_provider.py tests/test_v2_native_provider.py tests/test_v2_actions.py
           tests/test_v2_gateway.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py tests/test_v2_r102_diagnostics.py
           tests/test_v2_native_terminal_contract.py tests/test_v2_consolidation_blocks.py tests/test_v2_ecc_pipeline_check.py tests/test_v2_final_qualification.py
@@ -277,6 +277,7 @@ jobs:
               tests/test_v2_freellmapi_bootstrap.py tests/test_v2_external_roles.py tests/test_v2_role_routes.py \
               tests/test_v2_external_delegation.py tests/test_v2_external_ecc.py tests/test_v2_external_cycle.py \
               tests/test_v2_external_quota_runs.py tests/test_v2_external_handoff.py tests/test_v2_live_cycle.py \
+              tests/test_v2_live_recovery_r13.py tests/test_v2_live_resume_r13.py tests/test_v2_r13_single_qualification.py tests/test_v2_r13_issue_gateway.py \
               tests/test_v2_live_ecc.py tests/test_v2_release_qualification.py tests/test_v2_qualified_runtime.py \
               tests/test_v2_github_live.py tests/test_v2_direct_provider.py tests/test_v2_native_provider.py \
               tests/test_v2_actions.py tests/test_v2_actions_prepare.py tests/test_v2_r102.py \
@@ -354,15 +355,24 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # FreeLLMAPI release: one manual dispatch runs the existing full offline
+  # qualification as well as maintenance. Other branches retain their gates.
+  final-offline:
+    if: >-
+      github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
+      && inputs.qualification_mode == 'full'
+    needs: [static-quality, gateway-regression]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/qualification-v2-final.yml
+
   # Append-only daily quota reservations. No provider secret here.
   gateway-live-reserve:
     if: >-
       github.ref_name == 'opencode-v2-freellmapi' && github.event_name == 'workflow_dispatch'
       && inputs.qualification_mode == 'full'
-      && vars.V2_GITHUB_E2E_DAY != ''
-      && ((inputs.live_gateway == 'freellmapi' && inputs.confirm_free_only == true)
-      || ((inputs.live_gateway == 'none' || inputs.live_gateway == '') && inputs.confirm_free_only != true))
-    needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
+      && inputs.live_gateway == 'freellmapi'
+    needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture, final-offline]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -380,6 +390,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Require explicit free-only authorization and quota configuration
+        env:
+          CONFIRM_FREE_ONLY: ${{ inputs.confirm_free_only }}
+          E2E_DAY: ${{ vars.V2_GITHUB_E2E_DAY }}
+        run: |
+          test "$CONFIRM_FREE_ONLY" = true
+          test -n "$E2E_DAY"
       - name: Reserve campaign budget on covered UTC days
         id: reserve
         env:

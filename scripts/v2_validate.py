@@ -34,17 +34,51 @@ ROOT = Path(__file__).resolve().parents[1]
 GATES = ('G0', 'G1', 'G2', 'G3', 'G4')
 
 
+# Immutable historical manifest and the single explicitly approved R13 IPC fix.
+# Never regenerate these values from the current checkout during validation.
+V1_MANIFEST_SHA256 = '0ba9aace07f1633668bd7c7447b423e09be60c59911ee90018f8cbf14f732c48'
+V1_IPC_PATH = 'opencode_pipeline/parallel_slots.py'
+V1_IPC_HISTORICAL = 'c2e13efca08927af81519b970fce639148d142d304a676e721316c0c18c2f385'
+V1_IPC_APPROVED = '98cc2276a81d5ca2acb04993e62906e79a6395759e40fcc86f6e2407848bb03f'
+
+
+def v1_baseline_status() -> dict[str, Any]:
+    """Check every historical path; accept only the exact approved shared fix."""
+    manifest = ROOT / 'docs/v2/r9-v1-baseline.json'
+    try:
+        if sha(manifest) != V1_MANIFEST_SHA256:
+            return {'status': 'FAIL', 'reason': 'historical-manifest-mismatch'}
+        row = json.loads(manifest.read_text())
+        exceptions = []
+        for path, historical in row['files'].items():
+            actual = sha(ROOT / path)
+            if actual == historical:
+                continue
+            if (path == V1_IPC_PATH and historical == V1_IPC_HISTORICAL
+                    and actual == V1_IPC_APPROVED):
+                exceptions.append({'path': path, 'historical_sha256': historical,
+                                   'approved_sha256': actual})
+            else:
+                return {'status': 'FAIL', 'reason': 'protected-file-mismatch', 'path': path}
+        return {'status': 'PASS', 'checked': len(row['files']), 'approved_exceptions': exceptions}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'status': 'FAIL', 'reason': 'invalid-or-missing-historical-source'}
+
+
 def v1_unchanged() -> bool:
-    row = json.loads((ROOT / 'docs/v2/r9-v1-baseline.json').read_text())
-    return all(sha(ROOT / p) == h for p, h in row['files'].items())
+    """Strict historical byte identity, including the shared IPC file."""
+    report = v1_baseline_status()
+    return report['status'] == 'PASS' and not report['approved_exceptions']
 
 
 def source_gate(out: Path) -> dict[str, Any]:
-    if any(p.name.startswith('-') for p in ROOT.iterdir()) or not v1_unchanged() or not verify_callpaths():
-        return {'status': 'FAIL', 'reason': 'source-or-v1-baseline'}
+    baseline = v1_baseline_status()
+    if any(p.name.startswith('-') for p in ROOT.iterdir()) or baseline['status'] != 'PASS' or not verify_callpaths():
+        return {'status': 'FAIL', 'reason': 'source-or-v1-baseline', 'v1_baseline': baseline}
     result = quality(out / 'quality')
     return {'status': 'PASS' if result['status'] == 'PASS' else 'FAIL', 'quality': result,
-            'source_sha256': content_manifest(ROOT), 'v1_unchanged': True, 'kind': 'REAL'}
+            'source_sha256': content_manifest(ROOT), 'v1_unchanged': not baseline['approved_exceptions'],
+            'v1_baseline': baseline, 'kind': 'REAL'}
 
 
 def smoke(docker: Docker, role: str, image: str, binary_sha: str, seccomp: Path) -> dict[str, Any]:

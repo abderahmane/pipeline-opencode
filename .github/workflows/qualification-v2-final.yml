@@ -2,8 +2,9 @@
 name: qualification-v2-final
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: [opecode-v2, opencode-v2-freellmapi, opencode-v2-qualification-r1271f]
+    branches: [opecode-v2, opencode-v2-qualification-r1271f]
     paths:
       - .github/workflows/qualification-v2-final.yml
       - scripts/v2_release_qualification.py
