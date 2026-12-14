@@ -281,6 +281,45 @@ class Reply:
     status: int
     headers: Mapping[str, str]
     raw: bytes
+    error_class: str | None = None
+
+
+_ERROR_CODES = ('tool_use_failed', 'invalid_request_error', 'invalid_value',
+                'unsupported_value', 'context_length_exceeded', 'model_not_found')
+_ERROR_PARAMS = ('tool_choice', 'tools', 'messages', 'max_tokens', 'max_completion_tokens',
+                 'reasoning_effort', 'reasoning_format', 'model', 'temperature', 'response_format')
+PUBLIC_ERROR_CLASSES = frozenset((*_ERROR_CODES, *('invalid-' + p for p in _ERROR_PARAMS), 'unknown'))
+
+
+def _bad_request_class(response: http.client.HTTPResponse, deadline: float) -> str:
+    # Read at most 16 KiB of a synthetic error, in memory only. Never copy
+    # messages, failed generations, raw codes or other upstream text out.
+    try:
+        if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
+            return 'unknown'
+        raw = bytearray()
+        while time.monotonic() < deadline:
+            chunk = response.read1(min(8192, 16385 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if len(raw) > 16384:
+                return 'unknown'
+        else:
+            return 'unknown'
+        data = parse_json(bytes(raw))
+        error = data.get('error') if isinstance(data, dict) else None
+        if isinstance(error, dict):
+            code, param = error.get('code'), error.get('param')
+            if code == 'tool_use_failed':
+                return 'tool_use_failed'
+            if isinstance(param, str) and param in _ERROR_PARAMS:
+                return 'invalid-' + param
+            if isinstance(code, str) and code in _ERROR_CODES:
+                return code
+    except (ValueError, RecursionError, OSError, http.client.HTTPException):
+        pass
+    return 'unknown'
 
 
 def request(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
@@ -296,8 +335,12 @@ def request(route: Route, key: str, body: dict[str, Any] | None) -> Reply:
                            body=None if body is None else json.dumps(body), headers=headers)
         with connection.getresponse() as response:
             if response.status != 200:
-                # Never emit or store upstream error bodies.
-                return Reply(response.status, {}, b'')
+                # Only the fixed public synthetic Groq routes may inspect an
+                # error classification; no error body ever leaves transport.
+                error_class = (_bad_request_class(response, deadline)
+                               if response.status == 400 and body is not None and bootstrap_route(route)
+                               else None)
+                return Reply(response.status, {}, b'', error_class)
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
                 raise ValueError('gateway-response-encoding')
             raw = bytearray()

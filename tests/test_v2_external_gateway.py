@@ -185,3 +185,29 @@ def test_transport_is_loopback_no_redirect(route, monkeypatch):
     assert connection.request.call_count == 1
     assert connection.request.call_args.args == ('POST', '/v1/chat/completions')
     connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize('payload,expected', [
+    (b'{"error":{"code":"tool_use_failed","message":"secret detail","failed_generation":"secret"}}', 'tool_use_failed'),
+    (b'{"error":{"code":"invalid_request_error","param":"tool_choice","message":"secret"}}', 'invalid-tool_choice'),
+    (b'{"error":{"code":"secret-unknown","message":"secret"}}', 'unknown'),
+    (b'not-json-secret', 'unknown'),
+    (b'{"error":{"param":[],"code":{}}}', 'unknown'),
+    (b'x' * 16385, 'unknown'),
+])
+def test_groq_bad_request_only_exposes_bounded_class(monkeypatch, payload, expected):
+    from contextlib import nullcontext
+
+    route = gateway.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    incoming = Mock(status=400)
+    incoming.getheader.return_value = 'identity'
+    incoming.read1.side_effect = [payload, b'']
+    connection = Mock()
+    connection.getresponse.return_value = nullcontext(incoming)
+    monkeypatch.setattr(gateway.http.client, 'HTTPConnection', Mock(return_value=connection))
+    result = gateway.request(route, 'private-key', route.body(tools=True))
+    assert result.status == 400 and result.raw == b'' and result.headers == {}
+    assert result.error_class == expected
+    assert 'secret' not in repr(result)
+    assert connection.request.call_count == 1
+    connection.close.assert_called_once()

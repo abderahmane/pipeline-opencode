@@ -32,6 +32,7 @@ from opencode_pipeline.v2_ecc_hooks import reconcile
 from opencode_pipeline.v2_external_gateway import (
     GATEWAYS,
     PORTS,
+    PUBLIC_ERROR_CLASSES,
     ProbeQuota,
     Reply,
     Route,
@@ -343,6 +344,17 @@ def observe_transport(send: Transport, events: list[dict[str, Any]]) -> Transpor
             raise
         if type(reply.status) is int and 100 <= reply.status <= 599:
             event['http_status'] = reply.status
+        if body is not None and reply.status == 400 and reply.error_class in PUBLIC_ERROR_CLASSES:
+            choice = body.get('tool_choice')
+            choice_kind = ('named' if isinstance(choice, dict) else choice
+                           if choice in ('auto', 'none', 'required') else 'other' if choice is not None else 'absent')
+            tools = body.get('tools')
+            shape: dict[str, Any] = {'tool_choice': choice_kind, 'tool_count': min(len(tools), 1000) if isinstance(tools, list) else 0}
+            tokens = body.get('max_tokens')
+            if type(tokens) is int and 0 <= tokens <= 32768:
+                shape['max_tokens'] = tokens
+            event['error_class'] = reply.error_class
+            event['request_shape'] = shape
         if body is not None and reply.status == 200:
             event['route_matches'] = reply.headers.get('x-routed-via') == route.identity
             event['fallback_reported'] = (reply.headers.get('x-fallback-attempts') not in (None, '0')
