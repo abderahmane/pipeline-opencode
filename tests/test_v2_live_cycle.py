@@ -324,3 +324,12 @@ def test_native_cycle_never_starts_if_provider_gate_blocks(tmp_path, monkeypatch
     assert report['status'] == 'BLOCKED' and report['failed_stage'] == 'provider-preflight'
     assert report['stages'] == {}
     child.assert_not_called()
+
+
+@pytest.mark.parametrize('stage', ['author', 'implement', 'refactor', 'correct'])
+def test_developer_stage_explicit_single_file_sequence(stage):
+    prompt = stage_spec(stage).prompt
+    assert 'First call read on /work/canary.txt' in prompt
+    assert 'Then call edit on /work/canary.txt' in prompt
+    assert 'do not create or edit another file' in prompt
+    assert 'After a successful edit, finish' in prompt
