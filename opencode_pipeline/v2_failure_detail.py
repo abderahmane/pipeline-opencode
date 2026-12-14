@@ -298,7 +298,8 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
             clean['error_categories'] = sorted({v for v in command['error_categories']
                                                 if isinstance(v, str) and v in _AGENT_MARKERS})
         settlement = _bool_checks(command.get('settlement_checks'),
-                                  ('active_empty', 'terminal', 'notification', 'final_response'))
+                                  ('active_empty', 'terminal', 'notification', 'final_response',
+                                   'marker_match', 'ledger_match', 'post_notification'))
         if settlement:
             clean['settlement_checks'] = settlement
         if clean:

@@ -264,7 +264,8 @@ def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch, settle
         with pytest.raises(AgentExit, match='ecc-native-command-settlement') as error:
             sessions.agent_snapshot(volume, 'image', 'network', cfg, ecc.PROMPT, 'token', 10, (),
                                     agent=AGENT, model=MODEL, native_command='tdd',
-                                    external_command_fixture=True, fixture_parent_marker=marker)
+                                    external_command_fixture=True, fixture_parent_marker=marker,
+                                    fixture_ledger=lambda: _fixture_ledger(rows))
         detail = failure_detail(error.value)
         assert detail['exit_code'] == 73
         assert detail['command']['settlement_checks']['terminal'] is False
@@ -272,7 +273,8 @@ def test_host_waits_for_final_fixture_before_taking_snapshot(monkeypatch, settle
         return
     rc, output, snapshot = sessions.agent_snapshot(volume, 'image', 'network', cfg, ecc.PROMPT, 'token', 10, (),
                                                   agent=AGENT, model=MODEL, native_command='tdd',
-                                                  external_command_fixture=True, fixture_parent_marker=marker)
+                                                  external_command_fixture=True, fixture_parent_marker=marker,
+                                                  fixture_ledger=lambda: _fixture_ledger(rows))
     assert rc == 0 and snapshot == b'snapshot'
     assert json.loads(output)['part']['text'] == marker
     assert decisions == ['retry', 'accept'] and captured == ['snapshot', 'snapshot']
@@ -315,3 +317,52 @@ def test_settlement_diagnostic_retains_only_bounded_predicates():
     assert safe['exit_code'] == 73
     assert safe['command']['settlement_checks']['final_response'] is False
     assert 'untrusted' not in str(safe) and 'secret-text' not in str(safe)
+
+
+def _fixture_ledger(rows):
+    from opencode_pipeline.v2_ledger import digest
+
+    ledger = []
+    for index, row in enumerate(reversed(rows)):
+        if row['type'] != 'assistant':
+            continue
+        text = ''.join(part['text'] for part in row['content'] if part['type'] == 'text')
+        tools = [{'id': part['id'], 'name': part['name'], 'arguments_sha256': digest(part['state']['input'])}
+                 for part in row['content'] if part['type'] == 'tool']
+        rid = str(index)
+        ledger.extend([{'id': rid, 'event': 'request', 'alias': 'orchestrator', 'has_tools': True},
+                       {'id': rid, 'event': 'result', 'status': 'ok', 'text_sha256': digest(text), 'tools': tools}])
+    return ledger
+
+
+@pytest.mark.parametrize('variant', ['complete', 'canonical', 'unrecorded-text', 'missing-result', 'extra-response',
+                                     'pre-notification', 'wrong-tool', 'wrong-identity', 'active', 'unfinished'])
+def test_fixture_settlement_with_trusted_ledger(variant):
+    from opencode_pipeline.v2_command_api import fixture_command_observation
+    from scripts.v2_wire_probe import MARKER
+
+    marker = 'V2_PARENT_RESULT_' + 'a' * 24
+    rows = _genuine_rows()
+    rows[1]['content'][0]['text'] = marker if variant == 'canonical' else MARKER
+    rows[5]['content'] = [{'type': 'tool', 'id': 'call-fixed', 'name': 'subagent',
+                           'state': {'input': {'agent': 'pipeline-developer'}}}]
+    ledger = _fixture_ledger(rows)
+    if variant == 'unrecorded-text':
+        rows[1]['content'][0]['text'] = 'not a witnessed response'
+    elif variant == 'missing-result':
+        ledger.pop()
+    elif variant == 'extra-response':
+        ledger.extend([dict(ledger[0], id='extra'), dict(ledger[1], id='extra')])
+    elif variant == 'pre-notification':
+        rows[1], rows[2] = rows[2], rows[1]
+    elif variant == 'wrong-tool':
+        rows[5]['content'][0]['state']['input']['agent'] = 'other-agent'
+    elif variant == 'wrong-identity':
+        rows[4]['agent'] = 'other-agent'
+    elif variant == 'unfinished':
+        rows[1]['finish'] = 'tool-calls'
+    active = b'{"data":{"ses_child":{"type":"busy"}}}' if variant == 'active' else b'{"data":{}}'
+    ready, detail = fixture_command_observation(json.dumps({'data': rows}).encode(), active, marker,
+                                                ledger=ledger)
+    assert ready is (variant in ('complete', 'canonical'))
+    assert 'call-fixed' not in str(detail) and marker not in str(detail)

@@ -14,6 +14,7 @@ import subprocess
 import tarfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, TypedDict
@@ -210,7 +211,7 @@ class _NativeCreate(TypedDict, total=False):
 
 
 def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, prompt: str, token: str,
-                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False, external_cycle_stage: str | None = None, fixture_parent_marker: str | None = None) -> tuple[int, bytes, bytes]:
+                   timeout: int, forbidden: tuple[bytes, ...], *, agent: str = 'pipeline-edit', model: str = 'pipeline-budget/developer', role: str = 'developer', ecc_observation: dict[str, Any] | None = None, native_calls: int | None = None, native_evidence: dict[str, Any] | None = None, parallel_slot: int | None = None, ecc_profile: str | None = None, ecc_disabled_hooks: str = "", native_command: str | None = None, external_readonly: bool = False, external_command_fixture: bool = False, external_cycle_stage: str | None = None, fixture_parent_marker: str | None = None, fixture_ledger: Callable[[], list[dict[str, Any]]] | None = None) -> tuple[int, bytes, bytes]:
     native = native_calls is not None
     from .v2_ecc_commands import names, roles
     permitted = (agent == 'pipeline-edit' and role == 'developer') or (role == 'auditor' and agent in roles())
@@ -223,9 +224,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                 or agent != 'pipeline-orchestrator' or model != 'pipeline-budget/orchestrator'):
             raise ValueError('external-ecc-command-profile')
         validate_profile(json.loads(cfg), native_command, prompt, role)
-        if fixture_parent_marker is None or not re.fullmatch(r'V2_PARENT_RESULT_[a-f0-9]{24}', fixture_parent_marker):
+        if (fixture_parent_marker is None or not re.fullmatch(r'V2_PARENT_RESULT_[a-f0-9]{24}', fixture_parent_marker)
+                or fixture_ledger is None):
             raise ValueError('external-ecc-command-profile')
-    elif fixture_parent_marker is not None:
+    elif fixture_parent_marker is not None or fixture_ledger is not None:
         raise ValueError('external-ecc-command-profile')
     external_live_command = external_cycle_stage is not None and native_command is not None
     base_cfg = cfg
@@ -356,7 +358,8 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                             active = docker.command('exec', name, 'cat', sample+'.active', limit=65536, timeout=10)
                             if any(v and (v in raw or v in active) for v in forbidden):
                                 raise ValueError('reader-output-limit-or-token')
-                            ready, settlement_diagnostic = fixture_command_observation(raw, active, fixture_parent_marker)
+                            ready, settlement_diagnostic = fixture_command_observation(
+                                raw, active, fixture_parent_marker, ledger=fixture_ledger() if fixture_ledger is not None else None)
                             docker.command('exec', name, 'touch', sample+('.accept' if ready else '.retry'), timeout=5)
                             sample_index = MAX_FIXTURE_SAMPLES + 1 if ready else sample_index + 1
                 time.sleep(.25)

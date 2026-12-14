@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import secrets
 import shlex
+from collections import Counter
 from typing import Any
 
 from .v2_failure_detail import CommandOutcomeError, agent_output_diagnostic
+from .v2_ledger import digest
 from .v2_session_audit import active_empty, terminal_succeeded
 
 RESULT = '/tmp/r1221-command-messages.json'
@@ -18,9 +20,62 @@ SAMPLE = '/tmp/r1221-command-sample'
 MAX_FIXTURE_SAMPLES = 60
 
 
-def fixture_command_observation(raw: bytes, active: bytes, expected: str) -> tuple[bool, dict[str, Any]]:
+def _root_ledger_matches(rows: list[dict[str, Any]], ledger: list[dict[str, Any]]) -> bool:
+    """Match root text and tools with completed host attempts.
+
+    Title requests are excluded only by the existing exact title protocol
+    fingerprint; the independent reader must still attribute the title and
+    reconcile every child/root event before any qualification can pass.
+    """
+    observed: Counter[str] = Counter()
+    observed_tools: Counter[tuple[str, str, str]] = Counter()
+    for row in rows:
+        if row.get('type') != 'assistant':
+            continue
+        if (row.get('agent') != 'pipeline-orchestrator'
+                or row['model']['providerID'] != 'pipeline-budget'
+                or row['model']['id'] != 'orchestrator'):
+            return False
+        parts = row['content']
+        text = ''.join(part['text'] for part in parts if part['type'] == 'text')
+        observed[digest(text)] += 1
+        for part in parts:
+            if part['type'] == 'tool':
+                observed_tools[(part['id'], part['name'], digest(part['state']['input']))] += 1
+    requests: dict[str, dict[str, Any]] = {}
+    completed: set[str] = set()
+    witnessed: Counter[str] = Counter()
+    witnessed_tools: Counter[tuple[str, str, str]] = Counter()
+    for event in ledger:
+        rid = event['id']
+        if event['event'] == 'request':
+            if rid in requests:
+                return False
+            requests[rid] = event
+            continue
+        if (event['event'] != 'result' or rid not in requests or rid in completed
+                or event.get('status') != 'ok'):
+            return False
+        completed.add(rid)
+        request = requests[rid]
+        if request['alias'] != 'orchestrator':
+            continue
+        tools = event['tools']
+        if request.get('has_tools') is False and request.get('title_prompt_sha256') and not tools:
+            continue
+        witnessed[event['text_sha256']] += 1
+        for tool in tools:
+            witnessed_tools[(tool['id'], tool['name'], tool['arguments_sha256'])] += 1
+    return (bool(observed) and set(requests) == completed and observed == witnessed
+            and observed_tools == witnessed_tools and all(n == 1 for n in observed_tools.values()))
+
+
+def fixture_command_observation(raw: bytes, active: bytes, expected: str, *,
+                                ledger: list[dict[str, Any]] | None = None) -> tuple[bool, dict[str, Any]]:
     """Observe only fixed predicates; the independent store/ledger audit remains mandatory."""
     checks = {'active_empty': False, 'terminal': False, 'notification': False, 'final_response': False}
+    if ledger is not None:
+        checks.update(marker_match=False, ledger_match=False, post_notification=False)
     rows: Any = None
     try:
         rows = json.loads(raw)['data']
@@ -28,13 +83,26 @@ def fixture_command_observation(raw: bytes, active: bytes, expected: str) -> tup
         checks['terminal'] = terminal_succeeded(rows, allow_notification=True)
         checks['notification'] = isinstance(rows, list) and any(
             isinstance(row, dict) and row.get('type') == 'synthetic' for row in rows)
-        # Use the shared terminal contract, not a second incompatible ordering.
         if checks['terminal']:
             events = text_events(raw, 'pipeline-orchestrator', 'pipeline-budget/orchestrator')
-            checks['final_response'] = ''.join(json.loads(line)['part']['text'] for line in events.splitlines()) == expected
+            final = ''.join(json.loads(line)['part']['text'] for line in events.splitlines())
+            checks['final_response'] = final == expected
+            if ledger is not None:
+                checks['marker_match'] = final == expected
+                checks['ledger_match'] = _root_ledger_matches(rows, ledger)
+                # The newest assistant must be newer than the completed note
+                # when the fixture supplied an ordinary, non-marker response.
+                # The independent audit still checks the notification's child,
+                # exact tool identities, title and full ledger reconciliation.
+                types = [row['type'] for row in rows]
+                checks['post_notification'] = ('synthetic' in types
+                                               and types.index('assistant') < types.index('synthetic'))
+                checks['final_response'] = (bool(final) and checks['ledger_match']
+                                            and (checks['marker_match'] or checks['post_notification']))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
-        pass
-    return all(checks.values()), {**command_diagnostic(rows), 'settlement_checks': checks}
+        checks['final_response'] = False
+    ready = all(checks[key] for key in ('active_empty', 'terminal', 'notification', 'final_response'))
+    return ready, {**command_diagnostic(rows), 'settlement_checks': checks}
 
 
 def fixture_command_ready(raw: bytes, active: bytes, expected: str) -> bool:

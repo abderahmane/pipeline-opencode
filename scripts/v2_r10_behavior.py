@@ -193,6 +193,7 @@ def native_case(name: str, out: Path, docker: Docker, lock: dict[str, Any], secc
                                                      probe=name, phase=selected.phase, outside=str(witness), cycle_stage=cycle_stage)
                     if command_recipe is not None:
                         command_options['fixture_parent_marker'] = gateway.transport.fixture.parent_marker
+                        command_options['fixture_ledger'] = gateway.ledger.rows
                 else:
                     gateway = GatewayRun(docker, lock['images']['gateway']['image_id'], rid, token, nonce, seccomp,
                                          probe=name, phase=selected.phase, outside=str(witness))
