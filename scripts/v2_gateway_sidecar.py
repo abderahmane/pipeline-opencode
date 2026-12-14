@@ -22,13 +22,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from opencode_pipeline.v2_docker import Docker, host_env
-from opencode_pipeline.v2_external_gateway import PORTS, Route, catalog
+from opencode_pipeline.v2_external_gateway import PORTS, ProbeQuota, Route, catalog, request
 from opencode_pipeline.v2_live_cycle import STAGES, stage_spec
+from opencode_pipeline.v2_provider_preflight import run_probes
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
 from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
-from scripts.v2_external_live import run
+from scripts.v2_external_live import observe_transport, run
 from scripts.v2_freellmapi_bootstrap import Admin, configure, prepare
 
 IMAGES = {'freellmapi': 'ghcr.io/tashfeenahmed/freellmapi',
@@ -150,6 +151,7 @@ def main() -> int:
     parser.add_argument('--cycle-id')
     parser.add_argument('--cycle-stage', choices=STAGES)
     parser.add_argument('--native-ecc', action='store_true')
+    parser.add_argument('--provider-preflight', action='store_true')
     parser.add_argument('--qualification-dir', type=Path)
     parser.add_argument('--qualification-sha256')
     args = parser.parse_args()
@@ -159,6 +161,8 @@ def main() -> int:
     cycle = (args.cycle_id is not None and re.fullmatch('[a-f0-9]{24}', args.cycle_id)
              and args.campaign_id is None and args.cycle_stage is not None
              and stage_spec(args.cycle_stage).role == args.pilot_role)
+    if args.provider_preflight and (not cycle or not args.native_ecc or args.cycle_stage not in ('author', 'audit')):
+        parser.error('provider preflight requires authorized native cycle role')
     qualification = None
     if cycle:
         if args.qualification_dir is None or args.qualification_sha256 is None:
@@ -283,6 +287,20 @@ def main() -> int:
                     time.sleep(2)
                 else:
                     raise ValueError('sidecar-not-ready-or-model-unlisted')
+                if args.provider_preflight:
+                    stage = 'provider-preflight'
+                    quota_dir = Path.home() / '.opencode-v2-gateway-probes'
+                    quota = hosted_live.campaign_quota(quota_dir) if args.github_reserved else ProbeQuota(quota_dir)
+                    events: list[dict] = []
+                    send = observe_transport(request, events)
+                    if args.github_reserved:
+                        send = hosted_live.guarded_transport(send)
+                    result = run_probes(route, key, quota, role=args.pilot_role, confirmed=True, send=send)
+                    result['upstream_http'] = events
+                    args.out.mkdir(mode=0o700)
+                    durable(args.out / 'summary.json', json.dumps(result, sort_keys=True).encode())
+                    print(json.dumps(result, sort_keys=True))
+                    return 0 if result['status'] == 'PASS_SYNTHETIC_WIRE' else 2
                 stage = 'native-session'
                 if args.cycle_id is not None:
                     result = run(route, key, args.out, confirmed=True, pilot_role=args.pilot_role,

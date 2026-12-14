@@ -106,10 +106,11 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                       and any(t.get('function', {}).get('name') == 'read' for t in outbound.get('tools', []))
                       and not any(m.get('role') == 'tool' for m in outbound.get('messages', [])))
         if force_read:
-            # A single allowed tool plus 'required' avoids named-choice
-            # compatibility failures without making the read optional.
+            # Both named and required were rejected in the hosted Groq pilot.
+            # Leave tool selection to the model; the post-response read check
+            # and independent native witness still make the read mandatory.
             outbound['tools'] = [t for t in outbound['tools'] if t['function'].get('name') == 'read']
-            outbound['tool_choice'] = 'required'
+            outbound['tool_choice'] = 'auto'
         if catalog(route, key, transport=send)['status'] != 'LISTED':
             raise ValueError('external-live-catalog')
         if time.monotonic() >= deadline:

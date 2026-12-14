@@ -285,7 +285,8 @@ class Reply:
 
 
 _ERROR_CODES = ('tool_use_failed', 'invalid_request_error', 'invalid_value',
-                'unsupported_value', 'context_length_exceeded', 'model_not_found')
+                'unsupported_value', 'context_length_exceeded', 'model_not_found',
+                'provider_rejected_request')
 _ERROR_PARAMS = ('tool_choice', 'tools', 'messages', 'max_tokens', 'max_completion_tokens',
                  'reasoning_effort', 'reasoning_format', 'model', 'temperature', 'response_format')
 PUBLIC_ERROR_CLASSES = frozenset((*_ERROR_CODES, *('invalid-' + p for p in _ERROR_PARAMS), 'unknown'))
@@ -317,6 +318,15 @@ def _bad_request_class(response: http.client.HTTPResponse, deadline: float) -> s
                 return 'invalid-' + param
             if isinstance(code, str) and code in _ERROR_CODES:
                 return code
+            if error.get('type') == 'invalid_request_error':
+                # The pinned FreeLLMAPI schema uses a fixed prefix and field path,
+                # not an OpenAI param. Emit only an allowlisted root field.
+                message = error.get('message')
+                if isinstance(message, str):
+                    match = re.match(r'Invalid request: ([a-z_]+)(?:\.[A-Za-z0-9_]+)*: ', message)
+                    if match and match[1] in _ERROR_PARAMS:
+                        return 'invalid-' + match[1]
+                return 'invalid_request_error'
     except (ValueError, RecursionError, OSError, http.client.HTTPException):
         pass
     return 'unknown'
