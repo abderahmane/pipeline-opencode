@@ -186,6 +186,7 @@ _TRANSPORT_REASONS = frozenset("""
     real-provider-path real-provider-arguments real-provider-read-arguments real-provider-read-range
     real-provider-edit-arguments real-provider-edit-content real-provider-tool-forbidden
     real-provider-choice real-provider-legacy-call real-provider-call-type real-provider-deadline
+    groq-pacing-active groq-pacing-clock groq-pacing-deadline groq-pacing-charge groq-pacing-attempt
     external-live-route external-live-request-size external-live-catalog external-live-deadline external-live-http
     external-live-fallback external-live-identity external-live-cache-or-route external-live-model external-live-usage
     external-live-choice external-live-tool-shape external-live-finish external-live-response-id external-live-secret external-live-required-read

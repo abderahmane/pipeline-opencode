@@ -9,7 +9,12 @@ from typing import Any
 
 from .v2_contract import parse_json
 from .v2_external_gateway import ProbeQuota, Route, Transport, bootstrap_route
-from .v2_external_live import CANARY_PATH, native_transport
+from .v2_external_live import (
+    CANARY_PATH,
+    GROQ_PREFLIGHT_SECONDS,
+    GroqPacer,
+    native_transport,
+)
 from .v2_real_provider import EditBoundary
 
 MARKER = 'GATEWAY_OK'
@@ -22,7 +27,8 @@ _FAILURE_CHECKS = frozenset({
     'external-live-choice-index', 'external-live-finish', 'external-live-required-read',
     'external-live-response-id', 'external-live-secret',
     'gateway-local-quota-exhausted', 'gateway-catalog', 'gateway-ledger-result',
-    'gateway-ledger-attempt', 'json-size', 'json-duplicate-key', 'json-nonfinite',
+    'gateway-ledger-attempt', 'groq-pacing-active', 'groq-pacing-clock', 'groq-pacing-deadline',
+    'groq-pacing-charge', 'groq-pacing-attempt', 'json-size', 'json-duplicate-key', 'json-nonfinite',
     'provider-preflight-text', 'provider-preflight-call-count',
     'provider-preflight-function', 'provider-preflight-tool-type',
     'provider-preflight-tool-name', 'provider-preflight-tool-id',
@@ -72,14 +78,14 @@ def tool(name: str) -> dict[str, Any]:
 
 
 def run_probes(route: Route, key: str, quota: ProbeQuota, *, role: str, confirmed: bool,
-               send: Transport) -> dict[str, Any]:
+               send: Transport, pacer: GroqPacer | None = None) -> dict[str, Any]:
     if (confirmed is not True or not bootstrap_route(route) or not route.qualified_dispatch
             or route.model != ('openai/gpt-oss-20b' if role == 'developer' else 'openai/gpt-oss-120b')):
         raise ValueError('provider-preflight-route')
     steps = steps_for(role)
     boundary = EditBoundary(frozenset({'canary.txt'}), frozenset({'canary.txt'}) if role == 'developer' else frozenset(),
                             read_only=role == 'auditor')
-    post = native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True)
+    post = native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True, pacer=pacer)
     report: dict[str, Any] = {'schema': 'v2-provider-preflight/1', 'status': 'BLOCKED', 'route': route.identity,
         'role': role, 'synthetic': True, 'pilot_only': True, 'production_ready': False, 'live_admission': False,
         'free_proven': False, 'published': False, 'steps': {}, 'client_calls': 0,
@@ -98,7 +104,7 @@ def run_probes(route: Route, key: str, quota: ProbeQuota, *, role: str, confirme
             body = {'messages': [{'role': 'user', 'content': prompt}], 'tools': [tool(step)], 'tool_choice': 'auto'}
         body.update(model=route.request_model, stream=False)
         try:
-            response, close = post(body, key, 45)
+            response, close = post(body, key, GROQ_PREFLIGHT_SECONDS if pacer is not None else 45)
             try:
                 data = parse_json(response.raw)
                 message = data['choices'][0]['message']

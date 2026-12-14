@@ -609,7 +609,8 @@ def test_http_400_public_diagnostic_contains_no_payload(route):
 ])
 @pytest.mark.parametrize('fault', [None, 'http400', 'wrong-path', 'no-tool', 'wrong-tool', 'bad-history', 'bad-schema',
                                    'zero-usage', 'bad-index', 'bad-type', 'bad-id', 'extra-argument', 'null-range'])
-def test_provider_preflight_wire(tmp_path, role, model, expected, fault):
+@pytest.mark.parametrize('paced', [False, True])
+def test_provider_preflight_wire(tmp_path, role, model, expected, fault, paced):
     from opencode_pipeline.v2_provider_preflight import run_probes
 
     route = gate.Route('freellmapi', 'groq', model, model, 3001, True)
@@ -659,8 +660,14 @@ def test_provider_preflight_wire(tmp_path, role, model, expected, fault):
             else 'GATEWAY_OK'}}])
 
     events = []
+    clock = PaceClock()
+    pacer = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep) if paced else None
     report = run_probes(route, 'private-key', quota, role=role, confirmed=True,
-                        send=harness.observe_transport(send, events))
+                        send=harness.observe_transport(send, events), pacer=pacer)
+    if paced:
+        with sqlite3.connect(quota.path) as db:
+            assert db.execute('SELECT COUNT(*) FROM groq_pacing WHERE finished IS NOT NULL').fetchone() == (len(sent),)
+        assert clock.waits
     if fault in ('zero-usage', 'bad-index', 'bad-type', 'bad-id', 'extra-argument', 'null-range'):
         observed = events[3]
         assert observed['http_status'] == 200 and observed['route_matches'] is True
@@ -814,3 +821,117 @@ def test_developer_phase_ignores_unmatched_tool_result():
             {'role': 'tool', 'tool_call_id': 'unknown', 'content': 'Not correlated'}]}
     live.cue_developer_phase(body)
     assert 'First call read on /work/canary.txt' in body['messages'][0]['content']
+
+
+class PaceClock:
+    def __init__(self):
+        self.value = 1000.0
+        self.waits = []
+
+    def now(self):
+        return self.value
+
+    def sleep(self, delay):
+        assert delay > 0
+        self.waits.append(delay)
+        self.value += delay
+
+
+def test_groq_pace_shared_across_preflight_and_native(tmp_path):
+    clock = PaceClock()
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    first = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+    second = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+    first.acquire('one', 5000, 120)
+    first.finish('one', 3000)
+    second.acquire('two', 5000, 120)
+    assert clock.waits == [live.GROQ_WINDOW]
+    second.finish('two', 200)
+    first.acquire('three', 5000, 120)
+    assert clock.waits[-1] == live.GROQ_MIN_GAP
+    first.finish('three', 200)
+
+
+def test_groq_pace_refuses_pending_or_insufficient_deadline(tmp_path):
+    clock = PaceClock()
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    pace = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+    pace.acquire('one', 5000, 120)
+    with pytest.raises(ValueError, match='groq-pacing-active'):
+        pace.acquire('two', 5000, 120)
+    pace.finish('one', None)
+    with pytest.raises(ValueError, match='groq-pacing-deadline'):
+        pace.acquire('two', 5000, 1)
+    assert not clock.waits
+
+
+def test_groq_pace_preserves_uncertain_usage_and_cooldown(tmp_path):
+    clock = PaceClock()
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    pace = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+    pace.acquire('one', 5000, 120)
+    pace.finish('one', 0, retry_after=90)
+    with pytest.raises(ValueError, match='groq-pacing-deadline'):
+        pace.acquire('two', 100, 30)
+    clock.value += 90
+    pace.acquire('two', 100, 120)
+    pace.finish('two', 100)
+    assert not clock.waits
+
+
+def test_paced_native_429_is_counted_without_retry(tmp_path):
+    clock = PaceClock()
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    route = gate.Route('freellmapi', 'groq', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b', 3001, True)
+    pacer = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+    send = transport(route, gate.Reply(429, {'retry-after': '75'}, b''))
+    post = live.native_transport(route, quota, confirmed=True, send=send, pacer=pacer)
+    with pytest.raises(ValueError, match='external-live-http'):
+        post({'model': route.model}, 'private-key', 180)
+    assert send.call_count == 2
+    assert quota.summary(route)['attempts'] == 1
+    with sqlite3.connect(quota.path) as db:
+        assert db.execute('SELECT status,http FROM attempts').fetchone() == ('REFUSED', 429)
+        assert db.execute('SELECT blocked_until FROM groq_pacing').fetchone() == (1075.0,)
+
+
+@pytest.mark.parametrize('value,expected', [('60', 60), ('0', 0), ('999999', None), ('secret', None), ('1.5', None)])
+def test_retry_after_seconds_is_bounded(value, expected):
+    assert gate.retry_after_seconds(value) == expected
+
+
+def test_groq_pacing_long_campaign_stays_within_rolling_limits(tmp_path):
+    clock = PaceClock()
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    calls = []
+    for i in range(36):
+        # Each sidecar reopens the same host ledger. Model switching does not
+        # reset the minute window. Test the two-model seven-stage workload.
+        pacer = live.GroqPacer(quota.path, clock=clock.now, sleep=clock.sleep)
+        charge = 5000 if i >= 7 else 4200
+        used = 2000 if i >= 7 else 200
+        pacer.acquire(str(i), charge, 120)
+        recent = [row for row in calls if row[0] > clock.value - live.GROQ_WINDOW]
+        assert len(recent) < live.GROQ_LOCAL_RPM
+        assert sum(row[1] for row in recent) + charge <= live.GROQ_LOCAL_TPM
+        if calls:
+            assert clock.value - calls[-1][0] >= live.GROQ_MIN_GAP
+        pacer.finish(str(i), used)
+        calls.append((clock.value, used))
+    assert len(calls) == 36
+    assert clock.waits
+
+
+def test_observed_429_reports_only_safe_retry_after(route):
+    events = []
+    response = gate.Reply(429, {'retry-after': '75', 'private': 'secret'}, b'private body')
+    send = Mock(return_value=response)
+    assert harness.observe_transport(send, events)(route, 'private-key', {}) is response
+    assert events == [{'kind': 'completion', 'http_status': 429, 'retry_after_seconds': 75}]
+    send.assert_called_once()
+
+
+def test_pacer_does_not_enable_other_routes(route, tmp_path):
+    quota = gate.ProbeQuota(tmp_path / 'pace')
+    with pytest.raises(ValueError, match='external-live-route'):
+        live.native_transport(route, quota, confirmed=True, pacer=live.GroqPacer(quota.path))
