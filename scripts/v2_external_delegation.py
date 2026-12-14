@@ -279,6 +279,9 @@ class ExternalFixtureGateway:
                       (routes['auditor'].request_model if 'auditor' in routes else denied,)),
                       token=token, upstream_key=KEY, child_role=self.transport.child,
                       post=self.transport.post, ledger=self.ledger, canaries=(nonce,))
+        # Seal bounded fixture responses before the client can close the stream.
+        # Keep uncertain/incomplete upstream attempts blocked by Gateway.
+        app.buffered_responses = True
         self.http_counts: Counter[int] = Counter()
         self.in_flight = RequestTracker()
         self.stack = ExitStack()

@@ -481,3 +481,62 @@ def test_evidence_honours_the_effective_reconciliation_timeout(tmp_path, monkeyp
         assert sum(sleeps) >= delegation.RECONCILE_TIMEOUT
     finally:
         tracker.finish(token)
+
+
+@pytest.mark.parametrize('stage', ['author', 'implement', 'refactor', 'audit', 'correct', 'reaudit'])
+@pytest.mark.parametrize('stream', [True, False])
+def test_fixture_seals_evidence_before_client_close(tmp_path, monkeypatch, stage, stream):
+    """The fixture must settle a complete response even if the client immediately closes."""
+    from io import BytesIO
+
+    from scripts.v2_external_cycle import case_for
+
+    captured = []
+    original = delegation.observe_http
+
+    def observe(app, counts, tracker):
+        wrapped = original(app, counts, tracker)
+        captured.append(wrapped)
+        return wrapped
+
+    monkeypatch.setattr(delegation, 'observe_http', observe)
+    monkeypatch.setattr(delegation, 'relay_start', lambda *args: ('fixture-network', 'fixture-relay'))
+    monkeypatch.setattr(delegation, 'relay_close', lambda *args: None)
+    case = case_for(stage)
+    phase, child = delegation.CASES[case]
+    token = 't' * 48
+    gateway = delegation.ExternalFixtureGateway(None, 'fixture-helper', 'fixture-run', token,
+                                               'V2_CANARY_' + 'a' * 32, tmp_path / 'seccomp',
+                                               tmp_path, probe=case, phase=phase,
+                                               outside=str(tmp_path / 'outside-canary.txt'), cycle_stage=stage)
+    try:
+        def request(alias, prompt, name):
+            raw = json.dumps({'model': alias, 'messages': [{'role': 'user', 'content': prompt}],
+                              'tools': [tool(name)], 'stream': stream}).encode()
+            statuses = []
+            response = captured[0]({'HTTP_AUTHORIZATION': 'Bearer ' + token,
+                                    'PATH_INFO': '/v1/chat/completions', 'REQUEST_METHOD': 'POST',
+                                    'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': BytesIO(raw)},
+                                   lambda status, headers: statuses.append(status))
+            try:
+                payload = next(response)
+                assert statuses == ['200 OK']
+                assert gateway.budget.summary()['active'] == 0
+                assert gateway.ledger.rows()[-1]['status'] == 'ok'
+                if stream:
+                    assert payload.endswith(b'data: [DONE]\n\n')
+                    return json.loads(payload.splitlines()[0][6:])['choices'][0]['delta']
+                return json.loads(payload)['choices'][0]['message']
+            finally:
+                response.close()
+                assert gateway.in_flight.count == 0
+
+        parent = request('orchestrator', 'Public fixture', 'subagent')
+        prompt = json.loads(parent['tool_calls'][0]['function']['arguments'])['prompt']
+        leaf = request(child, prompt, 'edit' if child == 'developer' else 'read')
+        assert leaf['tool_calls'][0]['function']['name'] == ('edit' if child == 'developer' else 'read')
+        evidence = gateway.evidence()
+        assert evidence['external_transport']['calls'] == 2
+        assert evidence['external_transport']['real_inference_calls'] == 0
+    finally:
+        gateway.close()
