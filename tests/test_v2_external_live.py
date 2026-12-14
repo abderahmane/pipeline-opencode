@@ -51,6 +51,55 @@ def test_buffered_native_response(route, tmp_path, stream):
         assert json.loads(res.raw)['usage']['total_tokens'] == 3
 
 
+@pytest.mark.parametrize('model', ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'])
+def test_groq_native_output_allows_longer_complete_response(tmp_path, model):
+    route = gate.Route('freellmapi', 'groq', model, model, 3001)
+    message = {'role': 'assistant', 'content': None, 'tool_calls': [
+        {'id': 'call-edit', 'type': 'function', 'function': {
+            'name': 'edit', 'arguments': json.dumps({'path': '/work/canary.txt'})}}]}
+    response = reply(route, choices=[{'index': 0, 'message': message, 'finish_reason': 'tool_calls'}],
+                     usage={'prompt_tokens': 1508, 'completion_tokens': 1500, 'total_tokens': 3008})
+    send = transport(route, response)
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True, send=send)
+    res, close = post({'model': model, 'max_completion_tokens': 1024}, 'private-key', 20)
+    close()
+    outbound = send.call_args.args[2]
+    assert outbound['max_tokens'] == 4096
+    assert 'max_completion_tokens' not in outbound
+    result = json.loads(res.raw)
+    assert result['usage']['completion_tokens'] == 1500
+    assert result['choices'][0]['finish_reason'] == 'tool_calls'
+    assert result['choices'][0]['message'] == message
+
+
+def test_groq_native_truncation_still_refused_and_charged(tmp_path):
+    model = 'openai/gpt-oss-20b'
+    route = gate.Route('freellmapi', 'groq', model, model, 3001)
+    quota = gate.ProbeQuota(tmp_path / 'private')
+    response = reply(route, choices=[{'index': 0, 'message': {'role': 'assistant', 'content': ''},
+                                    'finish_reason': 'length'}],
+                     usage={'prompt_tokens': 1508, 'completion_tokens': 4096, 'total_tokens': 5604})
+    send = transport(route, response)
+    post = live.native_transport(route, quota, confirmed=True, send=send)
+    with pytest.raises(ValueError, match='external-live-choice'):
+        post({'model': model}, 'private-key', 20)
+    assert send.call_count == 2  # one catalog and one completion, no retry
+    summary = quota.summary(route)
+    assert summary['attempts'] == 1
+    assert summary['by_status'] == {'REFUSED': 1}
+    assert summary['reported_tokens'] == 5604
+
+
+def test_groq_native_over_output_limit_refused(tmp_path):
+    model = 'openai/gpt-oss-20b'
+    route = gate.Route('freellmapi', 'groq', model, model, 3001)
+    response = reply(route, usage={'prompt_tokens': 1, 'completion_tokens': 4097, 'total_tokens': 4098})
+    post = live.native_transport(route, gate.ProbeQuota(tmp_path / 'private'), confirmed=True,
+                                 send=transport(route, response))
+    with pytest.raises(ValueError, match='external-live-usage'):
+        post({'model': model}, 'private-key', 20)
+
+
 @pytest.mark.parametrize('changes', [{'usage': None}, {'model': 'other'}, {'choices': []},
                                     {'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 9}},
                                     {'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'total_tokens': 3, 'cost': 1}}])

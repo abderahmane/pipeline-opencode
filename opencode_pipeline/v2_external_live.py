@@ -17,12 +17,14 @@ from .v2_external_gateway import (
     ProbeQuota,
     Route,
     Transport,
+    bootstrap_route,
     catalog,
     request,
 )
 from .v2_real_provider import BufferedResponse
 
 NATIVE_OUTPUT = 1024
+GROQ_NATIVE_OUTPUT = 4096
 MAX_INPUT_BYTES = 65536
 
 
@@ -77,6 +79,8 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
     if synthetic_canary and route.gateway != 'freellmapi':
         raise ValueError('external-live-route')
 
+    output_limit = GROQ_NATIVE_OUTPUT if bootstrap_route(route) else NATIVE_OUTPUT
+
     def post(body: dict[str, Any], key: str, timeout: float) -> tuple[BufferedResponse, Callable[[], None]]:
         if body.get('model') != route.request_model or timeout <= 0:
             raise ValueError('external-live-route')
@@ -89,7 +93,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
         streaming = outbound.pop('stream', False)
         outbound.pop('stream_options', None)
         outbound.pop('max_completion_tokens', None)
-        outbound.update(model=route.wire_model, stream=False, max_tokens=NATIVE_OUTPUT)
+        outbound.update(model=route.wire_model, stream=False, max_tokens=output_limit)
         if synthetic_canary:
             constrain_canary_tools(outbound)
         if catalog(route, key, transport=send)['status'] != 'LISTED':
@@ -124,7 +128,7 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 raise ValueError('external-live-usage')
             p, c, t = (usage.get(k) for k in ('prompt_tokens', 'completion_tokens', 'total_tokens'))
             if (type(p) is not int or type(c) is not int or type(t) is not int
-                    or min(p, c, t) < 0 or p + c != t or t > NATIVE_RESERVATION or c > NATIVE_OUTPUT
+                    or min(p, c, t) < 0 or p + c != t or t > NATIVE_RESERVATION or c > output_limit
                     or any(usage.get(k, 0) != 0 for k in ('cost', 'total_cost'))):
                 raise ValueError('external-live-usage')
             report['usage'] = {'total_tokens': t}

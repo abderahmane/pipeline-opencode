@@ -13,6 +13,8 @@ on:
       - scripts/v2_qualified_runtime.py
       - scripts/v2_live_cycle.py
       - scripts/v2_external_live.py
+      - opencode_pipeline/v2_external_live.py
+      - tests/test_v2_external_live.py
       - scripts/v2_gateway_sidecar.py
       - scripts/v2_final_qualification.py
       - tests/test_v2_qualified_runtime.py
