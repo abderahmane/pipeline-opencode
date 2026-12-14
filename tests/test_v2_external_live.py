@@ -552,7 +552,7 @@ def test_staged_read_only_first_tool(tmp_path, scenario, model, role):
         post(body, 'private-key', 20)
     outbound = send.call_args.args[2]
     if scenario not in ('title', 'after-read'):
-        assert outbound['tool_choice'] == 'required'
+        assert outbound['tool_choice'] == 'auto'
         assert [t['function']['name'] for t in outbound['tools']] == ['read']
     else:
         assert 'tool_choice' not in outbound
@@ -571,3 +571,74 @@ def test_http_400_public_diagnostic_contains_no_payload(route):
                        'request_shape': {'tool_choice': 'named', 'tool_count': 1, 'max_tokens': 4096}}]
     assert 'private' not in json.dumps(events)
     send.assert_called_once()
+
+
+@pytest.mark.parametrize('role,model,expected', [
+    ('developer', 'openai/gpt-oss-20b', ('text', 'read', 'read-history', 'edit')),
+    ('auditor', 'openai/gpt-oss-120b', ('text', 'read', 'read-history')),
+])
+@pytest.mark.parametrize('fault', [None, 'http400', 'wrong-path', 'no-tool', 'wrong-tool', 'bad-history', 'bad-schema'])
+def test_provider_preflight_wire(tmp_path, role, model, expected, fault):
+    from opencode_pipeline.v2_provider_preflight import run_probes
+
+    route = gate.Route('freellmapi', 'groq', model, model, 3001, True)
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    sent = []
+
+    def send(selected, key, body):
+        assert selected == route and key == 'private-key'
+        if body is None:
+            return gate.Reply(200, {}, json.dumps({'data': [{'id': 'group', 'execution_status': 'ready',
+                'available': True, 'owned_by': 'freellmapi'}]}).encode())
+        step = expected[len(sent)]
+        sent.append(body)
+        assert body['max_tokens'] == live.GROQ_NATIVE_OUTPUT and body['stream'] is False
+        if step == 'read' and fault == 'http400':
+            return gate.Reply(400, {}, b'', error_class='unknown')
+        if step in ('read', 'edit'):
+            assert body['tool_choice'] == 'auto'
+            assert [t['function']['name'] for t in body['tools']] == [step]
+            args = {'path': '/work/canary.txt'}
+            if step == 'edit':
+                args.update(oldString='red', newString='green')
+            if step == 'read' and fault == 'wrong-path':
+                args['path'] = '/work/private'
+            fn = {'name': 'edit' if step == 'read' and fault == 'wrong-tool' else step,
+                  'arguments': json.dumps(args)}
+            if step == 'read' and fault == 'bad-schema':
+                fn = None
+            if step != 'read' or fault != 'no-tool':
+                return reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls', 'message': {
+                    'role': 'assistant', 'content': None, 'tool_calls': [
+                        {'id': 'probe-call', 'type': 'function', 'function': fn}]}}])
+        if step == 'read-history':
+            assert body['messages'][2] == {'role': 'tool', 'tool_call_id': 'probe-call', 'content': 'GATEWAY_OK'}
+        return reply(route, choices=[{'index': 0, 'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': 'secret-invalid' if step == 'read-history' and fault == 'bad-history'
+            else 'GATEWAY_OK'}}])
+
+    report = run_probes(route, 'private-key', quota, role=role, confirmed=True, send=send)
+    if fault is None:
+        assert report['status'] == 'PASS_SYNTHETIC_WIRE'
+        assert report['steps'] == dict.fromkeys(expected, 'PASS')
+        assert report['client_calls'] == len(expected)
+    else:
+        assert report['status'] == 'BLOCKED'
+        assert report['failed_step'] == ('read-history' if fault == 'bad-history' else 'read')
+        assert len(sent) == (3 if fault == 'bad-history' else 2)
+    assert quota.summary(route)['attempts'] == len(sent)
+    assert report['live_admission'] is False and report['production_ready'] is False
+    assert 'private-key' not in json.dumps(report) and 'secret-invalid' not in json.dumps(report)
+
+
+def test_provider_preflight_denies_non_bootstrap_or_unconfirmed(tmp_path):
+    from opencode_pipeline.v2_provider_preflight import run_probes
+
+    send = Mock()
+    quota = gate.ProbeQuota(tmp_path / 'quota')
+    model = 'openai/gpt-oss-20b'
+    for route, confirmed in [(gate.Route('freellmapi', 'groq', model, model, 3001), True),
+                             (gate.Route('freellmapi', 'groq', model, model, 3001, True), False)]:
+        with pytest.raises(ValueError, match='provider-preflight-route'):
+            run_probes(route, 'private-key', quota, role='developer', confirmed=confirmed, send=send)
+    send.assert_not_called()

@@ -262,3 +262,57 @@ def test_runner_rejects_missing_qualification_before_child(tmp_path, monkeypatch
     with pytest.raises(ValueError, match='live-cycle-qualified-resources-required'):
         runner.run(tmp_path / 'out', confirmed=True)
     child.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', [None, 'developer', 'auditor', 'missing-proof', 'wrong-route'])
+def test_two_provider_preflights_before_native_cycle(tmp_path, monkeypatch, failure):
+    from pathlib import Path
+
+    from opencode_pipeline.v2_provider_preflight import steps_for
+    from scripts import v2_live_cycle as runner
+
+    sent = []
+
+    def child(args, **kwargs):
+        role = args[args.index('--pilot-role') + 1]
+        sent.append(role)
+        assert '--provider-preflight' in args and '--native-ecc' in args
+        out = Path(args[args.index('--out') + 1])
+        if failure == role:
+            return Mock(returncode=2)
+        if failure == 'missing-proof':
+            return Mock(returncode=0)
+        out.mkdir()
+        spec = stage_spec('author' if role == 'developer' else 'audit')
+        row = {'schema': 'v2-provider-preflight/1', 'status': 'PASS_SYNTHETIC_WIRE',
+               'route': 'groq/' + spec.model if failure != 'wrong-route' else 'wrong',
+               'role': role, 'synthetic': True, 'production_ready': False, 'live_admission': False,
+               'failed_step': None, 'client_calls': len(steps_for(role)), 'steps': dict.fromkeys(steps_for(role), 'PASS')}
+        (out / 'summary.json').write_text(json.dumps(row))
+        return Mock(returncode=0)
+
+    monkeypatch.setattr(runner.subprocess, 'run', child)
+    result = runner.provider_preflights(tmp_path, 'a' * 24, hosted=False,
+                                        qualification=runner.qualified.Qualification(tmp_path, 'a' * 64))
+    if failure is None:
+        assert result['status'] == 'PASS_SYNTHETIC_WIRE' and result['passed_calls'] == 7
+        assert sent == ['developer', 'auditor']
+    else:
+        assert result['status'] == 'BLOCKED'
+        assert sent == (['developer', 'auditor'] if failure == 'auditor' else ['developer'])
+
+
+def test_native_cycle_never_starts_if_provider_gate_blocks(tmp_path, monkeypatch):
+    from scripts import v2_live_cycle as runner
+
+    configure_env(monkeypatch, tmp_path)
+    child = Mock()
+    monkeypatch.setattr(runner.subprocess, 'run', child)
+    monkeypatch.setattr(runner, 'provider_preflights', Mock(return_value={'status': 'BLOCKED', 'failed_role': 'auditor'}))
+    monkeypatch.setattr(runner.qualified, 'load', Mock(return_value=Mock(identity={'lock': 'fixture'})))
+    monkeypatch.setattr(runner, 'Docker', Mock())
+    report = runner.run(tmp_path / 'out', confirmed=True, native_ecc=True,
+                        qualification=runner.qualified.Qualification(tmp_path, 'a' * 64))
+    assert report['status'] == 'BLOCKED' and report['failed_stage'] == 'provider-preflight'
+    assert report['stages'] == {}
+    child.assert_not_called()

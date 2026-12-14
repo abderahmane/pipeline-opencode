@@ -132,6 +132,7 @@ def test_campaign_stops_after_missing_command_proof(tmp_path, monkeypatch):
     campaign = Mock()
     campaign.summary.return_value = {'status': 'BLOCKED', 'stages': {'plan': {}, 'author': {}}}
     monkeypatch.setattr(runner, 'Campaign', Mock(return_value=campaign))
+    monkeypatch.setattr(runner, 'provider_preflights', Mock(return_value={'status': 'PASS_SYNTHETIC_WIRE'}))
     child = Mock(return_value=Mock(returncode=0))
     monkeypatch.setattr(runner.subprocess, 'run', child)
     monkeypatch.setattr(runner.qualified, 'load', Mock(return_value=Mock(identity={'lock': 'fixture'})))

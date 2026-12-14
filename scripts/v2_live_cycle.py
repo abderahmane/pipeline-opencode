@@ -20,10 +20,57 @@ from opencode_pipeline.v2_external_gateway import (
 )
 from opencode_pipeline.v2_live_cycle import STAGES, Campaign, stage_spec
 from opencode_pipeline.v2_live_ecc import command_for, stage_evidence
+from opencode_pipeline.v2_provider_preflight import steps_for
 from opencode_pipeline.v2_recovery import durable
 from opencode_pipeline.v2_role_routes import select_role_route
 from scripts import v2_github_live as hosted_live
 from scripts import v2_qualified_runtime as qualified
+
+PREFLIGHT_STAGES = ('author', 'audit')
+PREFLIGHT_CALLS = sum(len(steps_for(stage_spec(stage).role)) for stage in PREFLIGHT_STAGES)
+
+
+def sidecar_command(out: Path, stage: str, campaign_id: str, *, hosted: bool,
+                    qualification: qualified.Qualification, native_ecc: bool,
+                    preflight: bool = False) -> list[str]:
+    return [sys.executable, '-m', 'scripts.v2_gateway_sidecar', 'freellmapi',
+            '--out', str(out), '--confirm-isolated-free-account',
+            '--github-reserved' if hosted else '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
+            '--cycle-id', campaign_id, '--cycle-stage', stage, *qualification.arguments(),
+            *(['--native-ecc'] if native_ecc else []), *(['--provider-preflight'] if preflight else [])]
+
+
+def provider_preflights(out: Path, campaign_id: str, *, hosted: bool,
+                        qualification: qualified.Qualification) -> dict[str, Any]:
+    """Two distinct pinned routes before the first native session, no retries."""
+    result: dict[str, Any] = {'status': 'BLOCKED', 'routes': {}, 'passed_calls': 0}
+    for stage in PREFLIGHT_STAGES:
+        spec = stage_spec(stage)
+        folder = out / ('preflight-' + spec.role)
+        result['failed_role'] = spec.role
+        try:
+            if hosted:
+                hosted_live.require()
+            child = subprocess.run(sidecar_command(folder, stage, campaign_id, hosted=hosted,
+                                   qualification=qualification, native_ecc=True, preflight=True),
+                                   check=False, timeout=1800)
+            path = folder / 'summary.json'
+            if child.returncode != 0 or not path.is_file() or not 0 < path.stat().st_size <= 65536:
+                return result
+            row = json.loads(path.read_bytes())
+            if (not isinstance(row, dict) or row.get('schema') != 'v2-provider-preflight/1'
+                    or row.get('status') != 'PASS_SYNTHETIC_WIRE' or row.get('route') != 'groq/' + spec.model
+                    or row.get('role') != spec.role or row.get('synthetic') is not True
+                    or row.get('production_ready') is not False or row.get('live_admission') is not False
+                    or row.get('failed_step') is not None or row.get('client_calls') != len(steps_for(spec.role))
+                    or row.get('steps') != dict.fromkeys(steps_for(spec.role), 'PASS')):
+                return result
+            result['routes'][spec.role] = row['route']
+            result['passed_calls'] += row['client_calls']
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            return result
+    result.update(status='PASS_SYNTHETIC_WIRE', failed_role=None)
+    return result
 
 
 def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
@@ -56,7 +103,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
     quota = hosted_live.campaign_quota(quota_dir) if hosted else ProbeQuota(quota_dir)
     # A lower bound only; each actual attempt still reserves atomically.
     call_limit = hosted_live.campaign_budget() if hosted else native_call_limit(base)
-    if quota.summary(base)['attempts'] + len(STAGES) > call_limit:
+    if quota.summary(base)['attempts'] + len(STAGES) + (PREFLIGHT_CALLS if native_ecc else 0) > call_limit:
         raise ValueError('live-cycle-insufficient-quota')
     out.mkdir(mode=0o700)
     campaign_id = secrets.token_hex(12)
@@ -64,6 +111,14 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
     failed_stage: str | None = None
     reason: str | None = None
     command_proofs: dict[str, Any] = {}
+    preflight = provider_preflights(out, campaign_id, hosted=hosted, qualification=qualification) if native_ecc else None
+    if preflight is not None and preflight['status'] != 'PASS_SYNTHETIC_WIRE':
+        report = campaign.summary()
+        report.update(status='BLOCKED', failed_stage='provider-preflight', reason='provider-preflight-blocked',
+                      provider_preflight=preflight, qualified_runtime=current.identity,
+                      native_ecc_stage_commands={}, native_ecc_stage_commands_observed=False)
+        durable(out / 'summary.json', json.dumps(report, sort_keys=True).encode())
+        return report
     for stage in STAGES:
         failed_stage = stage
         # Child is trusted controller code, not an agent. The sidecar removes
@@ -72,12 +127,8 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
         try:
             if hosted:
                 hosted_live.require()
-            result = subprocess.run([sys.executable, '-m', 'scripts.v2_gateway_sidecar', 'freellmapi',
-                                     '--out', str(out / stage), '--confirm-isolated-free-account',
-                                     '--github-reserved' if hosted else '--trusted-local-host', '--pilot-role', stage_spec(stage).role,
-                                     '--cycle-id', campaign_id, '--cycle-stage', stage,
-                                     *qualification.arguments(), *(['--native-ecc'] if native_ecc else [])],
-                                    check=False, timeout=1800)
+            result = subprocess.run(sidecar_command(out / stage, stage, campaign_id, hosted=hosted,
+                                     qualification=qualification, native_ecc=native_ecc), check=False, timeout=1800)
         except (OSError, ValueError, subprocess.SubprocessError):
             reason = 'stage-process-failed'
             break
@@ -99,6 +150,7 @@ def run(out: Path, *, confirmed: bool, native_ecc: bool = False,
     report = campaign.summary()
     report['qualified_runtime'] = current.identity
     if native_ecc:
+        report['provider_preflight'] = preflight
         report['native_ecc_stage_commands'] = command_proofs
         report['native_ecc_stage_commands_observed'] = failed_stage is None and len(command_proofs) == 6
     if failed_stage is not None:
