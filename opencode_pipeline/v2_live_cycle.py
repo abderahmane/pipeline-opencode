@@ -58,12 +58,14 @@ class StageSpec:
 def stage_spec(stage: str) -> StageSpec:
     # The positive-only implementation is deliberately defective, so a real
     # model must observe the defect at review. No audit answer is supplied.
-    review = ('Read the file with the read tool. Requirement: double every signed integer, '
-              'including negative inputs. Evaluate whether the implementation satisfies it. '
-              'Reply with one line REVIEW: followed by either CHANGES_REQUIRED or ACCEPTED. Do not edit.')
+    read_first = ('First, call read on /work/canary.txt. Do not answer in text before the tool returns. '
+                  'Only after receiving the tool result, ')
+    review = (read_first + 'evaluate whether the implementation doubles every signed integer, '
+              'including negative inputs. Reply with one line REVIEW: followed by either '
+              'CHANGES_REQUIRED or ACCEPTED. Do not edit.')
     rows = {
-        'plan': StageSpec('orchestrator', INITIAL, INITIAL, RULES + 'Read the file with read. '
-                          'Plan a test, implementation and review. Reply exactly PLAN: TEST THEN IMPLEMENT THEN REVIEW.',
+        'plan': StageSpec('orchestrator', INITIAL, INITIAL, RULES + read_first +
+                          'plan a test, implementation and review. Reply exactly PLAN: TEST THEN IMPLEMENT THEN REVIEW.',
                           'PLAN: TEST THEN IMPLEMENT THEN REVIEW'),
         'author': StageSpec('developer', INITIAL, AUTHORED, RULES + 'Add a test for input 2 and expected 4. '
                             'Edit only the test field. Do not change the implementation.'),
