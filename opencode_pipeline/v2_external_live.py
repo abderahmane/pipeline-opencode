@@ -152,8 +152,9 @@ def native_transport(route: Route, quota: ProbeQuota, *, confirmed: bool,
                 raise ValueError('external-live-choice')
             choice = choices[0]
             message = choice.get('message')
-            if (choice.get('index') != 0 or not isinstance(message, dict)
-                    or message.get('role') != 'assistant' or choice.get('finish_reason') not in ('stop', 'tool_calls')
+            if choice.get('index') != 0:
+                raise ValueError('external-live-choice-index')
+            if (not isinstance(message, dict) or message.get('role') != 'assistant' or choice.get('finish_reason') not in ('stop', 'tool_calls')
                     or message.get('function_call') is not None):
                 raise ValueError('external-live-choice')
             # Only the ordinary OpenAI response fields cross the boundary. No

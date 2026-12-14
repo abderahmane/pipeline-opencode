@@ -13,6 +13,40 @@ from .v2_external_live import CANARY_PATH, native_transport
 from .v2_real_provider import EditBoundary
 
 MARKER = 'GATEWAY_OK'
+# Never publish an arbitrary exception string, upstream body, tool ID or argument.
+_FAILURE_CHECKS = frozenset({
+    'external-live-route', 'external-live-request-size', 'external-live-tool-shape',
+    'external-live-catalog', 'external-live-deadline', 'external-live-http',
+    'external-live-fallback', 'external-live-identity', 'external-live-cache-or-route',
+    'external-live-model', 'external-live-usage', 'external-live-choice',
+    'external-live-choice-index', 'external-live-finish', 'external-live-required-read',
+    'external-live-response-id', 'external-live-secret',
+    'gateway-local-quota-exhausted', 'gateway-catalog', 'gateway-ledger-result',
+    'gateway-ledger-attempt', 'json-size', 'json-duplicate-key', 'json-nonfinite',
+    'provider-preflight-text', 'provider-preflight-call-count',
+    'provider-preflight-function', 'provider-preflight-tool-type',
+    'provider-preflight-tool-name', 'provider-preflight-tool-id',
+    'provider-preflight-tool-arguments', 'provider-preflight-arguments',
+    'real-provider-path', 'real-provider-arguments', 'real-provider-read-arguments',
+    'real-provider-read-range', 'real-provider-edit-arguments', 'real-provider-edit-content',
+    'real-provider-tool-forbidden',
+})
+
+
+def failure_check(exc: Exception) -> str:
+    if isinstance(exc, ValueError) and len(exc.args) == 1:
+        reason = exc.args[0]
+        if isinstance(reason, str) and reason in _FAILURE_CHECKS:
+            return reason
+    if isinstance(exc, TimeoutError):
+        return 'provider-preflight-timeout'
+    if isinstance(exc, OSError):
+        return 'provider-preflight-io'
+    if isinstance(exc, KeyError):
+        return 'provider-preflight-missing-field'
+    if isinstance(exc, TypeError):
+        return 'provider-preflight-invalid-type'
+    return 'provider-preflight-unclassified'
 
 
 def steps_for(role: str) -> tuple[str, ...]:
@@ -48,10 +82,12 @@ def run_probes(route: Route, key: str, quota: ProbeQuota, *, role: str, confirme
     post = native_transport(route, quota, confirmed=True, send=send, synthetic_canary=True)
     report: dict[str, Any] = {'schema': 'v2-provider-preflight/1', 'status': 'BLOCKED', 'route': route.identity,
         'role': role, 'synthetic': True, 'pilot_only': True, 'production_ready': False, 'live_admission': False,
-        'free_proven': False, 'published': False, 'steps': {}, 'client_calls': 0}
+        'free_proven': False, 'published': False, 'steps': {}, 'client_calls': 0,
+        'steps_started': 0, 'failed_check': None}
     history: list[dict[str, Any]] = []
     for step in steps:
         report['failed_step'] = step
+        report['steps_started'] += 1
         if step == 'text':
             body: dict[str, Any] = {'messages': [{'role': 'user', 'content': 'Reply exactly: ' + MARKER}]}
         elif step == 'read-history':
@@ -75,10 +111,16 @@ def run_probes(route: Route, key: str, quota: ProbeQuota, *, role: str, confirme
                         raise ValueError('provider-preflight-call-count')
                     call = calls[0]
                     fn = call['function']
-                    if (call.get('type') != 'function' or not isinstance(fn, dict) or fn.get('name') != step
-                            or not isinstance(call.get('id'), str) or not call['id']
-                            or not isinstance(fn.get('arguments'), str)):
-                        raise ValueError('provider-preflight-call')
+                    if not isinstance(fn, dict):
+                        raise ValueError('provider-preflight-function')
+                    if call.get('type') != 'function':
+                        raise ValueError('provider-preflight-tool-type')
+                    if fn.get('name') != step:
+                        raise ValueError('provider-preflight-tool-name')
+                    if not isinstance(call.get('id'), str) or not call['id']:
+                        raise ValueError('provider-preflight-tool-id')
+                    if not isinstance(fn.get('arguments'), str):
+                        raise ValueError('provider-preflight-tool-arguments')
                     args = parse_json(fn['arguments'].encode())
                     boundary.check_call(step, args)
                     if args['path'] != CANARY_PATH or (step == 'edit' and
@@ -91,7 +133,8 @@ def run_probes(route: Route, key: str, quota: ProbeQuota, *, role: str, confirme
                                    {'role': 'user', 'content': 'Reply exactly with the returned marker.'}]
             finally:
                 close()
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            report['failed_check'] = failure_check(exc)
             report['steps'][step] = 'BLOCKED'
             return report
         report['client_calls'] += 1

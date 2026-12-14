@@ -577,7 +577,8 @@ def test_http_400_public_diagnostic_contains_no_payload(route):
     ('developer', 'openai/gpt-oss-20b', ('text', 'read', 'read-history', 'edit')),
     ('auditor', 'openai/gpt-oss-120b', ('text', 'read', 'read-history')),
 ])
-@pytest.mark.parametrize('fault', [None, 'http400', 'wrong-path', 'no-tool', 'wrong-tool', 'bad-history', 'bad-schema'])
+@pytest.mark.parametrize('fault', [None, 'http400', 'wrong-path', 'no-tool', 'wrong-tool', 'bad-history', 'bad-schema',
+                                   'zero-usage', 'bad-index', 'bad-type', 'bad-id', 'extra-argument', 'null-range'])
 def test_provider_preflight_wire(tmp_path, role, model, expected, fault):
     from opencode_pipeline.v2_provider_preflight import run_probes
 
@@ -603,29 +604,59 @@ def test_provider_preflight_wire(tmp_path, role, model, expected, fault):
                 args.update(oldString='red', newString='green')
             if step == 'read' and fault == 'wrong-path':
                 args['path'] = '/work/private'
+            if step == 'read' and fault == 'extra-argument':
+                args['secret-private-field'] = 'secret-private-value'
+            if step == 'read' and fault == 'null-range':
+                args['offset'] = None
             fn = {'name': 'edit' if step == 'read' and fault == 'wrong-tool' else step,
                   'arguments': json.dumps(args)}
             if step == 'read' and fault == 'bad-schema':
                 fn = None
             if step != 'read' or fault != 'no-tool':
-                return reply(route, choices=[{'index': 0, 'finish_reason': 'tool_calls', 'message': {
-                    'role': 'assistant', 'content': None, 'tool_calls': [
-                        {'id': 'probe-call', 'type': 'function', 'function': fn}]}}])
+                return reply(route, choices=[{'index': 1 if step == 'read' and fault == 'bad-index' else 0,
+                    'finish_reason': 'tool_calls', 'message': {
+                        'role': 'assistant', 'content': None, 'tool_calls': [{
+                            'id': '' if step == 'read' and fault == 'bad-id' else 'probe-call',
+                            'type': 'secret-private-type' if step == 'read' and fault == 'bad-type' else 'function',
+                            'function': fn}]}}],
+                    **({'usage': dict.fromkeys(('prompt_tokens', 'completion_tokens', 'total_tokens'), 0)}
+                       if step == 'read' and fault in ('zero-usage', 'bad-index', 'bad-type', 'bad-id',
+                                                       'extra-argument', 'null-range') else {}))
         if step == 'read-history':
             assert body['messages'][2] == {'role': 'tool', 'tool_call_id': 'probe-call', 'content': 'GATEWAY_OK'}
         return reply(route, choices=[{'index': 0, 'finish_reason': 'stop', 'message': {
             'role': 'assistant', 'content': 'secret-invalid' if step == 'read-history' and fault == 'bad-history'
             else 'GATEWAY_OK'}}])
 
-    report = run_probes(route, 'private-key', quota, role=role, confirmed=True, send=send)
-    if fault is None:
+    events = []
+    report = run_probes(route, 'private-key', quota, role=role, confirmed=True,
+                        send=harness.observe_transport(send, events))
+    if fault in ('zero-usage', 'bad-index', 'bad-type', 'bad-id', 'extra-argument', 'null-range'):
+        observed = events[3]
+        assert observed['http_status'] == 200 and observed['route_matches'] is True
+        shape = observed['response_shape']
+        assert shape['finish_reason'] == 'tool_calls' and shape['tool_calls_present'] is True
+        assert shape['tool_path_classes'] == ['canonical-canary']
+        assert shape['tokens'] == dict.fromkeys(('prompt_tokens', 'completion_tokens', 'total_tokens'), 0)
+    if fault in (None, 'zero-usage'):
         assert report['status'] == 'PASS_SYNTHETIC_WIRE'
+        assert report['failed_check'] is None
         assert report['steps'] == dict.fromkeys(expected, 'PASS')
         assert report['client_calls'] == len(expected)
     else:
         assert report['status'] == 'BLOCKED'
         assert report['failed_step'] == ('read-history' if fault == 'bad-history' else 'read')
         assert len(sent) == (3 if fault == 'bad-history' else 2)
+        assert report['failed_check'] == {
+            'http400': 'external-live-http', 'wrong-path': 'real-provider-path',
+            'no-tool': 'provider-preflight-call-count', 'wrong-tool': 'provider-preflight-tool-name',
+            'bad-history': 'provider-preflight-text', 'bad-schema': 'provider-preflight-function',
+            'bad-index': 'external-live-choice-index', 'bad-type': 'provider-preflight-tool-type',
+            'bad-id': 'provider-preflight-tool-id', 'extra-argument': 'real-provider-read-arguments',
+            'null-range': 'real-provider-read-range',
+        }[fault]
+    assert report['steps_started'] == len(sent)
+    assert 'secret-private' not in json.dumps(report)
     assert quota.summary(route)['attempts'] == len(sent)
     assert report['live_admission'] is False and report['production_ready'] is False
     assert 'private-key' not in json.dumps(report) and 'secret-invalid' not in json.dumps(report)
@@ -642,3 +673,17 @@ def test_provider_preflight_denies_non_bootstrap_or_unconfirmed(tmp_path):
         with pytest.raises(ValueError, match='provider-preflight-route'):
             run_probes(route, 'private-key', quota, role='developer', confirmed=confirmed, send=send)
     send.assert_not_called()
+
+
+@pytest.mark.parametrize('exc,expected', [
+    (ValueError('private-key'), 'provider-preflight-unclassified'),
+    (KeyError('private-key'), 'provider-preflight-missing-field'),
+    (TypeError('private-key'), 'provider-preflight-invalid-type'),
+    (TimeoutError('private-key'), 'provider-preflight-timeout'),
+    (OSError('private-key'), 'provider-preflight-io'),
+    (RuntimeError('private-key'), 'provider-preflight-unclassified'),
+])
+def test_provider_preflight_never_publishes_unknown_errors(exc, expected):
+    from opencode_pipeline.v2_provider_preflight import failure_check
+
+    assert failure_check(exc) == expected
