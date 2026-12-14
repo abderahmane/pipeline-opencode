@@ -46,6 +46,7 @@ COVERAGE = timedelta(hours=2)
 SEND_COVERAGE = timedelta(minutes=5)
 DEFAULT_BUDGET = 50
 MIN_BUDGET = 7
+LEGACY_DAILY_CAP = 100
 
 
 def now() -> datetime:
@@ -100,19 +101,20 @@ def _budget(value: Any) -> int:
 def _metadata(day: str, days: list[str], budget: int) -> dict[str, Any]:
     context = _context()
     identity = source()
-    if identity['commit'] != context['commit'] or NATIVE_DAILY_CALLS != 100:
+    if identity['commit'] != context['commit']:
         raise ValueError('github-live-source-or-cap')
     return {'schema': SCHEMA, **context, 'tree': identity['tree'], 'day': day,
             'days': _days(day, days), 'budget': _budget(budget),
-            'provider': 'groq', 'cap': 100, 'ref': REF_PREFIX + day}
+            'provider': 'groq', 'cap': NATIVE_DAILY_CALLS, 'ref': REF_PREFIX + day}
 
 
-def _validate_metadata(metadata: Any) -> dict[str, Any]:
+def _validate_metadata(metadata: Any, *, historical: bool = False) -> dict[str, Any]:
     fields = {'schema', 'repository', 'run_id', 'attempt', 'commit', 'tree', 'day',
               'days', 'budget', 'provider', 'cap', 'ref'}
     if (not isinstance(metadata, dict) or set(metadata) != fields
             or metadata['schema'] != SCHEMA or metadata['provider'] != 'groq'
-            or type(metadata['cap']) is not int or metadata['cap'] != NATIVE_DAILY_CALLS
+            or type(metadata['cap']) is not int or metadata['cap'] not in (
+                (LEGACY_DAILY_CAP, NATIVE_DAILY_CALLS) if historical else (NATIVE_DAILY_CALLS,))
             or type(metadata['attempt']) is not int or metadata['attempt'] != 1
             or metadata['repository'] != _context()['repository']
             or not isinstance(metadata['run_id'], str)
@@ -120,7 +122,8 @@ def _validate_metadata(metadata: Any) -> dict[str, Any]:
         raise ValueError('github-live-metadata')
     day = _day(metadata['day'])
     _days(day, metadata['days'])
-    _budget(metadata['budget'])
+    if _budget(metadata['budget']) > metadata['cap']:
+        raise ValueError('github-live-budget')
     _sha(metadata['commit'])
     _sha(metadata['tree'])
     if metadata['ref'] != REF_PREFIX + day:
@@ -195,7 +198,7 @@ def _entry(api: Api, sha: str, day: str) -> tuple[dict[str, Any], str | None]:
         # Old whole-day reservations and unknown formats are never migrated
         # or overwritten: the entire old allocation remains burned.
         raise ValueError('github-live-ledger-entry')
-    metadata = _validate_metadata(entry['metadata'])
+    metadata = _validate_metadata(entry['metadata'], historical=True)
     previous = None if entry['previous'] is None else _sha(entry['previous'])
     tree = commit.get('tree')
     parents = commit.get('parents')
@@ -225,6 +228,16 @@ def _ledger(api: Api, day: str) -> list[tuple[str, dict[str, Any]]]:
         runs.add(metadata['run_id'])
         rows.append((head, metadata))
         head = previous
+    # Preserve all historical debits and validate them under the cap in
+    # force when written. A ledger may transition 100 -> 1000 only once.
+    used = 0
+    previous_cap = LEGACY_DAILY_CAP
+    for _, metadata in reversed(rows):
+        cap = metadata['cap']
+        used += metadata['budget']
+        if cap < previous_cap or used > cap:
+            raise ValueError('github-live-ledger-cap-or-replay')
+        previous_cap = cap
     return rows
 
 
@@ -258,7 +271,7 @@ def reserve(api: Api) -> dict[str, Any]:
     if os.getenv('V2_GITHUB_E2E_DAY') not in (day, 'manual'):
         raise ValueError('github-live-authorization')
     raw_budget = os.getenv('V2_GITHUB_E2E_BUDGET', '') or str(DEFAULT_BUDGET)
-    if not re.fullmatch('[0-9]{1,3}', raw_budget):
+    if not re.fullmatch('[0-9]{1,4}', raw_budget):
         raise ValueError('github-live-budget')
     end_day = (instant + COVERAGE).date().isoformat()
     days = [day] if end_day == day else [day, end_day]
