@@ -235,3 +235,128 @@ def test_independent_reader_checks_export_after_stopping(tmp_path, monkeypatch, 
         assert events == ['stopped', 'removed', 'checked', 'volume-verified']
         assert result['issue_export']['status'] == 'CANDIDATE_EVIDENCE_PASS'
         assert not {'messages', 'active'} & result.keys()
+
+
+@pytest.mark.parametrize('scenario', ['noop', 'refactor', 'red-missing', 'baseline-fail', 'frozen-mutation',
+                                      'refactor-fail', 'refactor-mutation', 'audit-reject'])
+def test_observed_red_then_green_with_frozen_test(context, monkeypatch, scenario):
+    from opencode_pipeline import v2_tdd
+    from opencode_pipeline.v2_new_files import archive_entries
+    from opencode_pipeline.v2_output_guard import Entry
+    from scripts import v2_r13_gitlab_candidate as gitlab_candidate
+
+    source, _, out, kwargs, events, state = context
+    # Use a genuinely green baseline with a new regression test to be authored.
+    (source/'tests/test_app.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_existing(self): self.assertTrue(True)\n')
+    real.git(source, 'add', '--', 'tests/test_app.py')
+    real.git(source, 'commit', '-m', 'green baseline')
+    commit = real.git(source, 'rev-parse', 'HEAD').decode().strip()
+    if scenario == 'baseline-fail':
+        (source/'tests/test_app.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_existing(self): self.assertTrue(False)\n')
+        real.git(source, 'add', '--', 'tests/test_app.py')
+        real.git(source, 'commit', '-m', 'failing baseline')
+        commit = real.git(source, 'rev-parse', 'HEAD').decode().strip()
+    refactor_change = scenario in ('refactor', 'refactor-fail')
+    runtime = controller.qualified.load(None, None)
+    runtime.images = {}
+    path = 'tests/test_issue.py'
+    test = b'import unittest\nfrom app import value\nclass T(unittest.TestCase):\n def test_requested_value(self): self.assertEqual(value, 2)\n'
+
+    if scenario == 'red-missing':
+        test = test.replace(b'value, 2', b'value, 1')
+
+    def phase(**kw):
+        raw = kw['raw']
+        if kw['editable'] == (path,):
+            events.append('author')
+            exported = archive_entries(tuple(Entry(e.name, e.mode, test if e.name == path else e.data)
+                                              for e in validate_archive(raw)))
+            changed = [path]
+        elif kw.get('refactor_noop'):
+            events.append('refactor')
+            assert kw['required_reads'] == frozenset({'app.py'})
+            revised_code = b'value = 3\n' if scenario == 'refactor-fail' else b'value = 1 + 1\n'
+            exported = archive_entries(tuple(Entry(e.name, e.mode,
+                revised_code if e.name == 'app.py' and refactor_change else
+                test + b'# altered\n' if e.name == path and scenario == 'refactor-mutation' else e.data)
+                for e in validate_archive(raw)))
+            return exported, {'status': 'CANDIDATE_EVIDENCE_PASS', 'baseline_sha256': controller.sha(raw),
+                'export_sha256': controller.sha(exported), 'changed': ['app.py'] if refactor_change else [],
+                'read_paths': ['app.py'], 'child_result_sha256': digest('changed' if refactor_change else 'REFACTOR: NO_CHANGE')}
+        elif kw['child'] == 'developer':
+            events.append('developer')
+            exported = replace(raw)
+            if scenario == 'frozen-mutation':
+                exported = archive_entries(tuple(Entry(e.name, e.mode, test + b'# altered\n' if e.name == path else e.data)
+                    for e in validate_archive(exported)))
+            changed = ['app.py']
+        else:
+            events.append('auditor')
+            assert kw['required_reads'] == frozenset({path, 'app.py'})
+            assert 'test_requested_value' in kw['prompt']
+            return raw, {'status': 'CANDIDATE_EVIDENCE_PASS', 'baseline_sha256': controller.sha(raw),
+                         'export_sha256': controller.sha(raw), 'changed': [], 'read_paths': [path, 'app.py'],
+                         'child_result_sha256': digest('REVIEW: REJECTED' if scenario == 'audit-reject' else kw['expected_child_text'])}
+        return exported, {'status': 'CANDIDATE_EVIDENCE_PASS', 'baseline_sha256': controller.sha(raw),
+                          'export_sha256': controller.sha(exported), 'changed': changed}
+
+    def tests(repo, *a, **kw):
+        events.append('tests')
+        args = [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests']
+        if kw.get('omit_new_tests'):
+            args += ['-p', 'test_app.py']
+        result = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=20, check=False)
+        return SimpleNamespace(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+
+    monkeypatch.setattr(controller, 'phase', phase)
+    monkeypatch.setattr(v2_tdd, 'run_tests_v2', tests)
+    monkeypatch.setattr(real, 'run_tests_v2', tests)
+    if scenario in ('red-missing', 'baseline-fail', 'frozen-mutation', 'refactor-mutation', 'audit-reject'):
+        expected = {'red-missing': 'tdd-red-not-observed', 'baseline-fail': 'tdd-red-not-observed',
+                    'frozen-mutation': 'development-proof', 'refactor-mutation': 'refactor-proof',
+                    'audit-reject': 'audit-proof'}[scenario]
+        with pytest.raises(ValueError, match=expected):
+            controller.run(source, commit, out, new_tests=(path,), **kwargs)
+        assert real.git(out/'candidate', 'rev-parse', 'HEAD').decode().strip() == commit
+        assert not (out/'verified-issue.tar').exists()
+        if scenario != 'audit-reject':
+            assert 'auditor' not in events
+        if scenario in ('red-missing', 'baseline-fail'):
+            assert 'developer' not in events
+        return
+    result = controller.run(source, commit, out, new_tests=(path,), **kwargs)
+    if scenario == 'refactor-fail':
+        assert result['status'] == 'FAIL' and result['commit_after'] is None
+        assert 'auditor' not in events and not (out/'verified-issue.tar').exists()
+        return
+    assert result['status'] == 'PASS'
+    assert events == ['author', 'tests', 'tests', 'developer', 'tests', 'tests', 'refactor'] + (['tests', 'tests'] if refactor_change else []) + ['auditor']
+    assert result['tdd']['status'] == 'RED_GREEN_REFACTOR_OBSERVED'
+    assert result['tdd']['frozen_tests'] == {path: controller.sha(test)}
+    assert not result['tdd_cycle_qualified'] and not result['production_ready']
+    assert (out/'candidate'/path).read_bytes() == test
+    admission = {'new_tests': [path], 'profile': 'python-unittest', 'allowed': ['app.py']}
+    report = result['qualification']
+    last = gitlab_candidate.verify_tdd(out, admission, result, report)
+    assert last['export_sha256'] == report['tested_candidate_sha256']
+    # A claimed green status without a matching retest, or a modified RED
+    # artifact, must never be accepted by the draft publication preflight.
+    with pytest.raises(ValueError, match='gitlab-draft-tdd-proof'):
+        gitlab_candidate.verify_tdd(out, admission, result, report | {'attempts': []})
+    authored = out/'tdd-authored.tar'
+    raw = authored.read_bytes()
+    authored.write_bytes(b'wrong')
+    with pytest.raises(ValueError, match='gitlab-draft-tdd-proof'):
+        gitlab_candidate.verify_tdd(out, admission, result, report)
+    authored.write_bytes(raw)
+    assert gitlab_candidate.verify_tdd(out, admission, result, report) == last
+
+
+@pytest.mark.parametrize('paths,profile', [(('app.py',), 'python-unittest'),
+    (('tests/test_one.py', 'tests/test_two.py'), 'python-unittest'),
+    (('tests/test_one.py',), 'node'), (('tests/../test_one.py',), 'python-unittest')])
+def test_tdd_rejects_unbounded_new_test_scope(context, paths, profile):
+    source, commit, out, kwargs, events, _ = context
+    with pytest.raises(ValueError, match='issue-controller-tdd-scope'):
+        controller.run(source, commit, out, new_tests=paths, profile=profile, **kwargs)
+    assert not events and not out.exists()

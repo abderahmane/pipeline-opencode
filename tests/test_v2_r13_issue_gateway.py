@@ -312,10 +312,11 @@ def test_delegation_boundary_refuses_unapproved_output(change):
     assert [t['function']['name'] for t in send.call_args.args[0]['tools']] == ['subagent']
 
 
-@pytest.mark.parametrize('child', ['developer', 'auditor'])
-@pytest.mark.parametrize('fault', ['none', 'other-file', 'mode', 'missing-file', 'wrong-prompt',
-                                   'wrong-text', 'active', 'wrong-parent', 'new-file', 'wrong-content', 'extra-dir', 'missing-required-read', 'unexpected-verdict',
-                                   'private-volume', 'private-volume-wrong-mode'])
+@pytest.mark.parametrize('child,fault', [(child, fault) for child in ('developer', 'auditor')
+    for fault in ('none', 'other-file', 'mode', 'missing-file', 'wrong-prompt', 'wrong-text', 'active',
+                  'wrong-parent', 'new-file', 'wrong-content', 'extra-dir', 'missing-required-read',
+                  'unexpected-verdict', 'private-volume', 'private-volume-wrong-mode')]
+    + [('developer', fault) for fault in ('refactor-noop', 'refactor-noop-no-optin', 'refactor-noop-wrong-verdict')])
 def test_delegated_export_evidence(tmp_path, child, fault):
     import tarfile
 
@@ -328,8 +329,10 @@ def test_delegated_export_evidence(tmp_path, child, fault):
             'description': 'Qualification', 'prompt': prompt}
     delegation = {'id': 'delegation1', 'type': 'function', 'function': {
         'name': 'subagent', 'arguments': json.dumps(args)}}
-    leaf = call('edit' if child == 'developer' else 'read', '/work/src/app.py', 2)
-    outputs = [(delegation, ''), (leaf, ''), (None, 'child done'), (None, 'parent done')]
+    noop = fault.startswith('refactor-noop')
+    child_text = 'REFACTOR: NO_CHANGE' if noop and fault != 'refactor-noop-wrong-verdict' else 'child done'
+    leaf = call('edit' if child == 'developer' and not noop else 'read', '/work/src/app.py', 2)
+    outputs = [(delegation, ''), (leaf, ''), (None, child_text), (None, 'parent done')]
     quota = ProbeQuota(tmp_path / 'quota')
     clock = Clock()
     budget = Budget(tmp_path / 'budget.db', RUN, Limits(8, 600, 1))
@@ -382,7 +385,7 @@ def test_delegated_export_evidence(tmp_path, child, fault):
                    'agent': 'pipeline-' + child, 'model': model(child)}
     messages = {'root': [{'id': 'r0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(p2, 'orchestrator', 'r1'),
         {'id': 'r2', 'type': 'synthetic', 'metadata': {'source': 'subagent', 'state': 'completed', 'childID': 'child'},
-         'text': 'child done'}, assistant(p1, 'orchestrator', 'r3'), {'id': 'r4', 'type': 'user', 'text': root_prompt}],
+         'text': child_text}, assistant(p1, 'orchestrator', 'r3'), {'id': 'r4', 'type': 'user', 'text': root_prompt}],
         'child': [{'id': 'c0', 'type': 'idle', 'outcome': 'succeeded'}, assistant(c2, child, 'c1'),
          assistant(c1, child, 'c2'), {'id': 'c3', 'type': 'user', 'text': 'wrong' if fault == 'wrong-prompt' else prompt}]}
     if fault == 'wrong-text':
@@ -411,7 +414,7 @@ def test_delegated_export_evidence(tmp_path, child, fault):
 
     before = dict.fromkeys(READABLE, b'a')
     after = dict(before)
-    if child == 'developer':
+    if child == 'developer' and not noop:
         after['src/app.py'] = b'b'
     if fault == 'other-file':
         after['tests/test_app.py'] = b'not witnessed'
@@ -432,13 +435,16 @@ def test_delegated_export_evidence(tmp_path, child, fault):
     if fault.startswith('private-volume'):
         kwargs['private_volume'] = True
         kwargs['exported'] = archive(after, directory_mode=0o700 if fault == 'private-volume' else 0o777)
-    if fault not in ('none', 'private-volume'):
+    if noop:
+        kwargs['refactor_noop'] = fault != 'refactor-noop-no-optin'
+        kwargs['required_reads'] = frozenset({'src/app.py'})
+    if fault not in ('none', 'private-volume', 'refactor-noop'):
         with pytest.raises(ValueError, match='issue-phase-'):
             candidate.verify_export(**kwargs)
     else:
         report = candidate.verify_export(**kwargs)
         assert report['status'] == 'CANDIDATE_EVIDENCE_PASS'
-        assert report['changed'] == (['src/app.py'] if child == 'developer' else [])
+        assert report['changed'] == (['src/app.py'] if child == 'developer' and not noop else [])
         assert report['accounting']['calls'] == 4
         assert report['production_ready'] is False
     assert budget.summary()['cancelled'] is True

@@ -147,12 +147,14 @@ class DelegationCandidate:
                       active: Any, root_prompt: str, baseline: bytes, exported: bytes,
                       required_reads: frozenset[str] = frozenset(),
                       expected_child_text: str | None = None,
-                      private_volume: bool = False) -> dict[str, Any]:
+                      private_volume: bool = False, refactor_noop: bool = False) -> dict[str, Any]:
         """Reconcile supplied native pages and exports before sealing local accounting.
 
         The trusted controller must acquire the pages and archives independently;
         this check does not attest their origin, test execution or publication.
         """
+        if refactor_noop and self.child != 'developer':
+            raise ValueError('issue-phase-refactor-scope')
         self.budget.cancel()
         if self.budget.summary()['active']:
             raise ValueError('issue-phase-active-budget')
@@ -217,7 +219,9 @@ class DelegationCandidate:
                 replay[path] = replay[path].replace(old, new, -1 if replace_all else 1)
             changed = {path for path, sha in current.items() if original[path] != sha}
             if ({path: hashlib.sha256(data).hexdigest() for path, data in replay.items()} != current
-                    or (self.child == 'developer' and not changed) or (self.child == 'auditor' and changed)):
+                    or (self.child == 'developer' and not changed
+                        and not (refactor_noop and not edits and child_text == 'REFACTOR: NO_CHANGE' and reads))
+                    or (self.child == 'auditor' and changed)):
                 raise ValueError('issue-phase-unwitnessed-export')
         except (KeyError, TypeError, ValueError, AttributeError, StopIteration) as exc:
             if isinstance(exc, ValueError) and str(exc).startswith('issue-phase-'):
