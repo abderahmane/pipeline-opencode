@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "local_git": false,
+  "telegram_poll": false,
+  "project_sha256": "",
+  "max_control_requests": 1024,
+  "poll_cycles": 20
+}

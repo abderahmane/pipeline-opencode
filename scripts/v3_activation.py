@@ -126,6 +126,7 @@ def dispatch(purpose: str, args: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--policy-dir', type=Path, required=True)
+    parser.add_argument('--strict-central-config', type=Path)
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('status')
     for action in ('preview', 'select'):
@@ -149,6 +150,11 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == 'select':
                 report = store.change(args.mode, tree, args.approve)
             else:
+                if args.strict_central_config is not None:
+                    from scripts import v3_central_config, v3_operational_runner
+                    v3_operational_runner.refuse_inference(
+                        v3_central_config.parse(read_private(args.strict_central_config, v3_central_config.MAX_BYTES)),
+                        args.purpose)
                 arguments = args.arguments
                 if arguments[:1] == ['--']:
                     arguments = arguments[1:]

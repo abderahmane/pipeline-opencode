@@ -305,6 +305,20 @@ class Orchestrator:
         with self._telegram_lock:
             return self._telegram.handle(update, now=now)
 
+    def telegram_poll_once(
+        self,
+        api: Any,
+        offset: int | None,
+        *,
+        clock: Callable[[], float],
+        authorized: bool,
+    ) -> int | None:
+        self._require("telegram_control")
+        self._approval(authorized)
+        assert self._telegram is not None
+        with self._telegram_lock:
+            return telegram.poll_once(api, self._telegram, offset, clock=clock)
+
     def telegram_notification(
         self, *, authorized: bool, deliver: Callable[[str], None] | None = None
     ) -> str | None:

@@ -44,10 +44,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--routing-input', type=Path, required=True)
     parser.add_argument('--routing-ledger', type=Path, required=True)
     parser.add_argument('--routing-approve', required=True)
+    parser.add_argument('--strict-central-config', type=Path)
     args = parser.parse_args(argv)
     token = os.environ.pop('GITLAB_TOKEN', '')
     password = os.environ.pop('V2_FREELLMAPI_ADMIN_PASSWORD', '')
     try:
+        if args.strict_central_config is not None:
+            from scripts import v3_central_config, v3_operational_runner
+            v3_operational_runner.refuse_inference(
+                v3_central_config.parse(read_private(args.strict_central_config, v3_central_config.MAX_BYTES)),
+                'private-issue')
         row = parse_json(read_private(args.routing_input, v3_routing.MAX_INPUT))
         result = run(args, row, dict(os.environ), token, password, now=int(time.time()))
     except (ValueError, TypeError, OSError, RuntimeError, KeyError, AttributeError, sqlite3.Error):

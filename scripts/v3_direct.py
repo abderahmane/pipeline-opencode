@@ -172,12 +172,18 @@ def main(argv: list[str] | None = None) -> int:
         candidate.add_argument('--seconds', type=int, default=180)
         candidate.add_argument('--timeout', type=int, default=120)
         candidate.add_argument('--authorize-public-code', action='store_true')
+        candidate.add_argument('--strict-central-config', type=Path)
         if action == 'run-routed-public-candidate':
             candidate.add_argument('--routing-input', type=Path, required=True)
             candidate.add_argument('--routing-ledger', type=Path, required=True)
             candidate.add_argument('--routing-approve', required=True)
     a = parser.parse_args(argv)
     try:
+        if a.action in ('run-public-candidate', 'run-routed-public-candidate') and a.strict_central_config is not None:
+            from scripts import v3_central_config, v3_operational_runner
+            v3_operational_runner.refuse_inference(
+                v3_central_config.parse(read_private(a.strict_central_config, v3_central_config.MAX_BYTES)),
+                'public-edit')
         if a.action == 'profile':
             report = profile()
         elif a.action == 'check-image':
