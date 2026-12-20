@@ -96,6 +96,10 @@ COPY BITBUCKET.md ./
 COPY FORGES.md ./
 # Idem pour le guide des trackers de tâches.
 COPY TRACKERS.md ./
+# V3 : les deux exemples sont lus par pytest, les quatre guides par le
+# contrat des liens du README. Copie explicite dans l'image de TEST seulement.
+COPY v3-central-config.example.json v3-recovered.example.json ./
+COPY V3_08_14_RECONSTRUCTION.md V3_INTEGRATION_STATUS.md V3_29_C2_CENTRAL_CONFIG.md V3_29_C3_ORCHESTRATOR.md ./
 # Test des regles fail-closed du relais : copie dans /app uniquement pour pytest.
 COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh
 COPY config/relay/healthcheck.sh ./config/relay/healthcheck.sh

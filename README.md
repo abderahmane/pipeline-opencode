@@ -73,11 +73,11 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 
 ## Candidat V3 — extensions facultatives V3.8 à V3.29 C5
 
-Le socle V3.0–V3.7 reste distinct de V1/V2. Les extensions sont disponibles dans `scripts/v3_*.py` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.
+Le socle V3.0–V3.7 reste distinct de V1/V2. Les extensions sont disponibles dans les modules Python V3 du répertoire `scripts/` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.
 
 Les lots V3.8–V3.14 sont une [reconstruction locale sur notes fonctionnelles](V3_08_14_RECONSTRUCTION.md), non les sources historiques originales.
 
-Voir [l'état de consolidation V3](V3_INTEGRATION_STATUS.md), [la configuration centrale C2](V3_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](V3_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément sous `scripts/v3_qualification_tools`. Ne pas confondre réussite hors ligne et qualification de production.
+Voir [l'état de consolidation V3](V3_INTEGRATION_STATUS.md), [la configuration centrale C2](V3_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](V3_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément dans le sous-répertoire `v3_qualification_tools` de `scripts/`. Ne pas confondre réussite hors ligne et qualification de production.
 
 ## Documentation
 
