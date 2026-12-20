@@ -6,6 +6,7 @@ are never automatically replayed. A trusted runner must supply stable IDs.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sqlite3
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from scripts.v3_orchestrator import OPERATIONS, Orchestrator
+from scripts.v3_recovered_lots import Issue
 
 T = TypeVar("T")
 
@@ -27,6 +29,10 @@ class DuplicateOperation(RuntimeError):
 
 
 class IdentityConflict(DuplicateOperation):
+    pass
+
+
+class DuplicateIssue(DuplicateOperation):
     pass
 
 
@@ -40,6 +46,8 @@ class Config:
     operations: tuple[str, ...] = ()
     max_records: int = 100_000
     busy_timeout_ms: int = 5_000
+    deduplicate_issues: bool = False
+    max_issue_reservations: int = 100_000
 
     def __post_init__(self) -> None:
         if (
@@ -48,11 +56,18 @@ class Config:
             or any(type(n) is not str or n not in OPERATIONS for n in self.operations)
             or len(set(self.operations)) != len(self.operations)
             or (not self.enabled and self.operations)
+            or type(self.deduplicate_issues) is not bool
+            or (self.deduplicate_issues and "recovered" not in self.operations)
         ):
             raise ValueError("invalid journal policy")
         for key in ("max_records", "busy_timeout_ms"):
             if type(getattr(self, key)) is not int or getattr(self, key) <= 0:
                 raise ValueError(key)
+        if (
+            type(self.max_issue_reservations) is not int
+            or not 1 <= self.max_issue_reservations <= 1_000_000
+        ):
+            raise ValueError("invalid issue reservation capacity")
         if self.busy_timeout_ms > 2_147_483_647:
             raise ValueError("SQLite busy timeout out of range")
 
@@ -63,6 +78,8 @@ class Config:
             "operations",
             "max_records",
             "busy_timeout_ms",
+            "deduplicate_issues",
+            "max_issue_reservations",
         }:
             raise ValueError("invalid journal settings")
         data = dict(value)
@@ -92,10 +109,48 @@ def _approval(authorized: bool) -> None:
         raise PermissionError("trusted runner approval required")
 
 
+def _issue_key(issue_id: str) -> str:
+    if not isinstance(issue_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", issue_id
+    ):
+        raise ValueError("invalid stable issue ID")
+    return hashlib.sha256(issue_id.encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class IssueGroup:
+    project_sha256: str
+    issue_ids: tuple[str, ...]
+
+    def keys(self) -> tuple[tuple[str, str], ...]:
+        project = _digest(self.project_sha256)
+        if not isinstance(self.issue_ids, tuple) or not 1 <= len(self.issue_ids) <= 64:
+            raise ValueError("invalid issue group")
+        keys = tuple((project, _issue_key(i)) for i in self.issue_ids)
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate issue in group")
+        return keys
+
+
 class Journal:
-    def __init__(self, root: Path, config: Config, *, create: bool = False):
+    def __init__(
+        self,
+        root: Path,
+        config: Config,
+        *,
+        create: bool = False,
+        issue_history: tuple[tuple[str, str], ...] | None = None,
+    ):
+        """Explicit opt-in schema migration; prior issue identities need operator reconciliation."""
+
         if not isinstance(config, Config) or not config.enabled:
             raise PermissionError("transaction journal disabled")
+        if issue_history is not None and (
+            not config.deduplicate_issues
+            or not isinstance(issue_history, tuple)
+            or len(issue_history) > config.max_issue_reservations
+        ):
+            raise ValueError("invalid historical issue reservation import")
         self.config = config
         self.root = root.absolute()
         self.path = self.root / "journal.sqlite3"
@@ -110,7 +165,7 @@ class Journal:
             os.close(fd)
         with self._transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise ValueError("unsupported journal schema")
             if version == 0:
                 if not create:
@@ -127,6 +182,85 @@ class Journal:
                     created_at_ns INTEGER NOT NULL, updated_at_ns INTEGER NOT NULL,
                     evidence_sha256 TEXT)""")
                 db.execute("PRAGMA user_version=1")
+                version = 1
+            if version == 2:
+                # A missing table must not be recreated as empty history.
+                db.execute(
+                    "SELECT project_sha256,issue_sha256,operation_id FROM issue_reservations LIMIT 0"
+                )
+                complete = self._coverage_complete(db)
+                if config.deduplicate_issues and not complete:
+                    if issue_history is None:
+                        raise ValueError(
+                            "review unguarded recovered operations before reactivation"
+                        )
+                    self._import_history(db, issue_history)
+                    db.execute(
+                        "UPDATE issue_guard_state SET complete=1 WHERE singleton=1"
+                    )
+                elif issue_history is not None:
+                    raise ValueError(
+                        "history import only during migration or coverage recovery"
+                    )
+            elif config.deduplicate_issues:
+                if (
+                    issue_history is None
+                    and db.execute(
+                        "SELECT 1 FROM operations WHERE operation='recovered' LIMIT 1"
+                    ).fetchone()
+                    is not None
+                ):
+                    raise ValueError(
+                        "review prior recovered operations and supply explicit issue history"
+                    )
+                db.execute("""CREATE TABLE issue_reservations (
+                    project_sha256 TEXT NOT NULL, issue_sha256 TEXT NOT NULL,
+                    operation_id TEXT REFERENCES operations(operation_id),
+                    PRIMARY KEY(project_sha256,issue_sha256))""")
+                db.execute("""CREATE TABLE issue_guard_state (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    complete INTEGER NOT NULL CHECK(complete IN (0,1)))""")
+                db.execute("INSERT INTO issue_guard_state VALUES (1,1)")
+                self._import_history(db, issue_history or ())
+                db.execute("PRAGMA user_version=2")
+
+    @staticmethod
+    def _coverage_complete(db: sqlite3.Connection) -> bool:
+        row = db.execute(
+            "SELECT complete FROM issue_guard_state WHERE singleton=1"
+        ).fetchone()
+        if row is None or row[0] not in (0, 1):
+            raise ValueError("invalid issue history coverage state")
+        return bool(row[0])
+
+    def _import_history(
+        self, db: sqlite3.Connection, history: tuple[tuple[str, str], ...]
+    ) -> None:
+        if (
+            db.execute(
+                "SELECT 1 FROM operations WHERE operation='recovered' AND state IN ('in_progress','uncertain') LIMIT 1"
+            ).fetchone()
+            is not None
+        ):
+            raise ValueError(
+                "reconcile pending recovered operations before history import"
+            )
+        keys = []
+        for item in history:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise ValueError("invalid historical issue")
+            keys.append((_digest(item[0]), _issue_key(item[1])))
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate historical issue")
+        db.executemany(
+            "INSERT INTO issue_reservations VALUES (?,?,NULL) ON CONFLICT(project_sha256,issue_sha256) DO NOTHING",
+            keys,
+        )
+        if (
+            db.execute("SELECT count(*) FROM issue_reservations").fetchone()[0]
+            > self.config.max_issue_reservations
+        ):
+            raise CapacityExceeded("issue reservation capacity reached")
 
     def _check_root(self) -> None:
         if self.root.resolve() != self.root or not self.root.is_dir():
@@ -169,6 +303,7 @@ class Journal:
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             yield db
             db.execute("COMMIT")
@@ -187,6 +322,7 @@ class Journal:
         config_sha256: str,
         request_sha256: str,
         authorized: bool,
+        issue_group: IssueGroup | None = None,
     ) -> None:
         _approval(authorized)
         _id(operation_id)
@@ -194,6 +330,15 @@ class Journal:
         _digest(request_sha256)
         if operation not in self.config.operations:
             raise PermissionError("operation not allowed by journal policy")
+        keys: tuple[tuple[str, str], ...] = ()
+        if issue_group is not None:
+            if (
+                not self.config.deduplicate_issues
+                or operation != "recovered"
+                or not isinstance(issue_group, IssueGroup)
+            ):
+                raise PermissionError("issue reservation not enabled for operation")
+            keys = issue_group.keys()
         with self._transaction() as db:
             row = db.execute(
                 "SELECT * FROM operations WHERE operation_id=?", (operation_id,)
@@ -215,6 +360,36 @@ class Journal:
                 raise CapacityExceeded(
                     "journal capacity reached; no automatic eviction"
                 )
+            if keys:
+                if not self._coverage_complete(db):
+                    raise PermissionError(
+                        "issue history requires manual reconciliation"
+                    )
+                for key in keys:
+                    if (
+                        db.execute(
+                            "SELECT 1 FROM issue_reservations WHERE project_sha256=? AND issue_sha256=?",
+                            key,
+                        ).fetchone()
+                        is not None
+                    ):
+                        raise DuplicateIssue(
+                            "issue already reserved; no automatic replay"
+                        )
+                if (
+                    db.execute("SELECT count(*) FROM issue_reservations").fetchone()[0]
+                    + len(keys)
+                    > self.config.max_issue_reservations
+                ):
+                    raise CapacityExceeded("issue reservation capacity reached")
+            if (
+                operation == "recovered"
+                and not self.config.deduplicate_issues
+                and db.execute("PRAGMA user_version").fetchone()[0] == 2
+            ):
+                # Conservative: C4 v1 did not distinguish recovered methods in its journal.
+                # An unguarded recovered admission invalidates coverage until reviewed.
+                db.execute("UPDATE issue_guard_state SET complete=0 WHERE singleton=1")
             now = time.time_ns()
             db.execute(
                 "INSERT INTO operations VALUES (?,?,?,?,?,?,?,NULL)",
@@ -228,6 +403,32 @@ class Journal:
                     now,
                 ),
             )
+            if keys:
+                db.executemany(
+                    "INSERT INTO issue_reservations VALUES (?,?,?)",
+                    [(project, issue, operation_id) for project, issue in keys],
+                )
+
+    def issue_status(self, project_sha256: str, issue_id: str) -> dict[str, Any] | None:
+        if not self.config.deduplicate_issues:
+            raise PermissionError("issue reservation disabled")
+        key = (_digest(project_sha256), _issue_key(issue_id))
+        with self._transaction() as db:
+            row = db.execute(
+                """SELECT r.operation_id, o.state
+                FROM issue_reservations r LEFT JOIN operations o USING(operation_id)
+                WHERE r.project_sha256=? AND r.issue_sha256=?""",
+                key,
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "operation_id": row["operation_id"],
+                "state": row["state"]
+                if row["operation_id"] is not None
+                else "historical",
+                "retry_allowed": False,
+            }
 
     def _transition(
         self, operation_id: str, old: str, new: str, evidence: str | None = None
@@ -250,6 +451,7 @@ class Journal:
         config_sha256: str,
         request_sha256: str,
         authorized: bool,
+        issue_group: IssueGroup | None = None,
     ) -> T:
         if not callable(call):
             raise ValueError("trusted callback required")
@@ -259,6 +461,7 @@ class Journal:
             config_sha256=config_sha256,
             request_sha256=request_sha256,
             authorized=authorized,
+            issue_group=issue_group,
         )
         try:
             result = call()
@@ -386,6 +589,17 @@ class TransactionalOrchestrator:
         _approval(authorized)
         if not isinstance(method, str) or method not in METHODS:
             raise ValueError("unsupported transactional method")
+        if (
+            method == "recovered_prepare_batch"
+            and self.journal.config.deduplicate_issues
+        ):
+            return self._prepare_guarded(
+                *args,
+                operation_id=operation_id,
+                request_sha256=request_sha256,
+                authorized=authorized,
+                **kwargs,
+            )
         if method in RECOVERED_WRITES:
             # Refuse disabled features before reserving an operation ID.
             self.facade._recovered(RECOVERED_WRITES[method], authorized)
@@ -398,6 +612,43 @@ class TransactionalOrchestrator:
             config_sha256=self.facade.status()["config_sha256"],
             request_sha256=request_sha256,
             authorized=True,
+        )
+
+    def _prepare_guarded(
+        self,
+        source: Path,
+        out: Path,
+        commit: str,
+        batch_id: str,
+        issues: list[Issue],
+        *,
+        project_sha256: str,
+        operation_id: str,
+        request_sha256: str,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        cfg = self.facade._recovered("parallel", authorized)
+        if (
+            not isinstance(issues, list)
+            or not 1 <= len(issues) <= cfg.max_issues
+            or not all(
+                isinstance(i, Issue) and len(i.paths) <= cfg.max_paths_per_issue
+                for i in issues
+            )
+        ):
+            raise ValueError("invalid guarded issue group")
+        snapshot = list(issues)
+        group = IssueGroup(project_sha256, tuple(i.issue_id for i in snapshot))
+        return self.journal.execute(
+            lambda: self.facade.recovered_prepare_batch(
+                source, out, commit, batch_id, snapshot, authorized=True
+            ),
+            operation_id=operation_id,
+            operation="recovered",
+            config_sha256=self.facade.status()["config_sha256"],
+            request_sha256=request_sha256,
+            authorized=authorized,
+            issue_group=group,
         )
 
     async def observe_existing_async(

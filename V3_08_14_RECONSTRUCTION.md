@@ -11,7 +11,7 @@ appel IA, fournisseur, forge distante, installation de plugin ou publication.
 | V3.9 | `catalog_preview` | Inventaire Python/Node/Rust/Go/Java/Flutter/Docker, catalogue local explicitement approuvé, permissions, version, SHA-256 ; aucune installation. |
 | V3.10 | `AuditBatch` | Un auditeur par défaut, jusqu'à trois sur autorisation et budget supplémentaires, clés distinctes, reçus Ed25519 liés au même candidat ; aucune sollicitation réelle. |
 | V3.11 | `diagnose` | Classification des journaux GitHub/GitLab fournis localement, commit concordant et empreintes ; ni collecte distante ni authentification du journal. |
-| V3.12 | `prepare_batch` | Préparation Git locale de copies indépendantes, deux travailleurs par défaut, contrôle des périmètres et conflits, réservation par lot ; ni exécution des issues ni publication ; pas de dédoublonnage inter-lots. |
+| V3.12 | `prepare_batch` | Préparation Git locale de copies indépendantes, deux travailleurs par défaut, contrôle des périmètres et conflits, réservation par lot ; ni exécution des issues ni publication ; dédoublonnage inter-lots facultatif via C4, pas via API directe. |
 | V3.13 | `ErrorMemory` | SQLite local privé, identifiants par projet, catégorie, correction et preuve référencées par empreintes, idempotence ; pas de journal brut ni réapplication automatique. |
 | V3.14 | `selection_preview` | Routage V3.6 et mesures V3.21, quotas, prix déclarés nuls et coût mesuré nul, rôle compatible ; pas de validation fournisseur ni changement de modèle automatique. |
 
@@ -48,8 +48,8 @@ l'autorisation explicite reste obligatoire pour chaque appel de façade.
   un identifiant déjà réservé n'est jamais rejoué. Une exception laisse
   une opération incertaine à rapprocher manuellement. Les API directes
   restent disponibles ; seul un passage par l'adaptateur C4 bénéficie
-  de cette protection. Aucun dédoublonnage automatique inter-lots avec
-  des identifiants d'opération différents n'est revendiqué.
+  de cette protection. Le [registre C4](V3_29_C4_TRANSACTION_JOURNAL.md#protection-inter-lots-optionnel)
+  peut en plus refuser une même issue stable entre lots dans une base intacte.
 
 Le branchement au runner distant réel et la qualification de ses
 transports, ainsi que le pilotage Telegram, restent distincts. La
