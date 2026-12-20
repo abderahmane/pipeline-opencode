@@ -1,0 +1,19 @@
+test_already_paused_and_terminal (test_v3_telegram.BotTests.test_already_paused_and_terminal) ... ok
+test_api_no_redirect_and_error_redacted (test_v3_telegram.BotTests.test_api_no_redirect_and_error_redacted) ... ok
+test_cancel_and_restart_invalidate_challenge (test_v3_telegram.BotTests.test_cancel_and_restart_invalidate_challenge) ... ok
+test_checkpoint_change_and_expiry (test_v3_telegram.BotTests.test_checkpoint_change_and_expiry) ... ok
+test_duplicate_batch_and_invalid_result (test_v3_telegram.BotTests.test_duplicate_batch_and_invalid_result) ... ok
+test_failed_pause_is_not_success (test_v3_telegram.BotTests.test_failed_pause_is_not_success) ... ok
+test_forwarded_or_bot_message_ignored (test_v3_telegram.BotTests.test_forwarded_or_bot_message_ignored) ... ok
+test_invalid_scope (test_v3_telegram.BotTests.test_invalid_scope) ... ok
+test_pause_confirm_one_use_and_replay (test_v3_telegram.BotTests.test_pause_confirm_one_use_and_replay) ... ok
+test_poller_ack_and_private_recipient (test_v3_telegram.BotTests.test_poller_ack_and_private_recipient) ... ok
+test_status_redacted (test_v3_telegram.BotTests.test_status_redacted) ... ok
+test_transport_failure_redacted (test_v3_telegram.BotTests.test_transport_failure_redacted) ... ok
+test_unauthorized_group_stale_and_future (test_v3_telegram.BotTests.test_unauthorized_group_stale_and_future) ... ok
+test_unknown_commands_no_dispatch (test_v3_telegram.BotTests.test_unknown_commands_no_dispatch) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.017s
+
+OK

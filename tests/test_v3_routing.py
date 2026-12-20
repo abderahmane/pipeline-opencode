@@ -71,15 +71,24 @@ def test_nonzero_unknown_or_untyped_tariff(field, value):
 @pytest.mark.parametrize('variant', ['missing', 'duplicate', 'foreign', 'future', 'expired', 'long', 'account', 'empty', 'missing-price'])
 def test_invalid_quote_inventory(variant):
     q = quotes()
-    if variant == 'missing': q.pop()
-    elif variant == 'duplicate': q.append(copy.deepcopy(q[0]))
-    elif variant == 'foreign': q[0]['model'] = 'omniroute/auto'
-    elif variant == 'future': q[0]['observed_at'] = NOW + 1
-    elif variant == 'expired': q[0]['expires_at'] = NOW
-    elif variant == 'long': q[0]['expires_at'] = NOW + 3600
-    elif variant == 'account': q[0]['account_sha256'] = 'f' * 64
-    elif variant == 'empty': q[0]['tiers'] = []
-    elif variant == 'missing-price': del q[0]['tiers'][0]['request']
+    if variant == 'missing':
+        q.pop()
+    elif variant == 'duplicate':
+        q.append(copy.deepcopy(q[0]))
+    elif variant == 'foreign':
+        q[0]['model'] = 'omniroute/auto'
+    elif variant == 'future':
+        q[0]['observed_at'] = NOW + 1
+    elif variant == 'expired':
+        q[0]['expires_at'] = NOW
+    elif variant == 'long':
+        q[0]['expires_at'] = NOW + 3600
+    elif variant == 'account':
+        q[0]['account_sha256'] = 'f' * 64
+    elif variant == 'empty':
+        q[0]['tiers'] = []
+    elif variant == 'missing-price':
+        del q[0]['tiers'][0]['request']
     with pytest.raises(ValueError):
         routing.preview(request(), q, now=NOW)
 

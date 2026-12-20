@@ -7,10 +7,12 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_v3_ecc_catalog import export  # noqa: F401
+from test_v3_ecc_catalog import export as export_fixture
 
 from scripts import v3_ecc_native as native
 from scripts import v3_runner_resume as resume
+
+export = export_fixture
 
 KEY = bytes.fromhex('23' * 32)
 IMAGE = 'sha256:' + 'a' * 64

@@ -2,10 +2,12 @@
 import json
 
 import pytest
-from test_v3_ecc_catalog import export  # noqa: F401
+from test_v3_ecc_catalog import export as export_fixture
 
 from scripts import v3_ecc_native as native
 from scripts.ecc_v3_port import worker
+
+export = export_fixture
 
 
 def test_every_case_has_a_fixed_native_launch(export):

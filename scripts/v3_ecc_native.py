@@ -146,7 +146,7 @@ def valid_result(plan: dict[str, Any], row: dict[str, Any]) -> bool:
 def summary(plans: list[dict[str, Any]], results: dict[str, dict[str, Any]]) -> dict[str, Any]:
     if set(results) - {p['case'] for p in plans}:
         raise ValueError('V3 unknown native case')
-    cases = []
+    cases: list[dict[str, str]] = []
     for p in plans:
         status = ('PASS' if valid_result(p, results[p['case']]) else 'BLOCKED') if p['case'] in results else 'NOT_RUN'
         cases.extend({'case': name, 'status': status} for name in p['covers'])

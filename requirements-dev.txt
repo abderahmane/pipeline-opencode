@@ -8,3 +8,6 @@ mypy==1.11.2
 types-requests==2.32.0.20240914
 # lint (lot 13) : voir ruff.toml
 ruff==0.16.10
+
+# Vérification des reçus Ed25519 V3 (tests ; runtime opt-in séparé).
+cryptography==50.0.0

@@ -1,0 +1,181 @@
+{
+  "active_model": null,
+  "enabled": false,
+  "models": [
+    "groq/openai/gpt-oss-20b",
+    "groq/openai/gpt-oss-120b",
+    "opencode/big-pickle"
+  ],
+  "modules": {
+    "architecture": {
+      "enabled": false,
+      "hotspot_limit": 20,
+      "max_entries": 200000,
+      "max_files": 20000,
+      "max_source_bytes": 1048576,
+      "max_total_bytes": 67108864,
+      "timeout_seconds": 30,
+      "typescript_module": null
+    },
+    "architecture_advanced": {
+      "aliases": null,
+      "base_dir": ".",
+      "concat": true,
+      "enabled": false,
+      "extension_substitution": false,
+      "js_dynamic": true,
+      "max_files": 20000,
+      "max_refs": 100000,
+      "max_source_bytes": 1048576,
+      "max_total_bytes": 67108864,
+      "python_dynamic": true,
+      "resolve_aliases": true,
+      "timeout_seconds": 30,
+      "tsconfig": null,
+      "typescript_module": null
+    },
+    "backup": {
+      "allow_restore": false,
+      "enabled": false,
+      "interval_seconds": 3600,
+      "max_files": 256,
+      "max_total_bytes": 67108864,
+      "paths": []
+    },
+    "dashboard_auto": {
+      "days": 7,
+      "enabled": false,
+      "format": "json",
+      "interval_seconds": 60,
+      "max_events": 20000,
+      "min_sample": 20,
+      "retention_days": 30,
+      "sources": [
+        "local_observed",
+        "operator_declared",
+        "synthetic"
+      ]
+    },
+    "dependencies": {
+      "enabled": false,
+      "max_entries": 100000,
+      "max_file_bytes": 16777216,
+      "max_files": 2000,
+      "max_rows": 100000,
+      "max_total_bytes": 67108864
+    },
+    "dependencies_live": {
+      "allow_network": false,
+      "enabled": false,
+      "max_pages": 5,
+      "max_requests": 100,
+      "max_response_bytes": 4194304,
+      "osv_enabled": true,
+      "public_packages": [],
+      "registry_enabled": true,
+      "timeout_seconds": 10
+    },
+    "independent_audit": {
+      "allow_dispatch": false,
+      "enabled": false,
+      "max_evidence": 256,
+      "max_findings": 100,
+      "max_report_bytes": 262144,
+      "model": "",
+      "public_key_hex": "",
+      "reviewer_id": "",
+      "scopes": [
+        "regression",
+        "live-contracts",
+        "security",
+        "configuration"
+      ],
+      "ttl_seconds": 3600
+    },
+    "measurement": {
+      "capture_cost": false,
+      "enabled": false,
+      "max_duration_ms": 604800000,
+      "max_events": 20000,
+      "source": "synthetic"
+    },
+    "performance": {
+      "days": 7,
+      "enabled": false,
+      "max_bytes": 8388608,
+      "max_events": 20000,
+      "min_sample": 20
+    },
+    "provider_health": {
+      "approval_ttl_seconds": 120,
+      "cooldown_seconds": 600,
+      "enabled": false,
+      "failure_threshold_bps": 5000,
+      "healthy_max_failure_bps": 1000,
+      "max_age_seconds": 300,
+      "min_evaluated": 20,
+      "source": "local_observed",
+      "window_seconds": 900
+    },
+    "qualification_final": {
+      "enabled": false,
+      "max_file_bytes": 2097152,
+      "syntax_timeout_seconds": 30,
+      "test_timeout_seconds": 180,
+      "typescript_module": null
+    },
+    "selection": {
+      "approval_ttl_seconds": 120,
+      "days": 7,
+      "enabled": false,
+      "max_mean_cost_usd_micros": null,
+      "max_p95_ms": null,
+      "min_evaluated": 20,
+      "min_remaining_requests": 1,
+      "min_success_bps": 9000,
+      "min_successes_for_latency": 20,
+      "priorities": [
+        "success",
+        "latency"
+      ],
+      "quota_max_age_seconds": 300,
+      "require_quota": true,
+      "source": "local_observed"
+    },
+    "telegram": {
+      "confirmation_seconds": 120,
+      "enabled": false,
+      "future_skew": 5,
+      "max_message_age": 120,
+      "max_response_bytes": 1048576,
+      "network_timeout": 35,
+      "poll_limit": 25,
+      "poll_timeout": 25
+    },
+    "telegram_control": {
+      "allowed_actions": [],
+      "batch_size": 25,
+      "confirmation_seconds": 120,
+      "enabled": false,
+      "future_tolerance": 5,
+      "max_message_age": 120,
+      "notification_states": [
+        "blocked",
+        "completed",
+        "failed",
+        "idle",
+        "paused",
+        "pausing",
+        "resuming",
+        "running",
+        "starting",
+        "stopped",
+        "stopping"
+      ],
+      "notifications": false,
+      "operator_id": null,
+      "poll_timeout": 25
+    }
+  },
+  "schema": "v3-central-config/1"
+}

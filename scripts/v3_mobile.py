@@ -14,7 +14,7 @@ import re
 import stat
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from opencode_pipeline.v2_acceptance_resume import read_private
 from scripts import v3_ecc_catalog as catalogue
@@ -152,7 +152,7 @@ def server(root: Path, key: bytes, token: str, port: int) -> HTTPServer:
             self.close_connection = True
 
         def check(self) -> bool:
-            if self.headers.get_all('Host') != [f'127.0.0.1:{self.server.server_address[1]}']:
+            if self.headers.get_all('Host') != [f'127.0.0.1:{cast(HTTPServer, self.server).server_port}']:
                 self.send(403, b'{"error":"forbidden"}')
                 return False
             auth = self.headers.get_all('Authorization') or []
@@ -184,7 +184,7 @@ def server(root: Path, key: bytes, token: str, port: int) -> HTTPServer:
             if self.path != '/api/pause':
                 self.send(404, b'{"error":"not found"}')
                 return
-            origin = f'http://127.0.0.1:{self.server.server_address[1]}'
+            origin = f'http://127.0.0.1:{cast(HTTPServer, self.server).server_port}'
             if (self.headers.get_all('Origin') != [origin] or self.headers.get_all('X-V3-Action') != ['pause']
                     or self.headers.get_all('Content-Type') != ['application/json'] or self.headers.get_all('Transfer-Encoding')):
                 self.send(403, b'{"error":"forbidden"}')

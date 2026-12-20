@@ -37,6 +37,9 @@ jobs:
       - name: Dépendances verrouillées
         working-directory: ${{ runner.temp }}/v3-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: TypeScript verrouillé (tests d’analyse V3)
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: npm ci --prefix scripts/v3_qualification_tools --ignore-scripts --no-audit --no-fund
       - name: Contrôles statiques
         working-directory: ${{ runner.temp }}/v3-reviewed
         run: |
@@ -44,6 +47,8 @@ jobs:
           mypy --show-error-codes --no-pretty
       - name: Régression intégrale
         working-directory: ${{ runner.temp }}/v3-reviewed
+        env:
+          V3_TEST_TYPESCRIPT: ${{ runner.temp }}/v3-reviewed/scripts/v3_qualification_tools/node_modules/typescript/lib/typescript.js
         run: >-
           python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v3-regression"
           --timeout 1200 --shutdown-grace 45 --

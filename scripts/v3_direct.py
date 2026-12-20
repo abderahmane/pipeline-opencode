@@ -95,9 +95,10 @@ def validate(a: argparse.Namespace) -> None:
 
 
 def read_task(a: argparse.Namespace) -> str:
-    if not a.task_file.is_file() or a.task_file.stat().st_size > 32000:
+    task_file: Path = a.task_file
+    if not task_file.is_file() or task_file.stat().st_size > 32000:
         raise ValueError('v3-task-limit')
-    with a.task_file.open('rb') as stream:
+    with task_file.open('rb') as stream:
         task = stream.read(32001).decode('utf-8')
     if not task.strip() or len(task.encode()) > 32000:
         raise ValueError('v3-task-limit')
