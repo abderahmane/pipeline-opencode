@@ -1,0 +1,111 @@
+# V3-only regression. This workflow never qualifies a real provider or publishes.
+name: qualification-v3
+on:
+  push:
+    branches: [opencode-v3]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v3-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  offline-regression:
+    if: github.ref_name == 'opencode-v3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Configure Git temporaire
+        run: |
+          git config --global user.name 'CI qualification V3'
+          git config --global user.email 'ci@example.com'
+          git config --global commit.gpgsign false
+      - name: Clone exact avec tags historiques
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v3-reviewed" "$GITHUB_SHA" --release-tags
+      - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Contrôles statiques
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: |
+          ruff check .
+          mypy --show-error-codes --no-pretty
+      - name: Régression intégrale
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: >-
+          python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v3-regression"
+          --timeout 1200 --shutdown-grace 45 --
+          tests scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v3.xml"
+      - name: Contrats ECC Node et inventaire
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: |
+          set -o pipefail
+          node --test scripts/ecc_v2_port/test_*.mjs scripts/ecc_v3_port/test_*.mjs | tee "$RUNNER_TEMP/v3-ecc-node.txt"
+          python -m scripts.v3_ecc_catalog inventory > "$RUNNER_TEMP/v3-ecc-inventory.json"
+          python -m scripts.v3_direct profile > "$RUNNER_TEMP/v3-native-direct-profile.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v3-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v3.xml
+            ${{ runner.temp }}/v3-regression/
+            ${{ runner.temp }}/v3-ecc-node.txt
+            ${{ runner.temp }}/v3-ecc-inventory.json
+            ${{ runner.temp }}/v3-native-direct-profile.json
+          if-no-files-found: warn
+          retention-days: 7
+  native-ecc:
+    # One V3 campaign: run only after the complete static/offline regression.
+    needs: offline-regression
+    if: github.ref_name == 'opencode-v3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clone exact avec tags historiques
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v3-native-reviewed" "$GITHUB_SHA" --release-tags
+      - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v3-native-reviewed
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Qualification native ECC sans fournisseur réel
+        working-directory: ${{ runner.temp }}/v3-native-reviewed
+        run: >-
+          python -m scripts.v3_final_qualification --authorize-synthetic
+          --out "$RUNNER_TEMP/v3-native-final"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v3-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v3-native-final/summary.json
+            ${{ runner.temp }}/v3-native-final/ecc-source-tests.xml
+            ${{ runner.temp }}/v3-native-final/ecc-vault-tests.txt
+            ${{ runner.temp }}/v3-native-final/native/report.json
+            ${{ runner.temp }}/v3-native-final/native/*.log
+            ${{ runner.temp }}/v3-native-final/image-build.log
+          if-no-files-found: warn
+          retention-days: 7
