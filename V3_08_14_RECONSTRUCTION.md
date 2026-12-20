@@ -27,12 +27,34 @@ Les plafonds de ressources sont documentés dans l'exemple, validés par
 autorisations explicites) ne sont pas contournables par configuration.
 
 Les fonctions sont des API locales appelées explicitement par un opérateur
-ou futur adaptateur de confiance. La configuration est séparée du schéma
-C2 historique afin de ne pas modifier les empreintes des configurations
-validées préexistantes. Le branchement de ces API au runner réel, leur
-pilotage depuis Telegram et leur intégration au flux C3/C4 exigent un lot
-d'intégration et une qualification distincts. Ne pas traiter leur présence
-comme une activation opérationnelle.
+ou adaptateur de confiance. La configuration centrale C2 accepte maintenant
+`modules.recovered` selon le même schéma que `v3-recovered.example.json`.
+La valeur par défaut est omise de la représentation canonique C2 : les
+empreintes de configurations historiques restent identiques. L'exemple
+central documente tous les paramètres. Activer ensuite l'opération
+`recovered` de la politique C3 et les interrupteurs nécessaires ;
+l'autorisation explicite reste obligatoire pour chaque appel de façade.
+
+- Les sept lots disposent d'une méthode nommée dans `Orchestrator`.
+- La sélection V3.14 utilise exclusivement la configuration de sélection
+  centrale, le modèle actif central et les mesures locales observées
+  (ou un document historique fourni par le runner de confiance).
+- L'audit V3.10 réutilise l'auditeur primaire épinglé par C2 ; C3 refuse
+  une deuxième voie d'audit concurrente. Les auditeurs supplémentaires
+  restent facultatifs, explicitement approuvés. Aucun dispatch.
+- C4 accepte les trois opérations d'écriture : préparation Git,
+  initialisation SQLite et enregistrement de mémoire. Le runner de
+  confiance fournit un identifiant stable et une empreinte de requête ;
+  un identifiant déjà réservé n'est jamais rejoué. Une exception laisse
+  une opération incertaine à rapprocher manuellement. Les API directes
+  restent disponibles ; seul un passage par l'adaptateur C4 bénéficie
+  de cette protection. Aucun dédoublonnage automatique inter-lots avec
+  des identifiants d'opération différents n'est revendiqué.
+
+Le branchement au runner distant réel et la qualification de ses
+transports, ainsi que le pilotage Telegram, restent distincts. La
+présence de la façade locale ne vaut pas activation opérationnelle.
+
 
 Les tests locaux utilisent des journaux, dépôts et reçus synthétiques, et
 exercent le binaire Ruff et les opérations Git sur des fixtures isolées.

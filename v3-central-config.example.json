@@ -175,6 +175,34 @@
       "notifications": false,
       "operator_id": null,
       "poll_timeout": 25
+    },
+    "recovered": {
+      "enabled": false,
+      "autocorrect": false,
+      "catalog": false,
+      "audit": false,
+      "ci": false,
+      "parallel": false,
+      "memory": false,
+      "selection": false,
+      "log_max_bytes": 1048576,
+      "source_max_bytes": 262144,
+      "ruff_timeout_seconds": 30,
+      "catalog_max_entries": 256,
+      "catalog_max_file_bytes": 1048576,
+      "catalog_permissions": [
+        "read"
+      ],
+      "audit_count": 1,
+      "max_auditors": 3,
+      "allow_multiple_audits": false,
+      "git_workers": 2,
+      "max_git_workers": 4,
+      "max_issues": 16,
+      "max_paths_per_issue": 128,
+      "max_memory_records": 100000,
+      "sqlite_timeout_ms": 5000,
+      "memory_query_limit": 50
     }
   },
   "schema": "v3-central-config/1"

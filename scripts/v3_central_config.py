@@ -46,6 +46,9 @@ from scripts import (
     v3_qualification_final as qualification,
 )
 from scripts import (
+    v3_recovered_lots as recovered,
+)
+from scripts import (
     v3_selection as selection,
 )
 from scripts import (
@@ -151,6 +154,7 @@ _TYPES = {
     "independent_audit": audit.Config,
     "backup": backup.Config,
     "qualification_final": qualification.Config,
+    "recovered": recovered.Config,
 }
 NAMES = tuple(_TYPES)
 _MODEL_MODULES = ("measurement", "selection", "dashboard_auto", "performance")
@@ -199,7 +203,9 @@ class Central:
         if name not in _TYPES:
             raise ValueError("unknown module")
         # Reconstruct validated objects; mutable native fields cannot change the snapshot.
-        return _native(name, json.loads(self.canonical)["modules"][name], self.models)
+        return _native(
+            name, json.loads(self.canonical)["modules"].get(name, {}), self.models
+        )
 
     def performance(self, document: Any, *, now: int) -> dict[str, Any] | None:
         cfg = self.module("performance")
@@ -285,10 +291,23 @@ def parse(raw: bytes) -> Central:
         or (d.enabled and m.source not in d.sources)
     ):
         raise ValueError("incompatible measurement provenance")
+    r = validated["recovered"]
+    if r.selection and (not s.enabled or s.source != "local_observed"):
+        raise ValueError("recovered selection requires observed central selection")
+    if r.audit and (
+        not validated["independent_audit"].enabled
+        or validated["independent_audit"].allow_dispatch
+    ):
+        raise ValueError(
+            "recovered audit requires a pinned non-dispatching primary reviewer"
+        )
     if validated["telegram"].enabled and validated["telegram_control"].enabled:
         raise ValueError("two Telegram consumers forbidden")
     effective = {}
     for name, cfg in validated.items():
+        # Default extension is omitted to preserve the original C2 canonical hash.
+        if name == "recovered" and cfg == recovered.Config():
+            continue
         row = asdict(cfg)
         if name in _MODEL_MODULES:
             del row["models"]
@@ -313,7 +332,6 @@ def load(path: Path) -> Central:
 
 
 def example() -> bytes:
-    return (
-        json.dumps(json.loads(parse(b"{}").canonical), indent=2, ensure_ascii=False)
-        + "\n"
-    ).encode()
+    data = json.loads(parse(b"{}").canonical)
+    data["modules"]["recovered"] = asdict(recovered.Config())
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()

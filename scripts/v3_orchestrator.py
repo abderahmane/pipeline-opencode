@@ -40,6 +40,9 @@ from scripts import (
     v3_qualification_final as qualification,
 )
 from scripts import (
+    v3_recovered_lots as recovered,
+)
+from scripts import (
     v3_selection as selection,
 )
 from scripts import (
@@ -89,6 +92,7 @@ class Orchestrator:
         telegram_started: int | None = None,
         backup_source: Path | None = None,
         backup_store: Path | None = None,
+        recovered_memory_root: Path | None = None,
     ):
         if (
             not isinstance(config, central.Central)
@@ -101,6 +105,13 @@ class Orchestrator:
             raise ValueError("central switch disabled")
         if any(not config.module(n).enabled for n in ops):
             raise ValueError("operation requires enabled module")
+        rc = config.module("recovered")
+        if "recovered" in ops and (
+            (rc.selection and "selection" not in ops)
+            or (rc.audit and "independent_audit" in ops)
+            or (rc.memory and recovered_memory_root is None)
+        ):
+            raise ValueError("missing or conflicting recovered integration dependency")
         if (
             "measurement" in ops
             and config.active_model is None
@@ -117,6 +128,7 @@ class Orchestrator:
         self._config = config
         self._policy = policy
         self._ops = ops
+        self._recovered_memory_root = recovered_memory_root
         self._collector = (
             measurement.Collector(config.module("measurement"))
             if "measurement" in ops
@@ -377,4 +389,178 @@ class Orchestrator:
         self._approval(authorized)
         return qualification.run(
             root, manifest, self._config.module("qualification_final")
+        )
+
+    def _recovered(self, feature: str, authorized: bool) -> recovered.Config:
+        self._require("recovered")
+        self._approval(authorized)
+        cfg: recovered.Config = self._config.module("recovered")
+        if not cfg.enabled or not getattr(cfg, feature):
+            raise PermissionError("recovered feature disabled")
+        return cfg
+
+    def recovered_diagnose(
+        self,
+        *,
+        provider: str,
+        expected_commit: str,
+        observed_commit: str,
+        job: str,
+        step: str,
+        log: bytes,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        return recovered.diagnose(
+            self._recovered("ci", authorized),
+            provider=provider,
+            expected_commit=expected_commit,
+            observed_commit=observed_commit,
+            job=job,
+            step=step,
+            log=log,
+        )
+
+    def recovered_correction(
+        self,
+        path: str,
+        source: bytes,
+        diagnosis: dict[str, Any],
+        allowed_paths: tuple[str, ...],
+        ruff_executable: Path,
+        *,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        return recovered.correction_preview(
+            self._recovered("autocorrect", authorized),
+            path,
+            source,
+            diagnosis,
+            allowed_paths,
+            ruff_executable,
+        )
+
+    def recovered_catalog(
+        self,
+        root: Path,
+        project_files: tuple[str, ...],
+        task: str,
+        catalog: list[dict[str, Any]],
+        version: str,
+        *,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        return recovered.catalog_preview(
+            self._recovered("catalog", authorized),
+            root,
+            project_files,
+            task,
+            catalog,
+            version,
+        )
+
+    def recovered_audit_prepare(
+        self,
+        *,
+        candidate_sha256: str,
+        evidence: dict[str, str],
+        now: int,
+        authorized: bool,
+        additional_reviewers: tuple[audit.Config, ...] = (),
+        approved_extra: bool = False,
+        extra_budget: int = 0,
+    ) -> recovered.AuditBatch:
+        cfg = self._recovered("audit", authorized)
+        if not isinstance(additional_reviewers, tuple):
+            raise ValueError("explicit additional reviewers required")
+        return recovered.AuditBatch(
+            cfg,
+            [self._config.module("independent_audit"), *additional_reviewers],
+            candidate_sha256=candidate_sha256,
+            evidence=evidence,
+            now=now,
+            approved_extra=approved_extra,
+            extra_budget=extra_budget,
+        )
+
+    def recovered_prepare_batch(
+        self,
+        source: Path,
+        out: Path,
+        commit: str,
+        batch_id: str,
+        issues: list[recovered.Issue],
+        *,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        return recovered.prepare_batch(
+            self._recovered("parallel", authorized),
+            source,
+            out,
+            commit,
+            batch_id,
+            issues,
+        )
+
+    def recovered_memory_init(self, *, authorized: bool) -> None:
+        cfg = self._recovered("memory", authorized)
+        assert self._recovered_memory_root is not None
+        recovered.ErrorMemory(self._recovered_memory_root, cfg, create=True)
+
+    def recovered_memory_record(
+        self,
+        *,
+        project_sha256: str,
+        event_sha256: str,
+        commit: str,
+        category: str,
+        authorized: bool,
+        correction_sha256: str | None = None,
+        evidence_sha256: str | None = None,
+    ) -> str:
+        cfg = self._recovered("memory", authorized)
+        assert self._recovered_memory_root is not None
+        return recovered.ErrorMemory(self._recovered_memory_root, cfg).record(
+            project_sha256=project_sha256,
+            event_sha256=event_sha256,
+            commit=commit,
+            category=category,
+            correction_sha256=correction_sha256,
+            evidence_sha256=evidence_sha256,
+            authorized=True,
+        )
+
+    def recovered_memory_recall(
+        self, project_sha256: str, category: str, *, authorized: bool
+    ) -> dict[str, Any]:
+        cfg = self._recovered("memory", authorized)
+        assert self._recovered_memory_root is not None
+        return recovered.ErrorMemory(self._recovered_memory_root, cfg).recall(
+            project_sha256, category
+        )
+
+    def recovered_selection(
+        self,
+        *,
+        task: str,
+        request: dict[str, Any],
+        quotes: list[dict[str, Any]],
+        quotas: Any,
+        now: int,
+        authorized: bool,
+        document: Any = None,
+    ) -> dict[str, Any]:
+        cfg = self._recovered("selection", authorized)
+        active = self._config.active_model
+        if active is None:
+            raise ValueError("central active model required")
+        return recovered.selection_preview(
+            cfg,
+            self._config.module("selection"),
+            task=task,
+            request=request,
+            quotes=quotes,
+            active_model=active,
+            document=self._document(document),
+            quotas=quotas,
+            now=now,
         )

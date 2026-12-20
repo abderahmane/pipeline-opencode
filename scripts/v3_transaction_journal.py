@@ -349,6 +349,16 @@ METHODS = {
     "audit_accept": "independent_audit",
     "qualify": "qualification_final",
     "refresh_dashboard": "dashboard_auto",
+    "recovered_prepare_batch": "recovered",
+    "recovered_memory_init": "recovered",
+    "recovered_memory_record": "recovered",
+}
+
+
+RECOVERED_WRITES = {
+    "recovered_prepare_batch": "parallel",
+    "recovered_memory_init": "memory",
+    "recovered_memory_record": "memory",
 }
 
 
@@ -376,6 +386,9 @@ class TransactionalOrchestrator:
         _approval(authorized)
         if not isinstance(method, str) or method not in METHODS:
             raise ValueError("unsupported transactional method")
+        if method in RECOVERED_WRITES:
+            # Refuse disabled features before reserving an operation ID.
+            self.facade._recovered(RECOVERED_WRITES[method], authorized)
         if method not in ("audit_accept", "refresh_dashboard"):
             kwargs["authorized"] = True
         return self.journal.execute(
