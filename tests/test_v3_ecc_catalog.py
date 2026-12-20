@@ -1,12 +1,17 @@
 """V3 ECC catalogue and isolated profile contracts; never run a provider."""
 import hashlib
 import json
+import os
+import shutil
 import stat
+import subprocess
+import textwrap
 import zipfile
 from pathlib import Path
 
 import pytest
 
+from benchmarks.qualification_readiness import content_manifest
 from scripts import v3_ecc_catalog as v3
 
 
@@ -133,3 +138,52 @@ def test_v3_workflow_is_offline_and_branch_scoped():
     assert 'secrets.' not in text
     assert 'scripts.v2_ci_regression' in text
     assert ' --release-tags' in text
+
+
+def test_v3_workflow_installs_typescript_outside_reviewed_sources(tmp_path):
+    """Run the CI shell block with a synthetic npm that creates a real symlink."""
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / '.github/workflows/qualification-v3.yml').read_text()
+    source = tmp_path / 'v3-reviewed'
+    manifests = source / 'scripts/v3_qualification_tools'
+    manifests.mkdir(parents=True)
+    for name in ('package.json', 'package-lock.json'):
+        shutil.copyfile(root / 'scripts/v3_qualification_tools' / name, manifests / name)
+    before = content_manifest(source)
+    runner_temp = tmp_path / 'runner-temp'
+    runner_temp.mkdir()
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    npm = bin_dir / 'npm'
+    npm.write_text("""#!/bin/sh
+set -eu
+test "$#" -eq 6
+test "$1" = ci
+test "$2" = --prefix
+test "$4" = --ignore-scripts
+test "$5" = --no-audit
+test "$6" = --no-fund
+test -f "$3/package.json"
+test -f "$3/package-lock.json"
+mkdir -p "$3/node_modules/.bin" "$3/node_modules/typescript/lib"
+printf 'fixture' > "$3/node_modules/typescript/lib/typescript.js"
+ln -s ../typescript/lib/typescript.js "$3/node_modules/.bin/tsc"
+""")
+    npm.chmod(0o700)
+    step = workflow.split('      - name: TypeScript verrouillé', 1)[1]
+    step = step.split('      - name: Contrôles statiques', 1)[0]
+    shell = textwrap.dedent(step.split('        run: |\n', 1)[1])
+    subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', shell], cwd=source,
+                   env={'PATH': str(bin_dir) + os.pathsep + os.defpath,
+                        'RUNNER_TEMP': str(runner_temp)}, check=True, timeout=15)
+    tools = runner_temp / 'v3-qualification-tools'
+    for name in ('package.json', 'package-lock.json'):
+        assert (tools / name).read_bytes() == (manifests / name).read_bytes()
+    assert (tools / 'node_modules/.bin/tsc').is_symlink()
+    assert (tools / 'node_modules/typescript/lib/typescript.js').is_file()
+    assert 'V3_TEST_TYPESCRIPT: ${{ runner.temp }}/v3-qualification-tools/node_modules/typescript/lib/typescript.js' in workflow
+    assert content_manifest(source) == before
+    # The original security restriction still rejects links inside the tree.
+    (source / 'unexpected-link').symlink_to(tools)
+    with pytest.raises(ValueError, match='Symbolic links'):
+        content_manifest(source)

@@ -39,7 +39,13 @@ jobs:
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: TypeScript verrouillé (tests d’analyse V3)
         working-directory: ${{ runner.temp }}/v3-reviewed
-        run: npm ci --prefix scripts/v3_qualification_tools --ignore-scripts --no-audit --no-fund
+        run: |
+          # npm creates symbolic links in node_modules/.bin. Keep them outside
+          # the reviewed source tree: the V1/V2 archive manifest rejects links.
+          tools="$RUNNER_TEMP/v3-qualification-tools"
+          mkdir -m 700 "$tools"
+          cp scripts/v3_qualification_tools/package.json scripts/v3_qualification_tools/package-lock.json "$tools/"
+          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
       - name: Contrôles statiques
         working-directory: ${{ runner.temp }}/v3-reviewed
         run: |
@@ -48,7 +54,7 @@ jobs:
       - name: Régression intégrale
         working-directory: ${{ runner.temp }}/v3-reviewed
         env:
-          V3_TEST_TYPESCRIPT: ${{ runner.temp }}/v3-reviewed/scripts/v3_qualification_tools/node_modules/typescript/lib/typescript.js
+          V3_TEST_TYPESCRIPT: ${{ runner.temp }}/v3-qualification-tools/node_modules/typescript/lib/typescript.js
         run: >-
           python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v3-regression"
           --timeout 1200 --shutdown-grace 45 --
