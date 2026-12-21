@@ -86,6 +86,13 @@ def refuse_inference(cfg: central.Central, purpose: str) -> None:
     raise PermissionError("provider zero-spend enforcement unverified")
 
 
+def require_inference_config(path: Path | None, purpose: str) -> None:
+    """Mandatory admission for V3 inference commands; no provider call on refusal."""
+    if path is None:
+        raise PermissionError("strict central configuration required")
+    refuse_inference(central.parse(read_private(path, central.MAX_BYTES)), purpose)
+
+
 class Lifecycle:
     """One private host state, atomic writes, durable confirmation deduplication."""
 
@@ -152,7 +159,21 @@ class Lifecycle:
         row = perf.parse_input(read_private(self.path, MAX_STATE), max_bytes=MAX_STATE)
         if (
             not isinstance(row, dict)
-            or set(row) != {"binding", "state", "revision", "active", "requests"}
+            or set(row)
+            not in (
+                {"binding", "state", "revision", "active", "requests"},
+                {"binding", "state", "revision", "active", "requests", "operation_id"},
+            )
+            or (
+                "operation_id" in row
+                and (
+                    row["active"] is not True
+                    or not isinstance(row["operation_id"], str)
+                    or not re.fullmatch(
+                        r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", row["operation_id"]
+                    )
+                )
+            )
             or row["binding"] != self.binding
             or row["state"] not in telegram.STATES
             or type(row["revision"]) is not int
@@ -219,7 +240,11 @@ class Lifecycle:
         except BlockingIOError:
             return False
 
-    def execute(self, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def execute(
+        self, call: Callable[[], dict[str, Any]], *, operation_id: str | None = None
+    ) -> dict[str, Any]:
+        if operation_id is not None:
+            journal._id(operation_id)
         with self.lock():
             row = self._read()
             if row["active"]:
@@ -228,6 +253,8 @@ class Lifecycle:
             if row["state"] != "running":
                 raise PermissionError("runner not accepting local work")
             row["active"] = True
+            if operation_id is not None:
+                row["operation_id"] = operation_id
             row["revision"] += 1
             self._write(row)
             try:
@@ -238,6 +265,7 @@ class Lifecycle:
             except (journal.DuplicateOperation, journal.CapacityExceeded):
                 # Admission was refused before the Git callback.
                 row["active"] = False
+                row.pop("operation_id", None)
                 row["revision"] += 1
                 self._write(row)
                 raise
@@ -245,6 +273,7 @@ class Lifecycle:
                 self._blocked(row)
                 raise
             row["active"] = False
+            row.pop("operation_id", None)
             row["revision"] += 1
             self._write(row)
             return result
@@ -341,8 +370,68 @@ class Runner:
                 request_sha256=digest,
                 project_sha256=self.cfg.project_sha256,
                 authorized=True,
-            )
+            ),
+            operation_id=operation_id,
         )
+
+    def reconcile(
+        self,
+        operation_id: str,
+        *,
+        outcome: str,
+        evidence_sha256: str,
+        expected_revision: int,
+        authorized: bool,
+        quiescent: bool,
+    ) -> None:
+        """Explicit host-only recovery; no retry and no release of reservations."""
+        if (
+            authorized is not True
+            or quiescent is not True
+            or not routing.pin(evidence_sha256)
+            or outcome not in ("completed", "not_executed")
+            or type(expected_revision) is not int
+        ):
+            raise PermissionError("reconciliation requires operator evidence")
+        with self.lifecycle.lock():
+            row = self.lifecycle._read()
+            if (
+                row["state"] != "blocked"
+                or not row["active"]
+                or row["revision"] != expected_revision
+                or row.get("operation_id") != operation_id
+            ):
+                raise PermissionError("stale or non-interrupted runner")
+            pending = self.journal.pending()
+            entry = self.journal.status(operation_id)
+            if (
+                entry is None
+                or entry["operation"] != "recovered"
+                or entry["config_sha256"] != self.facade.status()["config_sha256"]
+                or any(item["operation_id"] != operation_id for item in pending)
+            ):
+                raise PermissionError("ambiguous journal; keep runner blocked")
+            if entry["state"] in ("in_progress", "uncertain"):
+                if entry["state"] == "in_progress":
+                    self.journal.mark_interrupted(
+                        operation_id, authorized=True, quiescent=True
+                    )
+                self.journal.reconcile(
+                    operation_id,
+                    outcome=outcome,
+                    evidence_sha256=evidence_sha256,
+                    authorized=True,
+                )
+            elif not (
+                entry["state"] == "reconciled_" + outcome
+                and entry["evidence_sha256"] == evidence_sha256
+            ):
+                raise PermissionError("journal outcome not reconcilable")
+            row["active"] = False
+            row.pop("operation_id", None)
+            row["state"] = "stopped"
+            row["revision"] += 1
+            self.lifecycle._write(row)
 
     def poll(
         self, api: Any, *, authorized: bool, clock: Callable[[], float] = time.time
@@ -389,6 +478,15 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("commit", "batch", "operation-id"):
         prepare.add_argument("--" + name, required=True)
     prepare.add_argument("--authorize", action="store_true")
+    reconcile = sub.add_parser("reconcile")
+    reconcile.add_argument("--operation-id", required=True)
+    reconcile.add_argument(
+        "--outcome", choices=("completed", "not_executed"), required=True
+    )
+    reconcile.add_argument("--evidence-sha256", required=True)
+    reconcile.add_argument("--expected-revision", type=int, required=True)
+    reconcile.add_argument("--authorize", action="store_true")
+    reconcile.add_argument("--quiescent", action="store_true")
     poll = sub.add_parser("telegram")
     poll.add_argument("--authorize", action="store_true")
     a = p.parse_args(argv)
@@ -432,6 +530,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, sort_keys=True))
             return int(result.get("status") != "prepared")
+        elif a.action == "reconcile":
+            runner.reconcile(
+                a.operation_id,
+                outcome=a.outcome,
+                evidence_sha256=a.evidence_sha256,
+                expected_revision=a.expected_revision,
+                authorized=a.authorize,
+                quiescent=a.quiescent,
+            )
         elif a.action == "telegram":
             if not runner.cfg.telegram_poll or a.authorize is not True:
                 raise PermissionError("Telegram requires explicit authorization")

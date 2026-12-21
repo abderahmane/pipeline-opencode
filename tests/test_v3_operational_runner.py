@@ -320,6 +320,7 @@ def test_strict_direct_and_private_cli_block_before_provider(tmp_path):
     a += ["--strict-central-config", str(path)]
     with patch.object(v3_direct, "run_candidate") as mock:
         assert v3_direct.main(a) == 1
+        assert v3_direct.main(a[:-2]) == 1
         mock.assert_not_called()
     a = [
         "--state-dir",
@@ -349,4 +350,132 @@ def test_strict_direct_and_private_cli_block_before_provider(tmp_path):
     ]
     with patch.object(v3_routed_issue, "run") as mock:
         assert v3_routed_issue.main(a) == 2
+        index = a.index("--strict-central-config")
+        assert v3_routed_issue.main(a[:index] + a[index + 2 :]) == 2
         mock.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["completed", "not_executed"])
+def test_reconcile_interrupted_batch_keeps_reservations(tmp_path, outcome):
+    p = root(tmp_path)
+    src, out, commit = git_fixture(tmp_path)
+    args = configs()
+    r = runner.Runner(p, *args, create=True, started=1)
+    start(r)
+    with patch.object(r.facade, "recovered_prepare_batch", side_effect=RuntimeError):
+        with pytest.raises(RuntimeError):
+            r.prepare(
+                src,
+                out,
+                commit,
+                "b1",
+                [Issue("1", ("a.py",))],
+                operation_id="a",
+                authorized=True,
+            )
+    r = runner.Runner(p, *args, started=2)
+    assert r.status()["state"] == "blocked"
+    rev = r.status()["revision"]
+    kwargs = dict(
+        outcome=outcome,
+        evidence_sha256=P,
+        expected_revision=rev,
+        authorized=True,
+        quiescent=True,
+    )
+    for changes in (
+        {"authorized": False},
+        {"quiescent": False},
+        {"expected_revision": rev - 1},
+        {"evidence_sha256": "invalid"},
+    ):
+        with pytest.raises(PermissionError):
+            r.reconcile("a", **{**kwargs, **changes})
+    with pytest.raises(PermissionError):
+        r.reconcile("wrong", **kwargs)
+    assert r.journal.status("a")["state"] == "uncertain"
+    r.reconcile("a", **kwargs)
+    assert r.status()["state"] == "stopped"
+    assert r.journal.status("a")["state"] == "reconciled_" + outcome
+    assert r.journal.issue_status(P, "1")["retry_allowed"] is False
+    with pytest.raises(PermissionError):
+        r.reconcile("a", **kwargs)
+    assert r.lifecycle.request("start", r.status()["revision"], "9" * 32)
+    with pytest.raises(j.DuplicateIssue):
+        r.prepare(
+            src,
+            out,
+            commit,
+            "b2",
+            [Issue("1", ("a.py",))],
+            operation_id="b",
+            authorized=True,
+        )
+    assert not (out / "b2").exists()
+
+
+def test_legacy_interruption_without_identity_stays_blocked(tmp_path):
+    r = runner.Runner(root(tmp_path), *configs(), create=True, started=1)
+    start(r)
+    with r.lifecycle.lock():
+        row = r.lifecycle._read()
+        row["active"] = True
+        r.lifecycle._write(row)
+    rev = r.status()["revision"]
+    with pytest.raises(PermissionError):
+        r.reconcile(
+            "a",
+            outcome="completed",
+            evidence_sha256=P,
+            expected_revision=rev,
+            authorized=True,
+            quiescent=True,
+        )
+    assert r.status()["state"] == "blocked"
+
+
+def test_default_python_dispatches_require_strict_policy():
+    import argparse
+
+    from scripts import v3_direct, v3_routed_issue
+
+    with pytest.raises(PermissionError, match="strict central configuration"):
+        v3_direct.run_candidate(argparse.Namespace())
+    with pytest.raises(PermissionError, match="strict central configuration"):
+        v3_routed_issue.run(argparse.Namespace(), {}, {}, "", "", now=1)
+
+
+def test_reconcile_after_interruption_between_journal_and_runner(tmp_path):
+    p = root(tmp_path)
+    src, out, commit = git_fixture(tmp_path)
+    args = configs()
+    r = runner.Runner(p, *args, create=True, started=1)
+    start(r)
+    with patch.object(r.facade, "recovered_prepare_batch", side_effect=RuntimeError):
+        with pytest.raises(RuntimeError):
+            r.prepare(
+                src,
+                out,
+                commit,
+                "batch",
+                [Issue("1", ("a.py",))],
+                operation_id="a",
+                authorized=True,
+            )
+    rev = r.status()["revision"]
+    options = dict(
+        outcome="completed",
+        evidence_sha256=P,
+        expected_revision=rev,
+        authorized=True,
+        quiescent=True,
+    )
+    with patch.object(r.lifecycle, "_write", side_effect=OSError):
+        with pytest.raises(OSError):
+            r.reconcile("a", **options)
+    assert r.journal.status("a")["state"] == "reconciled_completed"
+    r = runner.Runner(p, *args, started=2)
+    with pytest.raises(PermissionError):
+        r.reconcile("a", **{**options, "outcome": "not_executed"})
+    r.reconcile("a", **options)
+    assert r.status()["state"] == "stopped"

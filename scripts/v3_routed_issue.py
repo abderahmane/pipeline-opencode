@@ -24,6 +24,10 @@ from scripts import v2_r13_private_issue, v3_routing
 def run(args: argparse.Namespace, row: dict[str, Any], env: dict[str, str],
         token: str, password: str, *, now: int,
         dispatch: Callable[..., dict[str, Any]] = v2_r13_private_issue.dispatch) -> dict[str, Any]:
+    if dispatch is v2_r13_private_issue.dispatch:
+        from scripts import v3_operational_runner
+        v3_operational_runner.require_inference_config(
+            getattr(args, 'strict_central_config', None), 'private-issue')
     if (sys.platform != 'linux' or os.getenv('GITHUB_ACTIONS') == 'true'
             or args.command != 'run' or args.confirm_free_only is not True
             or args.authorize_external_processing is not True or args.exclusive_gateway is not True
@@ -49,11 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     token = os.environ.pop('GITLAB_TOKEN', '')
     password = os.environ.pop('V2_FREELLMAPI_ADMIN_PASSWORD', '')
     try:
-        if args.strict_central_config is not None:
-            from scripts import v3_central_config, v3_operational_runner
-            v3_operational_runner.refuse_inference(
-                v3_central_config.parse(read_private(args.strict_central_config, v3_central_config.MAX_BYTES)),
-                'private-issue')
+        from scripts import v3_operational_runner
+        v3_operational_runner.require_inference_config(args.strict_central_config, 'private-issue')
         row = parse_json(read_private(args.routing_input, v3_routing.MAX_INPUT))
         result = run(args, row, dict(os.environ), token, password, now=int(time.time()))
     except (ValueError, TypeError, OSError, RuntimeError, KeyError, AttributeError, sqlite3.Error):

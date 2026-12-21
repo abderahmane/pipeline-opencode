@@ -115,6 +115,10 @@ def routing_scope(a: argparse.Namespace, task: str) -> str:
 def run_candidate(a: argparse.Namespace, *, flow: Callable[..., dict[str, Any]] = run,
                   inspect_runtime: Callable[[argparse.Namespace], tuple[str, str]] = runtime,
                   admit: Callable[[str], dict[str, Any]] | None = None) -> dict[str, Any]:
+    if flow is run:
+        from scripts import v3_operational_runner
+        v3_operational_runner.require_inference_config(
+            getattr(a, 'strict_central_config', None), 'public-edit')
     validate(a)
     task = read_task(a)
     receipt = admit(task) if admit is not None else None
@@ -179,11 +183,9 @@ def main(argv: list[str] | None = None) -> int:
             candidate.add_argument('--routing-approve', required=True)
     a = parser.parse_args(argv)
     try:
-        if a.action in ('run-public-candidate', 'run-routed-public-candidate') and a.strict_central_config is not None:
-            from scripts import v3_central_config, v3_operational_runner
-            v3_operational_runner.refuse_inference(
-                v3_central_config.parse(read_private(a.strict_central_config, v3_central_config.MAX_BYTES)),
-                'public-edit')
+        if a.action in ('run-public-candidate', 'run-routed-public-candidate'):
+            from scripts import v3_operational_runner
+            v3_operational_runner.require_inference_config(a.strict_central_config, 'public-edit')
         if a.action == 'profile':
             report = profile()
         elif a.action == 'check-image':

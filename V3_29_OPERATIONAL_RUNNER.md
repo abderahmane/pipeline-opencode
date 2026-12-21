@@ -51,28 +51,51 @@ Tous les interrupteurs sont OFF dans l'exemple fourni.
   procédure automatique pour libérer des réservations. Ne pas remplacer
   ou supprimer les bases pour débloquer.
 
+## Réconciliation C7 (manuelle, désactivée sans autorisation)
+
+Le runner mémorise l'identifiant d'opération avant l'admission du lot. Après
+interruption, consulter `status` et vérifier les preuves locales du lot.
+Arrêter tous les workers et leurs descendants avant d'attester leur absence.
+Ne jamais utiliser le drapeau de quiescence si leur arrêt n'est pas établi.
+
+Avec les mêmes options globales de configuration, utiliser :
+
+```bash
+python -m scripts.v3_operational_runner \
+  --root STATE --config CONFIG --central CENTRAL \
+  --orchestrator ORCHESTRATOR --journal JOURNAL \
+  reconcile --operation-id ID --expected-revision REV \
+  --outcome completed --evidence-sha256 SHA256 --authorize --quiescent
+```
+
+Remplacer les valeurs par les références réelles de l'état, de l'opération
+et de la preuve vérifiée. Le choix `not_executed` ne libère pas les
+réservations. La commande exige la correspondance entre l'identifiant
+persisté, le journal et la révision ; elle termine à `stopped`, sans
+rejeu ni redémarrage automatique. Une nouvelle commande start explicite
+est nécessaire. Les anciens états interrompus sans identifiant, les états
+sans journal ou avec journal ambigu et les opérations déjà terminées non
+réconciliées restent bloqués. Une interruption entre la réconciliation
+du journal et l'écriture de l'état peut être reprise avec la même preuve
+et le même résultat.
+
 ## Modèle unique et zéro dépense
 
 Le runner local exige exactement un modèle C2 actif et ne possède aucun
-chemin d'inférence. Les trois entrées historiques `v3_activation`,
-`v3_direct` et `v3_routed_issue` acceptent l'option facultative
-`--strict-central-config` (fichier C2 privé, voir placement dans --help).
-Le mode strict refuse le routage à deux modèles et les routes non
-concordantes ; même une route publique à modèle unique est refusée
-tant qu'aucune garantie de plafond fournisseur zéro dépense vérifiable
-n'est implémentée. Une preuve tarifaire fournie par l'opérateur, un
-quota local ou un readback du gateway ne suffisent pas. Il n'existe
-pas de paramètre permettant d'autoriser une dépense dans ce mode.
+chemin d'inférence. Les commandes d'inférence `run` de `v3_activation`,
+`run-public-candidate` et `run-routed-public-candidate` de `v3_direct`
+et `run` de `v3_routed_issue` exigent désormais
+`--strict-central-config` (fichier C2 privé, voir --help).
+Les entrées Python utilisant les adaptateurs réels par défaut appliquent
+également cette admission ; les doubles injectés dans les tests restent
+des interfaces de test, pas des mécanismes de sécurité contre du Python
+arbitraire exécuté dans le même processus. V1/V2 ne sont pas modifiés.
+Les commandes de profil, de prévisualisation et d'inventaire restent
+accessibles sans inférence.
 
-Les entrées V1/V2 et les modes V3 historiques sans option stricte
-restent inchangés pour compatibilité ; ils sont hors de cette garantie.
-L'opérateur doit imposer le point d'entrée strict et ne pas laisser
-tourner les autres runners. Aucune attestation LIVE ni qualification
-du runner Docker/IA ou du compte fournisseur n'a été effectuée.
-
-## Qualification
-
-Fixtures locales : opérations Git réelles sans remote, journaux
-temporaires, transport Telegram simulé, aucun fournisseur contacté.
-Ne pas confondre commande d'autorisation locale avec lancement
-effectif d'un agent IA. La production reste non qualifiée.
+Le garde refuse les routes à deux modèles et les routes non concordantes ;
+même une route publique mono-modèle reste refusée tant qu'aucune garantie
+de plafond fournisseur zéro dépense vérifiable n'est implémentée. Ce
+correctif ne rend donc pas l'inférence V3 opérationnelle. Une preuve
+tarifaire opérateur, un quota local ou un readback du gateway ne suffisent
+pas. Aucun paramètre ne permet d'autoriser une dépense.

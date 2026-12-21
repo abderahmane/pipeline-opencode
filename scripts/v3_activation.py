@@ -150,11 +150,8 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == 'select':
                 report = store.change(args.mode, tree, args.approve)
             else:
-                if args.strict_central_config is not None:
-                    from scripts import v3_central_config, v3_operational_runner
-                    v3_operational_runner.refuse_inference(
-                        v3_central_config.parse(read_private(args.strict_central_config, v3_central_config.MAX_BYTES)),
-                        args.purpose)
+                from scripts import v3_operational_runner
+                v3_operational_runner.require_inference_config(args.strict_central_config, args.purpose)
                 arguments = args.arguments
                 if arguments[:1] == ['--']:
                     arguments = arguments[1:]

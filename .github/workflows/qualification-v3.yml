@@ -51,6 +51,8 @@ jobs:
         run: |
           ruff check .
           mypy --show-error-codes --no-pretty
+          # Check every V3 entrypoint; imported V2 diagnostics remain a separate scope.
+          mypy --follow-imports=silent --show-error-codes --no-pretty scripts/v3_*.py
       - name: Régression intégrale
         working-directory: ${{ runner.temp }}/v3-reviewed
         env:

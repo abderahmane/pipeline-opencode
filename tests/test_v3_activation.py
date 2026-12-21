@@ -109,7 +109,7 @@ def test_legacy_and_publication_not_dispatchable(monkeypatch):
         activation.dispatch('publish-draft', [])
 
 
-def test_cli_select_and_launch_with_unchanged_tree(tmp_path, monkeypatch, capsys):
+def test_cli_select_and_refuse_unguarded_launch(tmp_path, monkeypatch, capsys):
     directory = tmp_path / 'policy'
     prefix = ['--policy-dir', str(directory)]
     monkeypatch.setattr(activation.v3_runner_resume, 'clean_tree', lambda root: TREE)
@@ -123,11 +123,11 @@ def test_cli_select_and_launch_with_unchanged_tree(tmp_path, monkeypatch, capsys
         return 0
 
     monkeypatch.setattr(activation, 'dispatch', dispatch)
-    assert activation.main([*prefix, 'run', 'private-issue', '--', '--issue', '5', 'run']) == 0
-    assert seen == [('private-issue', ['--issue', '5', 'run'])]
+    assert activation.main([*prefix, 'run', 'private-issue', '--', '--issue', '5', 'run']) == 2
+    assert seen == []
     monkeypatch.setattr(activation.v3_runner_resume, 'clean_tree', lambda root: OTHER)
     assert activation.main([*prefix, 'run', 'private-issue', '--', 'run']) == 2
-    assert len(seen) == 1
+    assert not seen
 
 
 def test_cli_dirty_checkout_refused(tmp_path, monkeypatch):
