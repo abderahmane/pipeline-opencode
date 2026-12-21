@@ -15,7 +15,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from opencode_pipeline import native_v2, v2_real_git
 from opencode_pipeline.v2_budget import Budget, Limits
@@ -23,7 +23,8 @@ from opencode_pipeline.v2_direct_sessions import agent_snapshot, independent_rea
 from opencode_pipeline.v2_docker import Docker, WorkVolume
 from opencode_pipeline.v2_external_gateway import ProbeQuota, Reply, Route, Transport
 from opencode_pipeline.v2_external_live import GROQ_STAGE_SECONDS, GroqPacer
-from opencode_pipeline.v2_ledger import Ledger, digest
+from opencode_pipeline.v2_ledger import Ledger
+from opencode_pipeline.v2_ledger import digest as digest
 from opencode_pipeline.v2_new_files import seeded_archive, validate_new_paths
 from opencode_pipeline.v2_output_guard import file_modes, manifest, validate_archive
 from opencode_pipeline.v2_r13_issue_gateway import (
@@ -44,6 +45,16 @@ from opencode_pipeline.v2_test_sandbox import failed, scan_output, valid_test_ti
 from scripts import v2_qualified_runtime as qualified
 from scripts.v2_external_live import Quiet, UnixServer, relay_close, relay_start
 from scripts.v2_r10_behavior import config_for
+
+if TYPE_CHECKING:
+    class _PhaseArguments(TypedDict):
+        out: Path
+        docker: Docker
+        runtime: qualified.Runtime
+        quota: ProbeQuota
+        key: str
+        send: Transport
+        calls: int
 
 
 def tdd_scope(paths: tuple[str, ...], profile: str) -> None:
@@ -191,7 +202,7 @@ def run(source: Path, commit: str, out: Path, *, issue: dict[str, Any], allowed:
             or len(files) + len(new_tests) > MAX_ISSUE_PATHS
             or sum(len(p.encode()) + 6 for p in files | set(new_tests)) > MAX_PATH_ENUM_BYTES):
         raise ValueError('issue-controller-tdd-inventory')
-    common = dict(out=out, docker=docker, runtime=runtime, quota=quota, key=key, send=send, calls=calls)
+    common: _PhaseArguments = dict(out=out, docker=docker, runtime=runtime, quota=quota, key=key, send=send, calls=calls)
     development_input = baseline
     frozen: dict[str, str] = {}
     tdd: dict[str, Any] = {'status': 'NOT_REQUESTED'}
@@ -252,19 +263,19 @@ def run(source: Path, commit: str, out: Path, *, issue: dict[str, Any], allowed:
                 child='developer', required_reads=frozenset(dev['changed']), refactor_noop=True, **common)
             before_entries, revised_entries = validate_archive(raw), validate_archive(revised)
             previous, current = manifest(before_entries), manifest(revised_entries)
-            changed = {p for p in current if current[p] != previous.get(p)}
+            refactor_changed = {p for p in current if current[p] != previous.get(p)}
             if (refactor.get('status') != 'CANDIDATE_EVIDENCE_PASS'
                     or refactor.get('baseline_sha256') != sha(raw) or refactor.get('export_sha256') != sha(revised)
                     or set(current) != set(previous) or file_modes(before_entries) != file_modes(revised_entries)
-                    or changed != set(refactor.get('changed', [])) or not changed <= set(allowed)
+                    or refactor_changed != set(refactor.get('changed', [])) or not refactor_changed <= set(allowed)
                     or not set(dev['changed']) <= set(refactor.get('read_paths', []))
                     or any(current.get(p) != value for p, value in frozen.items())
-                    or (not changed and refactor.get('child_result_sha256') != digest('REFACTOR: NO_CHANGE'))):
+                    or (not refactor_changed and refactor.get('child_result_sha256') != digest('REFACTOR: NO_CHANGE'))):
                 raise ValueError('issue-controller-refactor-proof')
             tdd['refactor'] = refactor
             revised_path = out / 'tdd-refactor-candidate.tar'
             durable(revised_path, revised)
-            if changed:
+            if refactor_changed:
                 final_sha = sha(revised)
                 return {'candidate': revised_path, 'reports': []}
         if frozen:

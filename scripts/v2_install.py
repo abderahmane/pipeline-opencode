@@ -27,7 +27,7 @@ from opencode_pipeline.v2_docker import Docker, DockerError, host_env
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_ecc_setup as setup
 from scripts.v2_ecc_image_mac import build_context
-from scripts.v2_ecc_local import LINUX_IMAGE
+from scripts.v2_ecc_local import LINUX_IMAGE as LINUX_IMAGE
 from scripts.v2_ecc_mac_probe import BINARY_SHA, probe_args
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -11,7 +11,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from opencode_pipeline.v2_confinement import classify_name
 from opencode_pipeline.v2_external_gateway import ProbeQuota, Transport
@@ -45,6 +45,13 @@ def encoded(row: dict[str, Any]) -> bytes:
 
 def fingerprint(row: dict[str, Any]) -> str:
     return hashlib.sha256(encoded(row)).hexdigest()
+
+
+if TYPE_CHECKING:
+    class _PreviewArguments(TypedDict):
+        qualification: qualified.Qualification
+        calls: int
+        test_timeout: int
 
 
 def preview(api: GitLab, env: dict[str, str], iid: int, *,
@@ -102,7 +109,7 @@ def run(api: GitLab, env: dict[str, str], iid: int, out: Path, *, token: str,
             or os.getenv('GITHUB_ACTIONS') == 'true'):
         raise ValueError('gitlab-candidate-authorization')
     qualified.private_directory(out.parent)
-    args = dict(qualification=qualification, calls=calls, test_timeout=test_timeout)
+    args: _PreviewArguments = dict(qualification=qualification, calls=calls, test_timeout=test_timeout)
     admission = preview(api, env, iid, **args)
     if fingerprint(admission) != approved_sha256:
         raise ValueError('gitlab-candidate-consent-mismatch')
@@ -172,6 +179,9 @@ def verify_tdd(out: Path, admission: dict[str, Any], result: dict[str, Any],
         paths = tuple(admission['new_tests'])
         controller.tdd_scope(paths, admission['profile'])
         tdd = result['tdd']
+        author: dict[str, Any]
+        dev: dict[str, Any]
+        refactor: dict[str, Any]
         author, dev, refactor = tdd['author'], result['development'], tdd['refactor']
         frozen = tdd['frozen_tests']
         red = qualified.obj(out / 'tdd-red-evidence.json')

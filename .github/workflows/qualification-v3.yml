@@ -49,10 +49,10 @@ jobs:
       - name: Contrôles statiques
         working-directory: ${{ runner.temp }}/v3-reviewed
         run: |
-          ruff check .
-          mypy --show-error-codes --no-pretty
-          # Check every V3 entrypoint; imported V2 diagnostics remain a separate scope.
-          mypy --follow-imports=silent --show-error-codes --no-pretty scripts/v3_*.py
+          set -o pipefail
+          ruff check . | tee "$RUNNER_TEMP/v3-ruff.txt"
+          mypy --show-error-codes --no-pretty | tee "$RUNNER_TEMP/v3-mypy-historical.txt"
+          mypy --show-error-codes --no-pretty scripts/v3_*.py | tee "$RUNNER_TEMP/v3-mypy-imports.txt"
       - name: Régression intégrale
         working-directory: ${{ runner.temp }}/v3-reviewed
         env:
@@ -68,12 +68,21 @@ jobs:
           node --test scripts/ecc_v2_port/test_*.mjs scripts/ecc_v3_port/test_*.mjs | tee "$RUNNER_TEMP/v3-ecc-node.txt"
           python -m scripts.v3_ecc_catalog inventory > "$RUNNER_TEMP/v3-ecc-inventory.json"
           python -m scripts.v3_direct profile > "$RUNNER_TEMP/v3-native-direct-profile.json"
+      - name: Preuves liées au commit (régression)
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: >-
+          python -m scripts.v3_campaign_evidence seal
+          --stage offline --root "$RUNNER_TEMP" --out "$RUNNER_TEMP/v3-offline-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: v3-offline-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/v3.xml
+            ${{ runner.temp }}/v3-offline-evidence.json
+            ${{ runner.temp }}/v3-ruff.txt
+            ${{ runner.temp }}/v3-mypy-historical.txt
+            ${{ runner.temp }}/v3-mypy-imports.txt
             ${{ runner.temp }}/v3-regression/
             ${{ runner.temp }}/v3-ecc-node.txt
             ${{ runner.temp }}/v3-ecc-inventory.json
@@ -109,16 +118,55 @@ jobs:
         run: >-
           python -m scripts.v3_final_qualification --authorize-synthetic
           --out "$RUNNER_TEMP/v3-native-final"
+      - name: Preuves liées au commit (ECC natif)
+        working-directory: ${{ runner.temp }}/v3-native-reviewed
+        run: >-
+          python -m scripts.v3_campaign_evidence seal
+          --stage native --root "$RUNNER_TEMP/v3-native-final"
+          --out "$RUNNER_TEMP/v3-native-final/v3-native-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: v3-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/v3-native-final/summary.json
+            ${{ runner.temp }}/v3-native-final/v3-native-evidence.json
             ${{ runner.temp }}/v3-native-final/ecc-source-tests.xml
             ${{ runner.temp }}/v3-native-final/ecc-vault-tests.txt
             ${{ runner.temp }}/v3-native-final/native/report.json
             ${{ runner.temp }}/v3-native-final/native/*.log
             ${{ runner.temp }}/v3-native-final/image-build.log
           if-no-files-found: warn
+          retention-days: 7
+
+  consolidated-evidence:
+    needs: [offline-regression, native-ecc]
+    if: github.ref_name == 'opencode-v3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: v3-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v3-offline
+      - uses: actions/download-artifact@v4
+        with:
+          name: v3-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v3-native
+      - name: Consolider les preuves hors ligne sans admission production
+        run: >-
+          python -m scripts.v3_campaign_evidence verify
+          --offline "$RUNNER_TEMP/v3-offline" --native "$RUNNER_TEMP/v3-native"
+          --out "$RUNNER_TEMP/v3-campaign.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v3-consolidated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v3-campaign.json
+          if-no-files-found: error
           retention-days: 7

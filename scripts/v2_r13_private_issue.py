@@ -19,6 +19,7 @@ from opencode_pipeline.v2_external_gateway import ProbeQuota
 from opencode_pipeline.v2_real_publish import GitLab
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_actions as actions
+from scripts import v2_install as install
 from scripts import v2_qualified_runtime as qualified
 from scripts import v2_r13_gitlab_candidate as candidate
 from scripts import v2_r13_private_evidence as evidence
@@ -69,7 +70,7 @@ def dispatch(args: argparse.Namespace, env: dict[str, str], token: str, password
         raise ValueError('private-issue-host-or-parameters')
     root = args.state_dir
     qualified.private_directory(root)
-    if root == qualified.install.ROOT or qualified.install.ROOT in root.parents:
+    if root == install.ROOT or install.ROOT in root.parents:
         raise ValueError('private-issue-state-inside-source')
     out = root / args.run_name
     # A single persistent ledger root per operator-owned state directory.

@@ -24,15 +24,17 @@ from opencode_pipeline.v2_docker import Docker, DockerError
 from opencode_pipeline.v2_image_lock import (
     ROLES,
     digest,
-    load_lock,
     policy_key,
     review_scan,
     sha,
 )
+from opencode_pipeline.v2_image_lock import (
+    load_lock as load_lock,
+)
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts.ecc_v2_port.real_guidance import guidance
 from scripts.v2_campaign_resume import write_json
-from scripts.v2_ecc_evidence import import_proof
+from scripts.v2_ecc_evidence import import_proof as import_proof
 from scripts.v2_ecc_local import LINUX_IMAGE
 from scripts.v2_ecc_pipeline_check import check_pipeline
 from scripts.v2_ecc_setup import LOCK_SHA
