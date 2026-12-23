@@ -259,3 +259,52 @@ l'empreinte et incrémente la révision, sans réécrire le journal ni
 les confirmations. Utiliser ensuite les nouveaux fichiers pour status.
 Aucun démarrage automatique; les changements de politique hors
 activation/désactivation des inspections restent refusés.
+
+## C12B — revues locales des lots reconstruits
+
+Les commandes de maintenance supplémentaires sont opt-in, sur l'état
+C10 existant sans migration de son journal. Elles n'exécutent aucune issue,
+ne déclenchent aucun fournisseur, n'installent aucun outil et n'appliquent
+jamais un diff. Chaque invocation exige `--authorize`, les deux fichiers
+privés de maintenance, le même projet et le même modèle unique. Les
+interrupteurs C2 de `recovered` doivent correspondre exactement aux
+opérations demandées (les opérations de maintenance C10 restent valides).
+
+| Opération maintenance | Interrupteur C2 recovered | Commande |
+|---|---|---|
+| ci_diagnosis | ci | ci-diagnosis --document META --log LOG |
+| correction_preview | autocorrect + ci | correction-preview --document META --log LOG --path src/a.py --source COPIE |
+| catalog_preview | catalog | catalog-preview --document INVENTAIRE --source CATALOGUE_LOCAL |
+| selection_preview | selection | selection-preview --document PREUVES |
+
+META est un JSON privé contenant exactement provider (github/gitlab),
+expected_commit, observed_commit (SHA Git identiques), job et step. LOG
+est une copie privée bornée du journal. Le diagnostic ne prouve pas
+l'authenticité de GitHub/GitLab et ne renvoie pas le journal brut.
+Pour les corrections, ajouter ci_diagnosis et correction_preview dans
+operations ; correction_paths est la liste exacte des chemins Python
+autorisés, ruff_executable un chemin absolu canonique d'un Ruff de
+confiance, ruff_sha256 son empreinte hexadécimale. Les trois champs
+restent vides/null lorsque correction_preview est OFF. Vérifier le
+binaire et son environnement sur l'hôte avant de les épingler, les
+protéger contre les modifications concurrentes ; l'empreinte du
+lanceur seule n'atteste pas ses dépendances transitives. COPIE est un
+fichier privé 0600 distinct de l'état ; son contenu et le journal sont
+des preuves fournies par l'opérateur, non des sources authentifiées.
+Le résultat I001 contient un diff à revoir, pas une autorisation
+d'écriture. Les autres diagnostics nécessitent une revue manuelle.
+
+INVENTAIRE contient project_files (liste de chemins relatifs),
+task, catalog (entrées locales avec empreintes, permissions, versions)
+et version ; aucun téléchargement ou installation. CATALOGUE_LOCAL
+est un répertoire local de confiance, séparé de l'état.
+PREUVES contient task, request, quotes, performance, quotas, now.
+Il faut également activer le module central selection avec source
+local_observed ; la route doit n'utiliser que le modèle unique déjà
+actif. Les prix et coûts fournis ne constituent pas une attestation
+fournisseur ; launch_authorized et confirmed_free restent faux.
+Aucun changement de modèle ni de quota n'est effectué.
+
+Les entrées doivent être non sensibles ; le diff est une sortie locale
+privée qui peut contenir des lignes de source. Aucun audit indépendant
+multiple ni transport d'agent/forge réel n'est raccordé ici.

@@ -2,5 +2,8 @@
   "enabled": false,
   "project_sha256": "",
   "operations": [],
-  "backup_store": null
+  "backup_store": null,
+  "correction_paths": [],
+  "ruff_executable": null,
+  "ruff_sha256": null
 }

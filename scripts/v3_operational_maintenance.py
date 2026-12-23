@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from collections.abc import Iterator
@@ -25,11 +26,19 @@ from scripts import v3_routing as routing
 from scripts import v3_runner_resume as resume
 from scripts import v3_transaction_journal as journal
 
-OPERATIONS = frozenset(
-    {"dashboard_auto", "backup", "memory", "independent_audit", "dependencies_live"}
+RECOVERED_OPERATIONS = {
+    "memory": "memory",
+    "ci_diagnosis": "ci",
+    "correction_preview": "autocorrect",
+    "catalog_preview": "catalog",
+    "selection_preview": "selection",
+}
+OPERATIONS = (
+    frozenset({"dashboard_auto", "backup", "independent_audit", "dependencies_live"})
+    | RECOVERED_OPERATIONS.keys()
 )
-MODULES = {"memory": "recovered"} | {
-    name: name for name in OPERATIONS if name != "memory"
+MODULES = dict.fromkeys(RECOVERED_OPERATIONS, "recovered") | {
+    name: name for name in OPERATIONS if name not in RECOVERED_OPERATIONS
 }
 
 
@@ -39,6 +48,9 @@ class Config:
     project_sha256: str = ""
     operations: tuple[str, ...] = ()
     backup_store: str | None = None
+    correction_paths: tuple[str, ...] = ()
+    ruff_executable: str | None = None
+    ruff_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -49,6 +61,32 @@ class Config:
             or any(type(n) is not str or n not in OPERATIONS for n in self.operations)
             or len(set(self.operations)) != len(self.operations)
             or (not self.enabled and (self.operations or self.backup_store is not None))
+            or type(self.correction_paths) is not tuple
+            or any(
+                type(path) is not str
+                or not recovered._modifiable(path)
+                or not path.endswith(".py")
+                for path in self.correction_paths
+            )
+            or len(set(self.correction_paths)) != len(self.correction_paths)
+            or (
+                "correction_preview" in self.operations
+                and (
+                    "ci_diagnosis" not in self.operations
+                    or not self.correction_paths
+                    or not isinstance(self.ruff_executable, str)
+                    or not Path(self.ruff_executable).is_absolute()
+                    or not routing.pin(self.ruff_sha256)
+                )
+            )
+            or (
+                "correction_preview" not in self.operations
+                and (
+                    self.correction_paths
+                    or self.ruff_executable is not None
+                    or self.ruff_sha256 is not None
+                )
+            )
             or (("backup" in self.operations) != (self.backup_store is not None))
             or (
                 self.backup_store is not None
@@ -65,10 +103,11 @@ class Config:
         if not isinstance(value, dict) or set(value) - {f.name for f in fields(cls)}:
             raise ValueError("unknown maintenance settings")
         data = dict(value)
-        if "operations" in data:
-            if not isinstance(data["operations"], list):
-                raise ValueError("operation list required")
-            data["operations"] = tuple(data["operations"])
+        for key in ("operations", "correction_paths"):
+            if key in data:
+                if not isinstance(data[key], list):
+                    raise ValueError("explicit list required")
+                data[key] = tuple(data[key])
         return cls(**data)
 
 
@@ -79,23 +118,31 @@ class Maintenance:
             or cfg.project_sha256 != host.cfg.project_sha256
             or runner.single_model(c2) != host.model
             or {n for n in central.NAMES if c2.module(n).enabled}
-            != {MODULES[n] for n in cfg.operations}
+            != (
+                {MODULES[n] for n in cfg.operations}
+                | ({"selection"} if "selection_preview" in cfg.operations else set())
+            )
         ):
             raise PermissionError("maintenance policy mismatch")
-        if "memory" in cfg.operations:
-            rc = c2.module("recovered")
-            if not rc.memory or any(
-                getattr(rc, n)
-                for n in (
-                    "autocorrect",
-                    "catalog",
-                    "audit",
-                    "ci",
-                    "parallel",
-                    "selection",
-                )
-            ):
-                raise ValueError("memory-only recovered policy required")
+        rc = c2.module("recovered")
+        expected = {
+            RECOVERED_OPERATIONS[n] for n in cfg.operations if n in RECOVERED_OPERATIONS
+        }
+        actual = {
+            n
+            for n in (
+                "memory",
+                "ci",
+                "autocorrect",
+                "catalog",
+                "audit",
+                "parallel",
+                "selection",
+            )
+            if getattr(rc, n)
+        }
+        if actual != expected:
+            raise ValueError("exact recovered maintenance policy required")
         if (
             "independent_audit" in cfg.operations
             and c2.module("independent_audit").allow_dispatch
@@ -235,6 +282,111 @@ class Maintenance:
             return recovered.ErrorMemory(
                 self._directory("maintenance-memory"), self.c2.module("recovered")
             ).recall(self.cfg.project_sha256, category)
+
+    def _diagnose(self, metadata: dict[str, Any], log: Path) -> dict[str, Any]:
+        if not isinstance(metadata, dict) or set(metadata) != {
+            "provider",
+            "expected_commit",
+            "observed_commit",
+            "job",
+            "step",
+        }:
+            raise ValueError("explicit CI evidence identity required")
+        cfg = self.c2.module("recovered")
+        raw = read_private(
+            self.host._inspection_path(log, directory=False), cfg.log_max_bytes
+        )
+        return recovered.diagnose(cfg, **metadata, log=raw)
+
+    def ci_diagnosis(
+        self, metadata: dict[str, Any], log: Path, *, authorized: bool
+    ) -> dict[str, Any]:
+        with self._admit("ci_diagnosis", authorized):
+            return self._diagnose(metadata, log)
+
+    def correction_preview(
+        self,
+        metadata: dict[str, Any],
+        log: Path,
+        path: str,
+        source: Path,
+        *,
+        authorized: bool,
+    ) -> dict[str, Any]:
+        with self._admit("correction_preview", authorized):
+            if path not in self.cfg.correction_paths:
+                raise PermissionError("correction path not approved")
+            cfg = self.c2.module("recovered")
+            diagnosis = self._diagnose(metadata, log)
+            assert self.cfg.ruff_executable is not None
+            tool = self.host._inspection_path(
+                Path(self.cfg.ruff_executable), directory=False
+            )
+            # The operator owns the toolchain trust; pin the configured executable,
+            # not a program selected by an untrusted CI document or source project.
+            with tool.open("rb") as stream:
+                if (
+                    hashlib.file_digest(stream, "sha256").hexdigest()
+                    != self.cfg.ruff_sha256
+                ):
+                    raise ValueError("Ruff executable digest mismatch")
+            raw = read_private(
+                self.host._inspection_path(source, directory=False),
+                cfg.source_max_bytes,
+            )
+            return recovered.correction_preview(
+                cfg, path, raw, diagnosis, self.cfg.correction_paths, tool
+            )
+
+    def catalog_preview(
+        self, root: Path, document: dict[str, Any], *, authorized: bool
+    ) -> dict[str, Any]:
+        with self._admit("catalog_preview", authorized):
+            if (
+                not isinstance(document, dict)
+                or set(document) != {"project_files", "task", "catalog", "version"}
+                or not isinstance(document["project_files"], list)
+            ):
+                raise ValueError("invalid catalog review input")
+            return recovered.catalog_preview(
+                self.c2.module("recovered"),
+                self.host._inspection_path(root, directory=True),
+                tuple(document["project_files"]),
+                document["task"],
+                document["catalog"],
+                document["version"],
+            )
+
+    def selection_preview(
+        self, document: dict[str, Any], *, authorized: bool
+    ) -> dict[str, Any]:
+        with self._admit("selection_preview", authorized):
+            if not isinstance(document, dict) or set(document) != {
+                "task",
+                "request",
+                "quotes",
+                "performance",
+                "quotas",
+                "now",
+            }:
+                raise ValueError("explicit selection evidence required")
+            req = document["request"]
+            purpose = req.get("purpose") if isinstance(req, dict) else None
+            if not isinstance(purpose, str) or routing.models_for(purpose) != (
+                self.host.model,
+            ):
+                raise PermissionError("route incompatible with one active model")
+            return recovered.selection_preview(
+                self.c2.module("recovered"),
+                self.c2.module("selection"),
+                task=document["task"],
+                request=req,
+                quotes=document["quotes"],
+                active_model=self.host.model,
+                document=document["performance"],
+                quotas=document["quotas"],
+                now=document["now"],
+            )
 
     def _backup(self) -> backup.Backup:
         assert self.cfg.backup_store is not None
@@ -383,6 +535,10 @@ def main(argv: list[str] | None = None) -> int:
         "audit-prepare",
         "audit-accept",
         "dependencies-live",
+        "ci-diagnosis",
+        "correction-preview",
+        "catalog-preview",
+        "selection-preview",
     ):
         p = sub.add_parser(action)
         p.add_argument("--authorize", action="store_true")
@@ -403,6 +559,20 @@ def main(argv: list[str] | None = None) -> int:
             for name in ("report", "signature"):
                 p.add_argument("--" + name, type=Path, required=True)
             p.add_argument("--request-sha256", required=True)
+        if action in (
+            "ci-diagnosis",
+            "correction-preview",
+            "catalog-preview",
+            "selection-preview",
+        ):
+            p.add_argument("--document", type=Path, required=True)
+        if action in ("ci-diagnosis", "correction-preview"):
+            p.add_argument("--log", type=Path, required=True)
+        if action == "correction-preview":
+            p.add_argument("--path", required=True)
+            p.add_argument("--source", type=Path, required=True)
+        if action == "catalog-preview":
+            p.add_argument("--source", type=Path, required=True)
         if action == "dependencies-live":
             p.add_argument("--source", type=Path, required=True)
             p.add_argument("--authorize-network", action="store_true")
@@ -459,6 +629,24 @@ def main(argv: list[str] | None = None) -> int:
                 now=now,
                 authorized=True,
             )
+        elif action == "ci-diagnosis":
+            result = m.ci_diagnosis(
+                runner._load(args.document), args.log, authorized=True
+            )
+        elif action == "correction-preview":
+            result = m.correction_preview(
+                runner._load(args.document),
+                args.log,
+                args.path,
+                args.source,
+                authorized=True,
+            )
+        elif action == "catalog-preview":
+            result = m.catalog_preview(
+                args.source, runner._load(args.document), authorized=True
+            )
+        elif action == "selection-preview":
+            result = m.selection_preview(runner._load(args.document), authorized=True)
         else:
             result = m.dependencies_live(
                 args.source, authorized=True, authorize_network=args.authorize_network
