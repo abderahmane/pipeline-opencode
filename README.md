@@ -77,7 +77,7 @@ Le socle V3.0–V3.7 reste distinct de V1/V2. Les extensions sont disponibles da
 
 Les lots V3.8–V3.14 sont une [reconstruction locale sur notes fonctionnelles](V3_08_14_RECONSTRUCTION.md), non les sources historiques originales.
 
-Voir [l'état de consolidation V3](V3_INTEGRATION_STATUS.md), [la configuration centrale C2](V3_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](V3_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément dans le sous-répertoire `v3_qualification_tools` de `scripts/`. Ne pas confondre réussite hors ligne et qualification de production. Le [runner opérationnel C9](V3_29_OPERATIONAL_RUNNER.md) propose six inspections locales facultatives via une liste vide par défaut, sans autoriser l’inférence ni la publication.
+Voir [l'état de consolidation V3](V3_INTEGRATION_STATUS.md), [la configuration centrale C2](V3_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](V3_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément dans le sous-répertoire `v3_qualification_tools` de `scripts/`. Ne pas confondre réussite hors ligne et qualification de production. Le [runner opérationnel C9/C10](V3_29_OPERATIONAL_RUNNER.md) propose six inspections locales facultatives et une interface de maintenance distincte (tableau de bord historique, mémoire, sauvegarde de contrôle, audit signé et dépendances publiques), désactivées par défaut, sans autoriser l’inférence ni la publication.
 
 ## Documentation
 

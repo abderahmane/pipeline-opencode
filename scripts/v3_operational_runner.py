@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.v2_acceptance_resume import read_private
+from scripts import v3_backup as backup
 from scripts import v3_central_config as central
 from scripts import v3_orchestrator as orch
 from scripts import v3_performance as perf
@@ -154,6 +155,9 @@ class Lifecycle:
     def _root(self) -> None:
         if self.root.resolve(strict=True) != self.root or not self.root.is_dir():
             raise ValueError("private runner directory required")
+        marker = self.root / backup.MARKER
+        if marker.exists() or marker.is_symlink():
+            raise PermissionError("restored review copy cannot be an operational state")
         st = self.root.stat()
         if st.st_uid != os.getuid() or st.st_mode & 0o077:
             raise ValueError("private runner directory required")
@@ -307,6 +311,50 @@ class Lifecycle:
             return result
 
 
+def validated_binding(
+    cfg: Config, c2: central.Central, c3: orch.Config, c4: journal.Config
+) -> tuple[str, str]:
+    model = single_model(c2)
+    if (
+        not cfg.enabled
+        or not cfg.local_git
+        or not c3.enabled
+        or set(c3.operations) - {"recovered", "telegram_control"}
+        != set(cfg.inspection_operations)
+        or "recovered" not in c3.operations
+    ):
+        raise PermissionError("local runner configuration required")
+    if not c4.enabled or not c4.deduplicate_issues or c4.operations != ("recovered",):
+        raise PermissionError("protected local batch journal required")
+    rc = c2.module("recovered")
+    if not rc.enabled or not rc.parallel or rc.memory or rc.selection:
+        raise PermissionError(
+            "local Git runner requires parallel preparation only; separate memory/selection adapters"
+        )
+    if any(not c2.module(n).enabled for n in c3.operations):
+        raise ValueError("runner operations require enabled central modules")
+    if (
+        "provider_health" in cfg.inspection_operations
+        and "selection" not in cfg.inspection_operations
+    ):
+        raise ValueError("health inspection requires selection inspection")
+    if cfg.telegram_poll != ("telegram_control" in c3.operations):
+        raise ValueError("Telegram configuration mismatch")
+    settings = asdict(cfg)
+    # Preserve the C8 state binding for existing policies with inspections OFF.
+    if not cfg.inspection_operations:
+        settings.pop("inspection_operations")
+    binding = routing.fingerprint(
+        {
+            "runner": settings,
+            "central": c2.digest,
+            "orchestrator": asdict(c3),
+            "journal": asdict(c4),
+        }
+    )
+    return model, binding
+
+
 class Runner:
     def __init__(
         self,
@@ -319,48 +367,8 @@ class Runner:
         create: bool = False,
         started: int,
     ):
-        self.model = single_model(c2)
-        if (
-            not cfg.enabled
-            or not cfg.local_git
-            or not c3.enabled
-            or set(c3.operations) - {"recovered", "telegram_control"}
-            != set(cfg.inspection_operations)
-            or "recovered" not in c3.operations
-        ):
-            raise PermissionError("local runner configuration required")
-        if (
-            not c4.enabled
-            or not c4.deduplicate_issues
-            or c4.operations != ("recovered",)
-        ):
-            raise PermissionError("protected local batch journal required")
-        rc = c2.module("recovered")
-        if not rc.enabled or not rc.parallel or rc.memory or rc.selection:
-            raise PermissionError(
-                "local Git runner requires parallel preparation only; separate memory/selection adapters"
-            )
-        if any(not c2.module(n).enabled for n in c3.operations):
-            raise ValueError("runner operations require enabled central modules")
-        if (
-            "provider_health" in cfg.inspection_operations
-            and "selection" not in cfg.inspection_operations
-        ):
-            raise ValueError("health inspection requires selection inspection")
-        if cfg.telegram_poll != ("telegram_control" in c3.operations):
-            raise ValueError("Telegram configuration mismatch")
-        settings = asdict(cfg)
-        # Preserve the C8 state binding for existing policies with inspections OFF.
-        if not cfg.inspection_operations:
-            settings.pop("inspection_operations")
-        binding = routing.fingerprint(
-            {
-                "runner": settings,
-                "central": c2.digest,
-                "orchestrator": asdict(c3),
-                "journal": asdict(c4),
-            }
-        )
+        self.model, binding = validated_binding(cfg, c2, c3, c4)
+        self._central, self._journal_config = c2, c4
         self.cfg = cfg
         self.lifecycle = Lifecycle(root, cfg, binding, create=create)
         self.facade = orch.Orchestrator(
@@ -371,6 +379,65 @@ class Runner:
         )
         self.journal = journal.Journal(root, c4, create=create)
         self.adapter = journal.TransactionalOrchestrator(self.facade, self.journal)
+
+    def migrate_inspections(
+        self,
+        cfg: Config,
+        c2: central.Central,
+        c3: orch.Config,
+        *,
+        expected_revision: int,
+        authorized: bool,
+        quiescent: bool,
+    ) -> dict[str, Any]:
+        """Rebind only inspection policy; never rewrite the issue journal."""
+        if (
+            authorized is not True
+            or quiescent is not True
+            or type(expected_revision) is not int
+        ):
+            raise PermissionError("explicit quiescent migration approval required")
+        model, binding = validated_binding(cfg, c2, c3, self._journal_config)
+        old_settings, new_settings = asdict(self.cfg), asdict(cfg)
+        old_settings.pop("inspection_operations")
+        new_settings.pop("inspection_operations")
+        changed = set(self.cfg.inspection_operations) ^ set(cfg.inspection_operations)
+        if (
+            model != self.model
+            or old_settings != new_settings
+            or binding == self.lifecycle.binding
+            or not changed
+            or any(
+                self._central.module(n) != c2.module(n)
+                for n in central.NAMES
+                if n not in changed
+            )
+        ):
+            raise ValueError(
+                "migration restricted to inspection activation/deactivation"
+            )
+        with self.lifecycle.lock("telegram.lock"), self.lifecycle.lock():
+            row = self.lifecycle._read()
+            if (
+                row["state"] not in ("idle", "stopped")
+                or row["active"]
+                or row["revision"] != expected_revision
+                or self.journal.pending()
+            ):
+                raise PermissionError(
+                    "migration requires idle/stopped runner and settled journal"
+                )
+            row["binding"] = binding
+            row["revision"] += 1
+            self.lifecycle._write(row)
+        return {
+            "status": "migrated",
+            "revision": row["revision"],
+            "state": row["state"],
+            "resume_authorized": False,
+            "production_ready": False,
+            "inference_authorized": False,
+        }
 
     def inspect_local(
         self,
@@ -631,6 +698,12 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--revision")
     inspect.add_argument("--last-switch-at", type=int)
     inspect.add_argument("--authorize", action="store_true")
+    migrate = sub.add_parser("migrate-inspections")
+    for name in ("new-config", "new-central", "new-orchestrator"):
+        migrate.add_argument("--" + name, type=Path, required=True)
+    migrate.add_argument("--expected-revision", type=int, required=True)
+    migrate.add_argument("--authorize", action="store_true")
+    migrate.add_argument("--quiescent", action="store_true")
     poll = sub.add_parser("telegram")
     poll.add_argument("--authorize", action="store_true")
     a = p.parse_args(argv)
@@ -683,6 +756,17 @@ def main(argv: list[str] | None = None) -> int:
                 authorized=a.authorize,
                 quiescent=a.quiescent,
             )
+        elif a.action == "migrate-inspections":
+            result = runner.migrate_inspections(
+                Config.from_mapping(_load(a.new_config)),
+                central.parse(read_private(a.new_central, MAX_STATE)),
+                orch.Config.from_mapping(_load(a.new_orchestrator)),
+                expected_revision=a.expected_revision,
+                authorized=a.authorize,
+                quiescent=a.quiescent,
+            )
+            print(json.dumps(result, sort_keys=True))
+            return 0
         elif a.action == "inspect-local":
             if (
                 a.authorize is not True

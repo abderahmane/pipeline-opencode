@@ -170,6 +170,50 @@ class Controller:
                 "dispatch_authorized": False,
             }
 
+    @classmethod
+    def resume_review_only(cls, config: Config, request: dict[str, Any]) -> Controller:
+        """Restore a trusted private request for receipt verification, never dispatch."""
+        if (
+            config.allow_dispatch
+            or not isinstance(request, dict)
+            or set(request)
+            != {
+                "schema",
+                "nonce",
+                "candidate_sha256",
+                "evidence",
+                "reviewer_id",
+                "model",
+                "scopes",
+                "issued_at",
+                "expires_at",
+                "review_only",
+                "production_ready",
+            }
+        ):
+            raise ValueError("invalid persisted review request")
+        _context(
+            config,
+            request["candidate_sha256"],
+            request["evidence"],
+            request["issued_at"],
+        )
+        if (
+            request["schema"] != "v3-audit-request/1"
+            or not _hex(request["nonce"], 48)
+            or request["reviewer_id"] != config.reviewer_id
+            or request["model"] != config.model
+            or request["scopes"] != list(config.scopes)
+            or type(request["expires_at"]) is not int
+            or request["expires_at"] != request["issued_at"] + config.ttl_seconds
+            or request["review_only"] is not True
+            or request["production_ready"] is not False
+        ):
+            raise ValueError("persisted review request mismatch")
+        controller = cls(config)
+        controller._pending = json.loads(canonical(request))
+        return controller
+
     def cancel(self) -> None:
         with self._lock:
             self._pending = None

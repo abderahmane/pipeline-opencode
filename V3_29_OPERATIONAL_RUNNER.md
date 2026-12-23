@@ -152,3 +152,110 @@ already-exists, host-io-error, unexpected-error), sans message brut
 d'exception. Aucun changement de règle zéro dépense, aucun basculement
 automatique, aucune publication. Le tableau de bord, la sauvegarde,
 l'audit et les dépendances LIVE ne sont pas raccordés par ce correctif.
+
+## C10 — maintenance et migration d'inspections
+
+L'interface `python -m scripts.v3_operational_maintenance` ouvre l'état
+existant avec ses quatre configurations inchangées et le même journal.
+Elle exige deux JSON privés supplémentaires : `--maintenance` (exemple
+v3-operational-maintenance.example.json) et `--maintenance-central`
+(C2 séparé, avec le même modèle unique actif). Le SHA projet doit être
+celui du runner. La liste operations est vide par défaut et le C2
+de maintenance doit activer exactement les modules correspondants.
+
+| Option | Module C2 | Commandes |
+|---|---|---|
+| dashboard_auto | dashboard_auto | dashboard --document HISTORIQUE |
+| memory | recovered (memory=true, autres fonctions désactivées) | memory-init ; memory-record --document PREUVE ; memory-recall --category CATEGORIE |
+| backup | backup | backup --quiescent ; restore-review --archive ARCHIVE --sha256 EMPREINTE --target REPERTOIRE --quiescent |
+| independent_audit | independent_audit | audit-prepare --candidate SHA256 --evidence JSON ; audit-accept --request-sha256 SHA256 --candidate SHA256 --evidence JSON --report JSON --signature FICHIER |
+| dependencies_live | dependencies_live | dependencies-live --source REPERTOIRE --authorize-network |
+
+Chaque commande exige --authorize; utiliser des fichiers privés (0600)
+et des répertoires privés (0700), sans jetons dans les documents.
+Exemple (adapter tous les chemins) :
+
+```bash
+python -m scripts.v3_operational_maintenance \
+  --root STATE --config CONFIG --central CENTRAL \
+  --orchestrator ORCHESTRATOR --journal JOURNAL \
+  --maintenance MAINTENANCE --maintenance-central MAINTENANCE_C2 \
+  dashboard --document HISTORIQUE --authorize
+```
+
+Exemple C2 de maintenance avec tableau de bord seul :
+
+```json
+{
+  "enabled": true,
+  "models": ["opencode/big-pickle"],
+  "active_model": "opencode/big-pickle",
+  "modules": {
+    "dashboard_auto": {"enabled": true, "interval_seconds": 60}
+  }
+}
+```
+
+Dans maintenance, enabled=true, project_sha256 identique au runner,
+operations=["dashboard_auto"], backup_store=null. La cadence de
+rafraîchissement et de sauvegarde persiste entre appels; déclencher
+les ticks par un ordonnanceur externe (pas de daemon créé). L'historique
+v3-performance-events/1 est fourni par l'opérateur : couverture
+incomplète, aucune nouvelle mesure fournisseur. Un crash avant le
+reçu de cadence peut provoquer une nouvelle archive ou publication
+locale du rapport, jamais une nouvelle issue.
+
+Mémoire : initialisation unique; stockage de métadonnées uniquement :
+event_sha256, commit, category et optionnellement correction_sha256
+avec evidence_sha256. Aucun log brut ni correction automatique.
+
+Sauvegarde : backup_store privé, absolu, canonique, disjoint de l'état.
+Les paths C2 exigent runner.json et journal.sqlite3; seuls ces fichiers
+et les fichiers connus de maintenance (mémoire, dashboard, cadence,
+audit nommé par empreinte SHA256) sont admissibles. Ne lister que
+les fichiers déjà créés. Les WAL/SHM/journaux SQLite résiduels sont refusés.
+Arrêter tout processus externe avant --quiescent; conserver le SHA256
+hors de la machine. Les quatre fichiers de configuration et les
+documents externes doivent être sauvegardés séparément.
+restore-review ne restaure que dans un sous-répertoire de contrôle
+avec le marqueur resume_authorized=false, refusé par le runner.
+Ne jamais retirer ce marqueur sans procédure indépendante de restauration
+opérationnelle : l'archive peut omettre des réservations récentes.
+
+Audit : allow_dispatch=false obligatoire. audit-prepare conserve
+la demande, sans token de dispatch; transmettre manuellement la demande
+et les preuves à un auditeur. audit-accept vérifie la signature Ed25519
+hexadécimale en fichier privé et les empreintes courantes, consomme le
+reçu atomiquement. La signature prouve la possession de la clé de
+confiance, pas l'exécution de Claude ni l'indépendance réelle.
+La modification du C2 de maintenance invalide les demandes pendantes.
+
+Dépendances LIVE : allow_network=true dans C2 et --authorize-network
+explicite en plus de --authorize. Seuls les paquets publics de la
+liste public_packages sont envoyés aux registres OSV/PyPI/npm.
+Aucune installation ni inférence; résultats incomplets signalés.
+Ne pas autoriser des noms de paquets privés.
+
+### Migration C9
+
+Préparer les trois nouveaux JSON runner/C2/C3, sauvegarder l'état vérifié,
+arrêter les workers et Telegram, lire status avec la configuration
+ancienne pour obtenir la révision exacte. Le projet, modèle, journal,
+paramètres hors inspection_operations et modules non concernés restent
+identiques.
+
+```bash
+python -m scripts.v3_operational_runner \
+  --root STATE --config ANCIEN_CONFIG --central ANCIEN_CENTRAL \
+  --orchestrator ANCIEN_ORCHESTRATOR --journal JOURNAL \
+  migrate-inspections --new-config NOUVEAU_CONFIG \
+  --new-central NOUVEAU_CENTRAL --new-orchestrator NOUVEAU_ORCHESTRATOR \
+  --expected-revision REV --authorize --quiescent
+```
+
+L'état doit être idle ou stopped, inactif, avec révision exacte et
+sans opération incertaine. La migration remplace atomiquement
+l'empreinte et incrémente la révision, sans réécrire le journal ni
+les confirmations. Utiliser ensuite les nouveaux fichiers pour status.
+Aucun démarrage automatique; les changements de politique hors
+activation/désactivation des inspections restent refusés.
