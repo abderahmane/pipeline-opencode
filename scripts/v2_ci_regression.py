@@ -7,6 +7,7 @@ No production runtime, test selection, or pytest exit code is overridden.
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import faulthandler
 import json
@@ -41,11 +42,20 @@ class SessionWitness:
         return result
 
 
+def close_stacks() -> None:
+    global _STACKS
+    if _STACKS is not None:
+        faulthandler.unregister(signal.SIGUSR1)
+        _STACKS.close()
+        _STACKS = None
+
+
 def worker(out: Path, args: list[str]) -> int:
     global _STACKS
     # Keep the descriptor alive through interpreter shutdown, including the
     # non-daemon thread join that happens AFTER pytest.main returns.
     _STACKS = (out / 'threads.txt').open('xb')
+    atexit.register(close_stacks)
     faulthandler.register(signal.SIGUSR1, file=_STACKS, all_threads=True)
     (out / 'ready').touch(exist_ok=False)
     return int(pytest.main(args, plugins=[SessionWitness(out)]))

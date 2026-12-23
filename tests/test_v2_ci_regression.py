@@ -26,7 +26,7 @@ def run_fixture(tmp_path, source, *, budget=15, grace=0.5):
         [sys.executable, '-m', 'scripts.v2_ci_regression', '--out', str(out),
          '--timeout', str(budget), '--shutdown-grace', str(grace), '--',
          '-c', str(config), str(test), f'--junitxml={xml}'],
-        cwd=ROOT, env={**os.environ, 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'},
+        cwd=ROOT, env={**os.environ, 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1', 'PYTHONWARNINGS': 'default::ResourceWarning'},
         capture_output=True, text=True, timeout=budget + 15,
     )
     assert (out / 'result.json').is_file(), result.stdout + result.stderr
@@ -42,6 +42,7 @@ def test_real_pytest_exit_preserved(tmp_path, body, exit_code):
     assert report['reason'] == 'pytest-exited'
     assert xml.is_file()
     assert (out / 'pytest.log').is_file()
+    assert 'ResourceWarning: unclosed file' not in (out / 'pytest.log').read_text()
 
 
 def test_non_daemon_thread_after_summary_is_not_pass(tmp_path):

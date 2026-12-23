@@ -479,3 +479,192 @@ def test_reconcile_after_interruption_between_journal_and_runner(tmp_path):
         r.reconcile("a", **{**options, "outcome": "not_executed"})
     r.reconcile("a", **options)
     assert r.status()["state"] == "stopped"
+
+
+def inspection_configs(*operations):
+    cfg, central, policy, journal = configs()
+    values = json.loads(central.canonical)
+    for op in operations:
+        values["modules"][op] = {"enabled": True}
+    return (
+        runner.Config.from_mapping(
+            {**asdict(cfg), "inspection_operations": list(operations)}
+        ),
+        c.parse(json.dumps(values).encode()),
+        o.Config(enabled=True, operations=policy.operations + operations),
+        journal,
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid", [["unknown"], ["architecture", "architecture"], "architecture", [True]]
+)
+def test_inspections_strict_config(invalid):
+    with pytest.raises(ValueError):
+        runner.Config.from_mapping({"inspection_operations": invalid})
+    with pytest.raises(ValueError):
+        runner.Config.from_mapping(
+            {"enabled": True, "project_sha256": P, "inspection_operations": invalid}
+        )
+
+
+def test_inspection_default_preserves_c8_binding(tmp_path):
+    from scripts import v3_routing as routing
+
+    cfg, central, policy, journal = configs()
+    args = (cfg, central, policy, journal)
+    p = root(tmp_path)
+    r = runner.Runner(p, *args, create=True, started=1)
+    old = asdict(cfg)
+    old.pop("inspection_operations")
+    assert r.lifecycle.binding == routing.fingerprint(
+        {
+            "runner": old,
+            "central": central.digest,
+            "orchestrator": asdict(policy),
+            "journal": asdict(journal),
+        }
+    )
+    with pytest.raises(PermissionError):
+        r.inspect_local("architecture", source=tmp_path, authorized=True)
+    with pytest.raises(ValueError):
+        runner.Runner(p, *inspection_configs("architecture"), started=1)
+
+
+def test_real_local_inspections_no_state_change(tmp_path):
+    p = root(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.py").write_text("import json\n")
+    (source / "requirements.txt").write_text("packaging==25.0\n")
+    ops = (
+        "architecture",
+        "architecture_advanced",
+        "dependencies",
+        "performance",
+        "selection",
+        "provider_health",
+    )
+    r = runner.Runner(p, *inspection_configs(*ops), create=True, started=1)
+    before = {f.name: f.read_bytes() for f in p.iterdir()}
+    for op in ops[:3]:
+        result = r.inspect_local(op, source=source, authorized=True)
+        assert result["status"] == "INSPECTED"
+        assert isinstance(result["result"], dict)
+        assert result["inference_authorized"] is False
+    document = {"schema": "v3-performance-events/1", "events": []}
+    assert (
+        r.inspect_local("performance", document=document, now=100, authorized=True)[
+            "result"
+        ]["input_events"]
+        == 0
+    )
+    assert (
+        r.inspect_local(
+            "selection", document=document, quotas={}, now=100, authorized=True
+        )["result"]["recommended_model"]
+        is None
+    )
+    result = r.inspect_local(
+        "provider_health",
+        document=document,
+        quotas={},
+        now=100,
+        revision="r1",
+        authorized=True,
+    )
+    assert result["result"]["status"] == "coverage_incomplete"
+    assert result["production_ready"] is False
+    assert {f.name: f.read_bytes() for f in p.iterdir()} == before
+    with pytest.raises(PermissionError):
+        r.inspect_local("architecture", source=source, authorized=False)
+    with pytest.raises(ValueError):
+        r.inspect_local("architecture", source=source, now=100, authorized=True)
+    with pytest.raises(ValueError):
+        r.inspect_local("architecture", source=tmp_path, authorized=True)
+    link = tmp_path / "alias"
+    link.symlink_to(source, target_is_directory=True)
+    with pytest.raises(ValueError):
+        r.inspect_local("architecture", source=link, authorized=True)
+    with r.lifecycle.lock():
+        with pytest.raises(BlockingIOError):
+            r.inspect_local("architecture", source=source, authorized=True)
+    with r.lifecycle.lock():
+        row = r.lifecycle._read()
+        row["state"] = "blocked"
+        r.lifecycle._write(row)
+    with pytest.raises(PermissionError):
+        r.inspect_local("architecture", source=source, authorized=True)
+
+
+def test_inspection_allowlists_must_match(tmp_path):
+    cfg, central, policy, journal = inspection_configs("architecture")
+    with pytest.raises(PermissionError):
+        runner.Runner(
+            root(tmp_path),
+            cfg,
+            central,
+            o.Config(enabled=True, operations=("recovered",)),
+            journal,
+            create=True,
+            started=1,
+        )
+
+
+def test_inspection_cli(tmp_path, capsys):
+    cfg, central, policy, journal = inspection_configs("performance")
+    args = ["--root", str(root(tmp_path))]
+    for name, body in (
+        ("config", asdict(cfg)),
+        ("central", json.loads(central.canonical)),
+        ("orchestrator", asdict(policy)),
+        ("journal", asdict(journal)),
+    ):
+        path = tmp_path / (name + ".json")
+        path.write_text(json.dumps(body))
+        path.chmod(0o600)
+        args += ["--" + name, str(path)]
+    assert runner.main([*args, "init"]) == 0
+    capsys.readouterr()
+    doc = tmp_path / "sensitive-file-name.json"
+    command = [
+        *args,
+        "inspect-local",
+        "performance",
+        "--document",
+        str(doc),
+        "--now",
+        "100",
+    ]
+    assert runner.main(command) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "not-authorized"
+    assert runner.main([*command, "--authorize"]) == 2
+    output = capsys.readouterr().out
+    assert "sensitive-file-name" not in output
+    assert json.loads(output)["error_code"] == "missing-file"
+    doc.write_text('{"schema":"v3-performance-events/1","events":[]}')
+    doc.chmod(0o600)
+    assert runner.main([*command, "--authorize"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["result"]["input_events"] == 0
+    assert payload["production_ready"] is False
+
+
+def test_health_dependency_refused_before_initializing_state(tmp_path):
+    p = root(tmp_path)
+    # Central health itself requires selection enabled, not just runner admission.
+    cfg, central, policy, journal = inspection_configs("selection", "provider_health")
+    del policy
+    with pytest.raises(ValueError):
+        runner.Runner(
+            p,
+            runner.Config.from_mapping(
+                {**asdict(cfg), "inspection_operations": ["provider_health"]}
+            ),
+            central,
+            o.Config(enabled=True, operations=("recovered", "provider_health")),
+            journal,
+            create=True,
+            started=1,
+        )
+    assert not list(p.iterdir())

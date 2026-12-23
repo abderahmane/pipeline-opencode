@@ -99,3 +99,56 @@ de plafond fournisseur zéro dépense vérifiable n'est implémentée. Ce
 correctif ne rend donc pas l'inférence V3 opérationnelle. Une preuve
 tarifaire opérateur, un quota local ou un readback du gateway ne suffisent
 pas. Aucun paramètre ne permet d'autoriser une dépense.
+
+## C9 — inspections locales facultatives
+
+`inspection_operations` (liste JSON du fichier runner, vide par défaut)
+autorise uniquement les opérations suivantes. Chacune doit aussi apparaître
+dans `operations` du fichier orchestrateur et avoir son module C2 activé.
+Les paramètres métier restent ceux du module C2.
+
+| Opération | Arguments propres à inspect-local |
+|---|---|
+| architecture | --source REPERTOIRE |
+| architecture_advanced | --source REPERTOIRE |
+| dependencies | --source REPERTOIRE [--snapshot FICHIER] |
+| performance | --document JSON --now EPOCH |
+| selection | --document JSON --quotas JSON --now EPOCH |
+| provider_health | --document JSON --quotas JSON --now EPOCH --revision ID [--last-switch-at EPOCH] |
+
+Le module provider_health exige aussi selection. Les instantanés de
+performance et quotas sont des documents historiques privés (0600), non des
+mesures LIVE. La couverture complète n'est jamais affirmée par le runner.
+La source et le fichier snapshot facultatif doivent être des chemins locaux
+réels, distincts du répertoire d'état (ni parent ni descendant). Le
+compilateur TypeScript éventuellement configuré reste un outil local de
+confiance, hors du dépôt inspecté. Ne pas fournir des sources ou outils
+provenant d'un tiers non autorisé. La sortie JSON est destinée à l'opérateur,
+pas à un canal public. INSPECTED signifie que le module a retourné un résultat,
+pas que son diagnostic est positif ou que le système est qualifié.
+
+Exemple avec les options globales existantes et une configuration explicite :
+
+```bash
+python -m scripts.v3_operational_runner \
+  --root STATE --config CONFIG --central CENTRAL \
+  --orchestrator ORCHESTRATOR --journal JOURNAL \
+  inspect-local architecture --source /chemin/reel/du/depot --authorize
+```
+
+Les inspections sont synchrones, en lecture seule, sans admission
+d'issue, sans transition, sans journalisation transactionnelle et sans
+nouvel appel fournisseur. Verrou exclusif; opération active ou état
+blocked = refus. La politique C8 vide conserve exactement son empreinte
+d'état. Activer une inspection modifie cette empreinte : un état existant
+est refusé, jamais réinitialisé. Tester une configuration différente
+uniquement dans une qualification isolée, sans réutiliser l'identité d'un
+projet opérationnel ni perdre son journal. Une migration durable devra
+faire l'objet d'une procédure séparée revue et testée.
+
+Les refus CLI conservent le code retour 2 et ajoutent un code de catégorie
+fixe (busy, not-authorized, invalid-input-or-state, missing-file,
+already-exists, host-io-error, unexpected-error), sans message brut
+d'exception. Aucun changement de règle zéro dépense, aucun basculement
+automatique, aucune publication. Le tableau de bord, la sauvegarde,
+l'audit et les dépendances LIVE ne sont pas raccordés par ce correctif.

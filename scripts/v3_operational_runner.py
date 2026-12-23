@@ -32,6 +32,19 @@ from scripts import v3_telegram_control as telegram
 from scripts import v3_transaction_journal as journal
 
 MAX_STATE = 1024 * 1024
+INSPECTIONS = frozenset(
+    {
+        "architecture",
+        "architecture_advanced",
+        "dependencies",
+        "performance",
+        "selection",
+        "provider_health",
+    }
+)
+SOURCE_INSPECTIONS = frozenset(
+    {"architecture", "architecture_advanced", "dependencies"}
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +55,7 @@ class Config:
     project_sha256: str = ""
     max_control_requests: int = 1024
     poll_cycles: int = 20
+    inspection_operations: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -49,7 +63,16 @@ class Config:
                 type(x) is not bool
                 for x in (self.enabled, self.local_git, self.telegram_poll)
             )
-            or (not self.enabled and (self.local_git or self.telegram_poll))
+            or (
+                not self.enabled
+                and (self.local_git or self.telegram_poll or self.inspection_operations)
+            )
+            or type(self.inspection_operations) is not tuple
+            or any(
+                type(name) is not str or name not in INSPECTIONS
+                for name in self.inspection_operations
+            )
+            or len(set(self.inspection_operations)) != len(self.inspection_operations)
             or not isinstance(self.project_sha256, str)
             or (self.enabled and not routing.pin(self.project_sha256))
             or type(self.max_control_requests) is not int
@@ -63,6 +86,11 @@ class Config:
     def from_mapping(cls, data: dict[str, Any]) -> Config:
         if not isinstance(data, dict) or set(data) - {f.name for f in fields(cls)}:
             raise ValueError("invalid operational settings")
+        data = dict(data)
+        if "inspection_operations" in data:
+            if type(data["inspection_operations"]) is not list:
+                raise ValueError("inspection_operations must be a list")
+            data["inspection_operations"] = tuple(data["inspection_operations"])
         return cls(**data)
 
 
@@ -297,6 +325,7 @@ class Runner:
             or not cfg.local_git
             or not c3.enabled
             or set(c3.operations) - {"recovered", "telegram_control"}
+            != set(cfg.inspection_operations)
             or "recovered" not in c3.operations
         ):
             raise PermissionError("local runner configuration required")
@@ -307,17 +336,26 @@ class Runner:
         ):
             raise PermissionError("protected local batch journal required")
         rc = c2.module("recovered")
-        if not rc.enabled or not rc.parallel or rc.memory:
+        if not rc.enabled or not rc.parallel or rc.memory or rc.selection:
             raise PermissionError(
-                "local Git runner requires parallel preparation only; separate memory adapter"
+                "local Git runner requires parallel preparation only; separate memory/selection adapters"
             )
         if any(not c2.module(n).enabled for n in c3.operations):
             raise ValueError("runner operations require enabled central modules")
+        if (
+            "provider_health" in cfg.inspection_operations
+            and "selection" not in cfg.inspection_operations
+        ):
+            raise ValueError("health inspection requires selection inspection")
         if cfg.telegram_poll != ("telegram_control" in c3.operations):
             raise ValueError("Telegram configuration mismatch")
+        settings = asdict(cfg)
+        # Preserve the C8 state binding for existing policies with inspections OFF.
+        if not cfg.inspection_operations:
+            settings.pop("inspection_operations")
         binding = routing.fingerprint(
             {
-                "runner": asdict(cfg),
+                "runner": settings,
                 "central": c2.digest,
                 "orchestrator": asdict(c3),
                 "journal": asdict(c4),
@@ -333,6 +371,104 @@ class Runner:
         )
         self.journal = journal.Journal(root, c4, create=create)
         self.adapter = journal.TransactionalOrchestrator(self.facade, self.journal)
+
+    def inspect_local(
+        self,
+        operation: str,
+        *,
+        authorized: bool,
+        source: Path | None = None,
+        snapshot: Path | None = None,
+        document: Any = None,
+        quotas: Any = None,
+        now: int | None = None,
+        revision: str | None = None,
+        last_switch_at: int | None = None,
+    ) -> dict[str, Any]:
+        """Explicit local inspection; no lifecycle transition or provider request."""
+        if authorized is not True or operation not in self.cfg.inspection_operations:
+            raise PermissionError("local inspection not admitted")
+        with self.lifecycle.lock():
+            row = self.lifecycle._read()
+            if row["active"] or row["state"] == "blocked":
+                raise PermissionError("runner requires reconciliation")
+            if operation in SOURCE_INSPECTIONS:
+                if (
+                    source is None
+                    or any(
+                        value is not None
+                        for value in (document, quotas, now, revision, last_switch_at)
+                    )
+                    or (snapshot is not None and operation != "dependencies")
+                ):
+                    raise ValueError("invalid source inspection arguments")
+                source = self._inspection_path(source, directory=True)
+                if operation == "architecture":
+                    result = self.facade.architecture(source)
+                elif operation == "architecture_advanced":
+                    result = self.facade.architecture_advanced(source)
+                else:
+                    if snapshot is not None:
+                        snapshot = self._inspection_path(snapshot, directory=False)
+                    result = self.facade.dependencies(source, snapshot)
+            else:
+                if (
+                    source is not None
+                    or snapshot is not None
+                    or document is None
+                    or type(now) is not int
+                    or now < 0
+                ):
+                    raise ValueError("explicit historical document and time required")
+                if operation == "performance":
+                    if any(
+                        value is not None
+                        for value in (quotas, revision, last_switch_at)
+                    ):
+                        raise ValueError("unexpected performance arguments")
+                    result = self.facade.performance(document=document, now=now)
+                elif operation == "selection":
+                    if (
+                        quotas is None
+                        or revision is not None
+                        or last_switch_at is not None
+                    ):
+                        raise ValueError("invalid selection arguments")
+                    result = self.facade.selection_preview(
+                        document=document, quotas=quotas, now=now
+                    )
+                else:
+                    if quotas is None or revision is None:
+                        raise ValueError("invalid health arguments")
+                    result = self.facade.health_preview(
+                        document=document,
+                        quotas=quotas,
+                        now=now,
+                        revision=revision,
+                        last_switch_at=last_switch_at,
+                        coverage_complete=False,
+                    )
+            return {
+                "status": "INSPECTED",
+                "operation": operation,
+                "result": result,
+                "production_ready": False,
+                "inference_authorized": False,
+            }
+
+    def _inspection_path(self, path: Path, *, directory: bool) -> Path:
+        absolute = path.absolute()
+        state = self.lifecycle.root
+        if (
+            absolute.resolve(strict=True) != absolute
+            or absolute.is_relative_to(state)
+            or state.is_relative_to(absolute)
+            or not (absolute.is_dir() if directory else absolute.is_file())
+        ):
+            raise ValueError(
+                "inspection path must be separate from private runner state"
+            )
+        return absolute
 
     def prepare(
         self,
@@ -487,6 +623,14 @@ def main(argv: list[str] | None = None) -> int:
     reconcile.add_argument("--expected-revision", type=int, required=True)
     reconcile.add_argument("--authorize", action="store_true")
     reconcile.add_argument("--quiescent", action="store_true")
+    inspect = sub.add_parser("inspect-local")
+    inspect.add_argument("operation", choices=sorted(INSPECTIONS))
+    for name in ("source", "snapshot", "document", "quotas"):
+        inspect.add_argument("--" + name, type=Path)
+    inspect.add_argument("--now", type=int)
+    inspect.add_argument("--revision")
+    inspect.add_argument("--last-switch-at", type=int)
+    inspect.add_argument("--authorize", action="store_true")
     poll = sub.add_parser("telegram")
     poll.add_argument("--authorize", action="store_true")
     a = p.parse_args(argv)
@@ -539,6 +683,25 @@ def main(argv: list[str] | None = None) -> int:
                 authorized=a.authorize,
                 quiescent=a.quiescent,
             )
+        elif a.action == "inspect-local":
+            if (
+                a.authorize is not True
+                or a.operation not in runner.cfg.inspection_operations
+            ):
+                raise PermissionError("local inspection not admitted")
+            result = runner.inspect_local(
+                a.operation,
+                authorized=a.authorize,
+                source=a.source,
+                snapshot=a.snapshot,
+                document=_load(a.document) if a.document else None,
+                quotas=_load(a.quotas) if a.quotas else None,
+                now=a.now,
+                revision=a.revision,
+                last_switch_at=a.last_switch_at,
+            )
+            print(json.dumps(result, sort_keys=True))
+            return 0
         elif a.action == "telegram":
             if not runner.cfg.telegram_poll or a.authorize is not True:
                 raise PermissionError("Telegram requires explicit authorization")
@@ -546,11 +709,27 @@ def main(argv: list[str] | None = None) -> int:
             runner.poll(telegram_api.BotAPI(token), authorized=True)
         print(json.dumps(runner.status(), sort_keys=True))
         return 0
-    except Exception:
+    except Exception as exc:
+        # Fixed categories only: exceptions may contain paths or credentials.
+        if isinstance(exc, BlockingIOError):
+            code = "busy"
+        elif isinstance(exc, PermissionError):
+            code = "not-authorized"
+        elif isinstance(exc, ValueError):
+            code = "invalid-input-or-state"
+        elif isinstance(exc, FileNotFoundError):
+            code = "missing-file"
+        elif isinstance(exc, FileExistsError):
+            code = "already-exists"
+        elif isinstance(exc, OSError):
+            code = "host-io-error"
+        else:
+            code = "unexpected-error"
         print(
             json.dumps(
                 {
                     "status": "BLOCKED",
+                    "error_code": code,
                     "production_ready": False,
                     "inference_authorized": False,
                 }
