@@ -28,6 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from . import cgroups, devmode
 from .agent_runner import TOKEN_ENV, is_denied_env
 from .hardening import INTERNAL_SECRET_ENV_VARS, SECRET_ENV_VARS, deny_proc_inspection
@@ -70,11 +72,11 @@ MIN_TOKEN_LEN = 32
 # Une seule commande globale : le subreaper nettoie à l'échelle du processus.
 _EXECUTION = threading.Lock()
 _ACTIVE: dict[str, Any] = {}   # flux de sortie de la commande en cours (lus par le battement)
-DEFAULT_CONNECTIONS = 8
-DEFAULT_READ_TIMEOUT = 5.0
-DEFAULT_REQUEST_DEADLINE = 15.0
-DEFAULT_WRITE_TIMEOUT = 10.0
-MAX_TIMEOUT_SEC = 86400  # 24 h, y compris si timeout est omis/null
+DEFAULT_CONNECTIONS = setting('agent_server.default_connections', 8)
+DEFAULT_READ_TIMEOUT = setting('agent_server.default_read_timeout', 5.0)
+DEFAULT_REQUEST_DEADLINE = setting('agent_server.default_request_deadline', 15.0)
+DEFAULT_WRITE_TIMEOUT = setting('agent_server.default_write_timeout', 10.0)
+MAX_TIMEOUT_SEC = setting('agent_server.max_timeout_sec', 86400)  # 24 h, y compris si timeout est omis/null
 
 
 def cgroup_health(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -256,10 +258,10 @@ class _OutputTail:
 
 
 # --- Surveillance des commandes longues (battement, chien de garde flutter, garde d'inactivité IA) -------------
-HEARTBEAT_SEC = 30
-DEFAULT_FLUTTER_TEST_MAX_SEC = 600.0
-DEFAULT_AI_STALL_SEC = 300.0
-DEFAULT_AI_QUIET_SEC = 120.0
+HEARTBEAT_SEC = setting('agent_server.heartbeat_sec', 30)
+DEFAULT_FLUTTER_TEST_MAX_SEC = setting('agent_server.default_flutter_test_max_sec', 600.0)
+DEFAULT_AI_STALL_SEC = setting('agent_server.default_ai_stall_sec', 300.0)
+DEFAULT_AI_QUIET_SEC = setting('agent_server.default_ai_quiet_sec', 120.0)
 _SEEN: dict[int, float] = {}
 
 

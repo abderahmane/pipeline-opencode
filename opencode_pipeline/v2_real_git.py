@@ -15,6 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+from opencode_pipeline.operational_limits import setting
+
 from .git_ops import CmdResult
 from .v2_apply import apply_verified
 from .v2_confinement import classify_name
@@ -36,7 +38,7 @@ from .v2_test_profiles import PROFILES, plan, protected_edit, validate_profile_s
 from .v2_test_sandbox import run_tests_v2, valid_test_timeout
 from .v2_worktree_guard import pack_tree
 
-MAX_DIAGNOSTICS_BYTES = 6 * 1024
+MAX_DIAGNOSTICS_BYTES = setting('v2_real_git.max_diagnostics_bytes', 6 * 1024)
 DIAGNOSTICS_MARKER = '[earlier test diagnostics omitted; full logs retained by host]\n'
 
 

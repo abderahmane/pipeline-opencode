@@ -213,7 +213,7 @@ def test_invariants_lot106_inchanges() -> None:
     il ne réécrit rien."""
     texte_ci = _lire(CI)
     assert BUILD_COMMAND_CI in texte_ci, "la commande cache GHA du job smoke inchangée"
-    assert "timeout-minutes: 60" in texte_ci, "timeout du job smoke inchangé"
+    assert "timeout-minutes: ${{ fromJSON(vars.CI_SMOKE_TIMEOUT_MINUTES || '60') }}" in texte_ci, "timeout du job smoke inchangé"
     assert "pytest --tb=short -v" in texte_ci, "job test : pytest inchangé"
     assert "--require-hashes" in texte_ci, "job test : dépendances verrouillées"
     texte_pipeline = _lire(PIPELINE)

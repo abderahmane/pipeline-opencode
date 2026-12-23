@@ -11,7 +11,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_TESTS_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@v4
         with:

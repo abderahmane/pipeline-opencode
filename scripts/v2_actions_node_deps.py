@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_real_git import git
 from opencode_pipeline.v2_staging import scan_blobs
 
-MAX_TARBALL = 128 * 1024**2
-MAX_TOTAL = 512 * 1024**2
+MAX_TARBALL = setting('v2_actions_node_deps.max_tarball', 128 * 1024**2)
+MAX_TOTAL = setting('v2_actions_node_deps.max_total', 512 * 1024**2)
 
 
 def packages(package: dict, lock: dict | None) -> list[tuple[str, str]]:
@@ -70,7 +71,7 @@ def download(url: str, integrity: str, target: Path, remaining: int) -> int:
     h = hashlib.sha512()
     total = 0
     try:
-        with opener.open(url, timeout=30) as response, target.open('xb') as out:
+        with opener.open(url, timeout=setting('v2_actions_node_deps.download_timeout', 30)) as response, target.open('xb') as out:
             if response.status != 200:
                 raise ValueError('npm-tarball-download-failed')
             while chunk := response.read(1024*1024):
@@ -90,8 +91,8 @@ def download(url: str, integrity: str, target: Path, remaining: int) -> int:
 def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, scanner_sha: str) -> bool:
     if 'package.json' not in files:
         return False  # node-native without a package manifest
-    package_raw = git(source, 'show', commit + ':package.json', limit=8*1024**2)
-    lock_raw = (git(source, 'show', commit + ':package-lock.json', limit=8*1024**2)
+    package_raw = git(source, 'show', commit + ':package.json', limit=setting('v2_actions_node_deps.max_manifest_bytes', 8388608))
+    lock_raw = (git(source, 'show', commit + ':package-lock.json', limit=setting('v2_actions_node_deps.max_manifest_bytes', 8388608))
                 if 'package-lock.json' in files else None)
     package = json.loads(package_raw)
     lock = json.loads(lock_raw) if lock_raw is not None else None

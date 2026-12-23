@@ -17,14 +17,16 @@ from typing import Any
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_budget import Budget, BudgetDenied, Routes, authorize
 from .v2_contract import parse_json
 from .v2_failure_detail import transport_diagnostic
 from .v2_ledger import Ledger, OutputWitness, digest, title_prompt_digest
 
 UPSTREAM = "http://omniroute:20128/v1/chat/completions"
-MAX_BODY = 2_000_000
-MAX_RESPONSE = 8_000_000
+MAX_BODY = setting('v2_gateway.max_body', 2_000_000)
+MAX_RESPONSE = setting('v2_gateway.max_response', 8_000_000)
 FALLBACK = frozenset((402, 404, 429, 503))
 
 

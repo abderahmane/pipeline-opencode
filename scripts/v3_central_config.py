@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from scripts import (
     v3_architecture as arch,
 )
@@ -107,7 +108,7 @@ class Architecture:
                 (self.max_source_bytes, arch.DEFAULT_MAX_SOURCE_BYTES),
                 (self.max_entries, arch.MAX_ENTRIES),
                 (self.max_total_bytes, arch.MAX_TOTAL_SOURCE_BYTES),
-                (self.timeout_seconds, 120),
+                (self.timeout_seconds, setting("v3_central_config.architecture_timeout_ceiling", 120)),
                 (self.hotspot_limit, arch.DEFAULT_MAX_FILES),
             )
         )

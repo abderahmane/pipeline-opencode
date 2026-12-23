@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from opencode_pipeline import native_v2, v2_real_git
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_budget import Budget, Limits
 from opencode_pipeline.v2_direct_sessions import agent_snapshot, independent_read
 from opencode_pipeline.v2_docker import Docker, WorkVolume
@@ -172,7 +173,7 @@ def run(source: Path, commit: str, out: Path, *, issue: dict[str, Any], allowed:
     No implicit transport, credentials, remote fetch, publication or retries.
     """
     if (authorized is not True or os.getenv('GITHUB_ACTIONS') == 'true'
-            or not key or not callable(send) or type(calls) is not int or not 4 <= calls <= 25
+            or not key or not callable(send) or type(calls) is not int or not setting("v3_gitlab_live.min_calls", 4) <= calls <= setting("v2_r13_issue_controller.max_calls", 25)
             or not valid_test_timeout(test_timeout)
             or not allowed or len(set(allowed)) != len(allowed) or any(protected_edit(p) for p in allowed)
             or profile not in ('python-unittest', 'node')):

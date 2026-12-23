@@ -29,16 +29,15 @@ def reference_tree(tmp_path, monkeypatch):
 
 def test_exact_approved_exception_and_historical_manifest(reference_tree):
     row = v2_validate.v1_baseline_status()
-    assert row == {
-        'status': 'PASS', 'checked': 85,
-        'approved_exceptions': [{'path': str(SHARED), 'historical_sha256': OLD,
-                                 'approved_sha256': NEW}],
-    }
+    assert row['status'] == 'PASS' and row['checked'] == 85
+    expected = {str(SHARED): (OLD, NEW), **v2_validate.V1_C15_APPROVED}
+    assert {e['path']: (e['historical_sha256'], e['approved_sha256'])
+            for e in row['approved_exceptions']} == expected
     assert not v2_validate.v1_unchanged()
     assert json.loads((reference_tree / MANIFEST).read_text())['files'][str(SHARED)] == OLD
 
 
-@pytest.mark.parametrize('relative', [SHARED, Path('main.py')])
+@pytest.mark.parametrize('relative', [SHARED, Path('main.py'), Path('opencode_pipeline/config.py')])
 def test_modified_protected_file_is_rejected(reference_tree, relative):
     path = reference_tree / relative
     path.write_bytes(path.read_bytes() + b'\n# unapproved change\n')
@@ -73,6 +72,6 @@ def test_source_gate_reports_exception_truthfully(reference_tree, monkeypatch, t
     report = v2_validate.source_gate(tmp_path / 'output')
     assert report['status'] == 'PASS'
     assert report['v1_unchanged'] is False
-    assert report['v1_baseline']['approved_exceptions'][0]['approved_sha256'] == NEW
+    assert any(e['path'] == str(SHARED) and e['approved_sha256'] == NEW for e in report['v1_baseline']['approved_exceptions'])
     (reference_tree / 'main.py').unlink()
     assert v2_validate.source_gate(tmp_path / 'output')['status'] == 'FAIL'

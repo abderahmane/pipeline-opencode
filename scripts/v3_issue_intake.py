@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline.github_client import GitHubClient, valid_project
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from opencode_pipeline.v2_contract import parse_json
 from scripts import v3_central_config as central
@@ -25,8 +26,8 @@ from scripts import v3_operational_runner as runner
 from scripts import v3_recovered_lots as recovered
 from scripts import v3_routing as routing
 
-MAX_PACKET = 256 * 1024
-MAX_RESPONSE = 512 * 1024
+MAX_PACKET = setting('v3_issue_intake.max_packet', 256 * 1024)
+MAX_RESPONSE = setting('v3_issue_intake.max_response', 512 * 1024)
 COMMIT = re.compile(r"[a-f0-9]{40}")
 
 
@@ -44,7 +45,7 @@ class Config:
     def __post_init__(self) -> None:
         if (any(type(v) is not bool for v in (self.enabled, self.github_read, self.native_candidate))
                 or (not self.enabled and (self.github_read or self.native_candidate))
-                or type(self.timeout) is not int or not 1 <= self.timeout <= 60
+                or type(self.timeout) is not int or not 1 <= self.timeout <= setting("v3_issue_intake.timeout_ceiling", 60)
                 or type(self.repo) is not str or type(self.issue) is not int
                 or type(self.commit) is not str or type(self.paths) is not tuple):
             raise ValueError("invalid issue intake config")

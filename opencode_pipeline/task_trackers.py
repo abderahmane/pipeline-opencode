@@ -14,14 +14,16 @@ from urllib.parse import quote
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from . import statuses
 from .git_ops import redact_text
 from .gitlab_client import IssueTextChangedError, issue_text_fingerprint
 from .output_redaction import redact_known
 
 logger = logging.getLogger(__name__)
-_MAX_TASKS = 500
-_MAX_NOTE = 4000
+_MAX_TASKS = setting('task_trackers.max_tasks', 500)
+_MAX_NOTE = setting('task_trackers.max_note', 4000)
 _HEX24 = re.compile(r"[a-fA-F0-9]{24}\Z")
 _DIGITS = re.compile(r"[0-9]+\Z")
 _TEAM = re.compile(r"[A-Z][A-Z0-9]{0,15}\Z")

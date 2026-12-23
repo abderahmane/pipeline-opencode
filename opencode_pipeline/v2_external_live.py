@@ -14,6 +14,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_contract import parse_json
 from .v2_external_gateway import (
     NATIVE_RESERVATION,
@@ -28,19 +30,19 @@ from .v2_external_gateway import (
 )
 from .v2_real_provider import BufferedResponse
 
-NATIVE_OUTPUT = 1024
-GROQ_NATIVE_OUTPUT = 4096
-MAX_INPUT_BYTES = 65536
+NATIVE_OUTPUT = setting('v2_external_live.native_output', 1024)
+GROQ_NATIVE_OUTPUT = setting('v2_external_live.groq_native_output', 4096)
+MAX_INPUT_BYTES = setting('v2_external_live.max_input_bytes', 65536)
 # Conservative host-local policy for the two pinned public Groq routes only.
 # These are NOT verified limits for the operator's account. Token admission is
 # an estimate, not provider tokenization or evidence of upstream attempts.
-GROQ_WINDOW = 62
-GROQ_MIN_GAP = 8
-GROQ_LOCAL_RPM = 8
-GROQ_LOCAL_TPM = 7000
-GROQ_PREFLIGHT_SECONDS = 180
-GROQ_STAGE_SECONDS = 600
-GROQ_RELAY_SECONDS = 180
+GROQ_WINDOW = setting('v2_external_live.groq_window', 62)
+GROQ_MIN_GAP = setting('v2_external_live.groq_min_gap', 8)
+GROQ_LOCAL_RPM = setting('v2_external_live.groq_local_rpm', 8)
+GROQ_LOCAL_TPM = setting('v2_external_live.groq_local_tpm', 7000)
+GROQ_PREFLIGHT_SECONDS = setting('v2_external_live.groq_preflight_seconds', 180)
+GROQ_STAGE_SECONDS = setting('v2_external_live.groq_stage_seconds', 600)
+GROQ_RELAY_SECONDS = setting('v2_external_live.groq_relay_seconds', 180)
 
 
 class GroqPacer:

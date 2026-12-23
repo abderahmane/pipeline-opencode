@@ -21,6 +21,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+from opencode_pipeline.operational_limits import setting
+
 from . import (
     acceptance,
     admission,
@@ -1895,7 +1897,7 @@ def _reconcile_push_failure(
 # Lot 37 : la sortie COMPLÈTE des tests part dans un fichier de log (lién vers le viewer) ;
 # la note GitLab garde seulement l'extrait de fin. Borne de sécurité au cas où une suite
 # pathologique produirait un flux gigantesque (le viewer lit les logs bornés de toute façon).
-_MAX_TEST_LOG_BYTES = 64 * 1024 * 1024
+_MAX_TEST_LOG_BYTES = setting('pipeline.max_test_log_bytes', 64 * 1024 * 1024)
 
 
 def _write_test_log(config: Config, repo_name: str, combined: str) -> str | None:

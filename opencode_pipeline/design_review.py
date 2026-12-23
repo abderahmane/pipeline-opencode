@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from . import budgets, ecc, origin_runtime, run_logs
 from .config import Config
 from .git_ops import redact_text
@@ -35,13 +37,13 @@ PLAN_START, PLAN_END = "PLAN_DEBUT", "PLAN_FIN"
 VERDICT_MARKER = "VERDICT_CONCEPTION:"
 BLOCKING = ("critique", "eleve")
 SEVERITIES = ("critique", "eleve", "moyen", "faible")
-_TRIES = 2
+_TRIES = setting('design_review.tries', 2)
 _TIMEOUT_EXIT_CODES = frozenset({124, 137, 143, -9, -15})
-_MAX_PLAN_CHARS = 8000
-_MAX_TASK_CHARS = 6000
-_MAX_FINDINGS = 15
-_MAX_FINDING_CHARS = 400
-_REPORT_PLAN_CHARS = 3000
+_MAX_PLAN_CHARS = setting('design_review.max_plan_chars', 8000)
+_MAX_TASK_CHARS = setting('design_review.max_task_chars', 6000)
+_MAX_FINDINGS = setting('design_review.max_findings', 15)
+_MAX_FINDING_CHARS = setting('design_review.max_finding_chars', 400)
+_REPORT_PLAN_CHARS = setting('design_review.report_plan_chars', 3000)
 
 REVIEWERS: dict[str, tuple[str, str]] = {
     "design": ("Design Critic",

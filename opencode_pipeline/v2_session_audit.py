@@ -4,8 +4,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-MAX_PAGES = 128
-MAX_ROWS = 4096
+from opencode_pipeline.operational_limits import setting
+
+MAX_PAGES = setting('v2_session_audit.max_pages', 128)
+MAX_ROWS = setting('v2_session_audit.max_rows', 4096)
 
 
 def collect_pages(fetch: Callable[[str | None], Any]) -> list[dict[str, Any]]:

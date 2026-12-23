@@ -20,6 +20,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import setting
+
 from . import budgets, ecc, origin_runtime, run_logs
 from .autocorrect import AutocorrectOutcome
 from .config import Config
@@ -30,9 +32,9 @@ logger = logging.getLogger(__name__)
 
 MET, UNMET, UNVERIFIABLE = "met", "unmet", "unverifiable"
 MARKER = "VERDICT_CRITERES:"
-_VERIFY_TRIES = 2
-_MAX_DIFF_CHARS = 40000
-_MAX_EVIDENCE_CHARS = 400
+_VERIFY_TRIES = setting('acceptance.verify_tries', 2)
+_MAX_DIFF_CHARS = setting('acceptance.max_diff_chars', 40000)
+_MAX_EVIDENCE_CHARS = setting('acceptance.max_evidence_chars', 400)
 _ICONS = {MET: "✅", UNMET: "❌", UNVERIFIABLE: "➖"}
 
 

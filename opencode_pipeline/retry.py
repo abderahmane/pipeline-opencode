@@ -22,6 +22,8 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
+from opencode_pipeline.operational_limits import setting
+
 logger = logging.getLogger(__name__)
 
 F = TypeVar("F", bound=Callable)
@@ -29,7 +31,7 @@ F = TypeVar("F", bound=Callable)
 # Plafond d'une attente entre deux essais : un Retry-After très grand ou un
 # backoff dérivé d'une tentative élevée ne doit jamais bloquer le pipeline
 # des minutes entières (l'opérateur garde la main via les remises en file).
-_MAX_WAIT_SEC = 60.0
+_MAX_WAIT_SEC = setting('retry.max_wait_sec', 60.0)
 
 
 def retry_after_seconds(exc: Exception) -> float | None:

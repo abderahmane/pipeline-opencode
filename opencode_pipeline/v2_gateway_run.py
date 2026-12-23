@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .operational_limits import ENV, overrides
 from .v2_docker import Docker, DockerError
 
 TOKEN_LOAD = r'''import os,sys,pathlib
@@ -89,15 +90,20 @@ class GatewayRun:
         if row.get('Internal') is not True or row.get('Containers'):
             raise DockerError('gateway-network')
         try:
+            policy = overrides()
+            policy_env = ENV + '=' + json.dumps(policy, sort_keys=True, separators=(',', ':'))
             docker.command('create', '--name', self.name, '--label', 'pl2.run=' + run_id, '--pull', 'never',
                            '--network', self.network, '--network-alias', 'pipeline-budget', '--read-only', '--init',
                            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--security-opt', 'seccomp=' + str(seccomp),
                            '--ipc', 'none', '--user', '1000:1000', '--pids-limit', '64', '--memory', '256m',
                            '--memory-swap', '256m', '--cpus', '1', '--log-driver', 'none',
                            '--tmpfs', '/tmp:rw,nosuid,nodev,size=67108864,mode=1777',
+                           *(['--env', policy_env] if policy else []),
                            '--entrypoint', 'python3', image, '-m', 'scripts.v2_r10_gateway')
             row = docker.inspect('inspect', self.name)
             host, config = row['HostConfig'], row['Config']
+            if policy and policy_env not in config.get('Env', []):
+                raise DockerError('gateway-policy-attestation')
             if (row['Image'] != image or config['User'] != '1000:1000' or host['NetworkMode'] != self.network
                     or host['ReadonlyRootfs'] is not True or host['Privileged'] is not False or host['CapDrop'] != ['ALL']
                     or host.get('CapAdd') or host.get('Binds') or host.get('Devices') or host.get('PortBindings')

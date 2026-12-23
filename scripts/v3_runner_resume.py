@@ -17,11 +17,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from opencode_pipeline.v2_recovery import durable
 
-MAX_BYTES = 4 * 1024**2
-MAX_ATTEMPTS = 256
+MAX_BYTES = setting('v3_runner_resume.max_bytes', 4 * 1024**2)
+MAX_ATTEMPTS = setting('v3_runner_resume.max_attempts', 256)
 DOMAIN = b'OpenCode V3 synthetic runner checkpoint/1\0'
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 

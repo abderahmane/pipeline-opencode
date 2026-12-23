@@ -16,6 +16,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 MIB = 1024 * 1024
 STATES = {
     'CREATED': frozenset({'LOADED', 'FAILED_RETAINED', 'ABORTED', 'LOST'}),
@@ -30,9 +32,9 @@ STATES = {
 
 
 def quota_bytes(staging_size: int) -> int:
-    if type(staging_size) is not int or not 0 < staging_size <= 80 * MIB:
+    if type(staging_size) is not int or not 0 < staging_size <= setting("v2_output_guard.max_archive", 80 * MIB):
         raise ValueError('staging-size')
-    return min(2 * staging_size + 64 * MIB, 256 * MIB)
+    return min(2 * staging_size + setting("v2_run_state.volume_margin", 64 * MIB), setting("v2_run_state.volume_max", 256 * MIB))
 
 
 def volume_args(run_id: str, staging_size: int) -> list[str]:

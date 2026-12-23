@@ -23,16 +23,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from opencode_pipeline.operational_limits import setting
+
 from .hardening import SECRET_ENV_VARS
 
 logger = logging.getLogger(__name__)
 
 URL_ENV = "AGENT_RUNNER_URL"
 TOKEN_ENV = "AGENT_RUNNER_TOKEN"
-HTTP_MARGIN_SEC = 60
-DEFAULT_TIMEOUT_SEC = 3600
+HTTP_MARGIN_SEC = setting('agent_runner.http_margin_sec', 60)
+DEFAULT_TIMEOUT_SEC = setting('agent_runner.default_timeout_sec', 3600)
 # JSON escaping may multiply the two 4MiB output tails by six.
-MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+MAX_RESPONSE_BYTES = setting('agent_runner.max_response_bytes', 64 * 1024 * 1024)
 
 
 def _bounded_response(response: Any) -> bytes:

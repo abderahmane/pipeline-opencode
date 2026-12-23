@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_confinement import canonical_component, seccomp_digest
 from opencode_pipeline.v2_docker import Docker, host_env
 from opencode_pipeline.v2_image_lock import load_lock
@@ -46,7 +47,7 @@ generation_settings = ollama_compat.settings
 
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit per-attempt ceiling for slow local CPU inference.
-MAX_NATIVE_SECONDS = 7200
+MAX_NATIVE_SECONDS = setting('v2_ecc_local.max_native_seconds', 7200)
 MAX_LINE = 4 * ((MAX_ARCHIVE + 2) // 3) + 32
 NATIVE_ERRORS = frozenset({'module', 'config', 'filesystem', 'provider', 'native-incomplete', 'setup-incomplete', 'generation-incomplete'})
 
@@ -276,7 +277,7 @@ def preflight(a: argparse.Namespace) -> tuple[str, Path, Path, Path, Path, Path,
     """Read-only admission checks shared by the operator and the actual run."""
     if (not MODEL.fullmatch(a.model) or not 1 <= a.provider_port <= 65535
             or type(a.seconds) is not int or not 1 <= a.seconds <= MAX_NATIVE_SECONDS
-            or not 1 <= a.test_timeout <= 300):
+            or not 1 <= a.test_timeout <= setting("v2_test_sandbox.max_test_timeout", 300)):
         raise ValueError('local-provider-limits')
     generation(a)
     if a.task_file.stat().st_size > 32000:

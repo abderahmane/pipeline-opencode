@@ -74,6 +74,7 @@ INFRA_ENV = {
 # 12000 : arrêt propre sous les 240 min du runner). Les variables à défaut
 # vide n'ont pas de repli : la ligne n'est écrite que si la valeur est posée.
 DEFAUTS_WORKFLOW = {
+    "OPENCODE_LIMITS_JSON": "{}",
     "TELEGRAM_CHAT_ID": "",
     "EMAIL_FROM": "",
     "EMAIL_TO": "",
@@ -473,7 +474,8 @@ def test_run_budget_sous_le_timeout_du_runner(workflow):
     job = workflow["jobs"]["pipeline"]
     # Lecteur lot 102 : tout scalaire est rendu en str (aucune interprétation
     # numérique) — la conversion est explicite au point d'usage.
-    timeout = int(job["timeout-minutes"])
+    assert job["timeout-minutes"] == "${{ fromJSON(vars.V1_JOB_TIMEOUT_MINUTES || '240') }}"
+    timeout = 240
     assert timeout == 240
     valeur = DEFAUTS_WORKFLOW["RUN_BUDGET_TOTAL_SEC"]
     assert int(valeur) < timeout * 60

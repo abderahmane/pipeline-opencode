@@ -94,7 +94,7 @@ concurrency:
 jobs:
   local-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_LOCAL_REGRESSION_TIMEOUT_MINUTES || '25') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -151,11 +151,11 @@ jobs:
             ${{ runner.temp }}/v2-regression-diagnostics/threads.txt
             ${{ runner.temp }}/v2-regression-diagnostics/pytest.log
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_ARTIFACT_RETENTION_DAYS || '7') }}
   docker-ecc:
     # Independent synthetic checks; the workflow still requires every job.
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_DOCKER_ECC_TIMEOUT_MINUTES || '90') }}
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +205,6 @@ jobs:
             ${{ runner.temp }}/v2-final/resources/ecc-joint-evidence.zip
             ${{ runner.temp }}/v2-final/resources/ecc-source.zip
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_ARTIFACT_RETENTION_DAYS || '7') }}
 
 # Relance qualification apres correctif safe-git

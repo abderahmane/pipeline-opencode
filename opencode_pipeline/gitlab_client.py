@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from . import statuses
 from .git_ops import redact_text
 from .gitlab_url import DEFAULT_GITLAB_URL, api_url, normalize_gitlab_url, valid_web_url
@@ -30,10 +32,10 @@ logger = logging.getLogger(__name__)
 # (backoff exponentiel) avec un peu d'aléa (jitter) pour désynchroniser deux
 # workers qui subiraient la même panne, et plafond commun (Retry-After inclus) :
 # le pipeline ne doit jamais rester bloqué des minutes sur un appel distant.
-_RETRY_BASE_SEC = 2.0
-_RETRY_BACKOFF_FACTOR = 2.0
-_RETRY_JITTER = 0.25
-_RETRY_AFTER_MAX_SEC = 60.0
+_RETRY_BASE_SEC = setting('gitlab_client.retry_base_sec', 2.0)
+_RETRY_BACKOFF_FACTOR = setting('gitlab_client.retry_backoff_factor', 2.0)
+_RETRY_JITTER = setting('gitlab_client.retry_jitter', 0.25)
+_RETRY_AFTER_MAX_SEC = setting('gitlab_client.retry_after_max_sec', 60.0)
 
 
 class GitLabError(RuntimeError):
@@ -147,7 +149,7 @@ class _ResponseHolder:
 # Lot 42 : borne d'envois d'un POST non idempotent (création de MR). Chaque
 # nouvel envoi n'a lieu qu'après une preuve (requête non traitée, recherche
 # d'absence) — la borne évite toute boucle infinie si le serveur déraille.
-_MR_MAX_ATTEMPTS = 3
+_MR_MAX_ATTEMPTS = setting('gitlab_client.mr_max_attempts', 3)
 
 
 class GitLabClient:
@@ -266,7 +268,7 @@ class GitLabClient:
             logger.warning("[GitLab] Impossible de vérifier l'issue #%s : %s", iid, exc)
             return None
 
-    def _get_all(self, url: str, params: dict[str, str | int] | None = None, max_pages: int = 20) -> list[dict]:
+    def _get_all(self, url: str, params: dict[str, str | int] | None = None, max_pages: int = setting("gitlab_client.max_pages", 20)) -> list[dict]:
         out: list[dict] = []
         page = 1
         while page:
@@ -693,8 +695,8 @@ def _extract_section(body: str, name: str) -> str:
 
 
 _CRITERION_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|#)\s+(?:\[[ xX]?\]\s*)?(.*\S)\s*$")
-_MAX_CRITERIA = 20
-_MAX_CRITERION_CHARS = 500
+_MAX_CRITERIA = setting('gitlab_client.max_criteria', 20)
+_MAX_CRITERION_CHARS = setting('gitlab_client.max_criterion_chars', 500)
 
 
 def extract_acceptance_criteria(body: str) -> list[str]:

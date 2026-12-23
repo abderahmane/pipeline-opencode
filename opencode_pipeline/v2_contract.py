@@ -10,8 +10,10 @@ import json
 from pathlib import PurePosixPath
 from typing import Any, TypeGuard
 
+from opencode_pipeline.operational_limits import setting
+
 CONTRACT_ID = "opencode-2.3.0/observed-1"
-MAX_JSON = 8 * 1024 * 1024
+MAX_JSON = setting('v2_contract.max_json', 8 * 1024 * 1024)
 BUILTINS: frozenset[str] = frozenset({"build", "plan", "explore", "general", "compaction", "summary", "title"})
 AGENT_KEYS: frozenset[str] = frozenset({"id", "name", "description", "mode", "hidden", "permissions", "request", "system", "model", "steps"})
 PROVIDER_KEYS: frozenset[str] = frozenset({"activation", "id", "integrationID", "name", "package", "settings"})

@@ -24,6 +24,9 @@ from opencode_pipeline import statuses
 from opencode_pipeline.config import RepoConfig, _parse_repos
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
+from opencode_pipeline.operational_limits import ENV as LIMITS_ENV
+from opencode_pipeline.operational_limits import setting
+from opencode_pipeline.operational_limits import validate as validate_limits
 from opencode_pipeline.v2_auto_scope import derive as derive_scope
 from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
@@ -175,7 +178,7 @@ def private_write(path: Path, text: str) -> None:
 
 
 def clean_env() -> dict[str, str]:
-    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME') if k in os.environ}
+    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME', LIMITS_ENV) if k in os.environ}
 
 
 def command(args: list[str], *, timeout: int, env: dict | None = None, capture: bool = False) -> str:
@@ -201,7 +204,7 @@ def clone_pinned(source: Path, temp: Path, cfg: dict, project: str, target: str,
                  '-c', 'http.followRedirects=false', '-c', 'http.sslVerify=true', '-c', 'protocol.allow=never',
                  '-c', 'protocol.https.allow=always', '-c', 'core.hooksPath=/dev/null',
                  'clone', '--bare', '--single-branch', '--branch', target, '--no-tags', '--no-recurse-submodules',
-                 '--', cfg['base'] + '/' + project + '.git', str(source)], timeout=180, env=env)
+                 '--', cfg['base'] + '/' + project + '.git', str(source)], timeout=setting("v2_actions.clone_timeout", 180), env=env)
     finally:
         helper.unlink(missing_ok=True)
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == commit, 'target-moved-during-clone')
@@ -326,7 +329,7 @@ def runtime_resources(root: Path) -> tuple[dict, Path, dict, dict]:
 def restore_images(lock: dict, refs: dict, provider: dict, *, local: bool = False) -> None:
     for role, ref in refs.items():
         if not local:
-            command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=600)
+            command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=setting("v2_actions.pull_timeout", 600))
         image = command(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], timeout=30, capture=True)
         expected = provider['proxy_image'] if role == 'proxy' else lock['images'][role]['image_id']
         require(image == expected, 'qualified-image-id-mismatch-' + role)
@@ -577,10 +580,37 @@ def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
     return {'posted':sent, 'expected':len(notes)}
 
 
+def preflight_limits(env: dict[str, str]) -> tuple[int, int, int, int]:
+    from opencode_pipeline.v2_budget import Limits
+    validate_limits()
+    try:
+        timeout = int(env.get('V2_TEST_TIMEOUT', '120'))
+    except ValueError:
+        raise ValueError('invalid-test-timeout') from None
+    require(valid_test_timeout(timeout), 'invalid-test-timeout')
+    try:
+        calls, seconds, corrections = (int(env.get(k, d)) for k, d in
+                                       (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_MAX_CORRECTIONS', '1')))
+        Limits(calls, seconds, 1)
+        if not 0 <= corrections < calls:
+            raise ValueError('correction-budget')
+        for name, default in (('V2_REVIEW_CALLS', '20'), ('V2_REVIEW_SECONDS', '180')):
+            value = int(env.get(name) or default)
+            if value < 1:
+                raise ValueError('review-budget')
+        for name in ('ACCEPTANCE_FIX_MAX_ATTEMPTS', 'ECC_REVIEW_FIX_MAX_ATTEMPTS', 'DESIGN_REVIEW_MAX_CYCLES'):
+            if int(env.get(name) or '1') < 0:
+                raise ValueError('review-correction-budget')
+    except (ValueError, TypeError):
+        raise ValueError('invalid-live-budget') from None
+    return calls, seconds, timeout, corrections
+
+
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
-    if not flag(env['SONDE_INPUT']) and not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false')):
-        require(valid_test_timeout(int(env.get('V2_TEST_TIMEOUT', '120'))), 'invalid-test-timeout')
+    strict_dry = flag(env.get('V2_PREFLIGHT_LIVE_CONFIG', 'false')) and flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
+    if not flag(env['SONDE_INPUT']) and (strict_dry or (not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false')))):
+        preflight_limits(env)
     api = GitLab(cfg['base'], token)
     p = project_path(cfg['tasks'])
     checkpoint_requested = flag(env.get('CHECKPOINT_INPUT','false'))
@@ -696,6 +726,18 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         check_inventory(files, paths, profile, new)
     qualification_only = flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
     if flag(env['DRY_RUN_INPUT']) and not qualification_only:
+        if strict_dry and not recovering:
+            model = env.get('MODEL_DEV') or 'opencode/big-pickle'
+            review = review_options(env, model)
+            from opencode_pipeline.v2_external_gateway import external_model
+            from opencode_pipeline.v2_native_provider import ROUTES
+            strict_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str) and v),
+                      *review['agent_models'].values()]
+            require(not any(external_model(v) for v in strict_models), 'external-gateway-not-qualified')
+            for selected in dict.fromkeys(strict_models):
+                require('/' in selected, 'configured-model-provider-required')
+                provider_api_key(env, key if selected.startswith('opencode/') or selected.partition('/')[0] not in ROUTES else '', selected)
+            report['live_config_preflight'] = 'LOCAL_CHECKS_PASS'
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
     # From here on, explicit live dispatch. The trusted runner can prepare the
@@ -758,11 +800,14 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
         prepared: dict[str, Any] | None
         if unqualified:
+            scan_runtime = flag(env.get('V2_REQUIRE_QUALIFIED_IMAGES', 'false'))
             prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit,
-                                         files=files, qualification=False, **({'native_providers':tuple(native_key_files)} if native_key_files else {}))
+                                         files=files, qualification=False,
+                                         scan_runtime=scan_runtime, native_providers=tuple(native_key_files))
+            require(not scan_runtime or prepared.get('qualification') == 'IMAGES_ONLY', 'runtime-image-qualification-required')
             lock, scanner, refs, provider = runtime_resources(resources)
             require(prepared['lock'] == lock['content_key'], 'runtime-manifest-identity-mismatch')
-            report['qualification'] = {'status': 'NOT_PERFORMED', 'lock': lock['content_key']}
+            report['qualification'] = {'status': 'IMAGES_ONLY' if scan_runtime else 'NOT_PERFORMED', 'lock': lock['content_key']}
             compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
                             'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
             allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
@@ -831,14 +876,14 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         private_write(keyfile, key)
         private_write(gitkey, token)
     private_write(providerfile, json.dumps(provider))
-    limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120'), ('V2_MAX_CORRECTIONS', '1')))
+    limits = preflight_limits(env)
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
     claimed = False
     notes: list[str] = []
     try:
-        command(compose + ['up', '-d', '--no-build'], timeout=90, env=compose_env)
+        command(compose + ['up', '-d', '--no-build'], timeout=setting("v2_actions.compose_timeout", 90), env=compose_env)
         # Recheck the selected issue (including labels), before the real adapter's
         # own snapshot and before any model call.
         fresh = api.request(p + '/issues/' + str(iid))
@@ -898,7 +943,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
-                         max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time+(int(review['seconds'])+2*limits[2]+120 if unqualified and review['tdd'] else 0)))
+                         max(setting("v2_actions.supervisor_min_seconds", 900), (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time+(int(review['seconds'])+2*limits[2]+120 if unqualified and review['tdd'] else 0)))
         # Retain safe progress and exit status even when the child has no JSON.
         report['pipeline_exit'] = proc.returncode
         try:
@@ -1055,7 +1100,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 report['issue_failure_feedback'] = 'FAILED_OR_UNCERTAIN'
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=setting("v2_actions.compose_timeout", 90), check=False)
 
 
 def reason_code(exc: Exception) -> str:

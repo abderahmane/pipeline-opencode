@@ -10,6 +10,8 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .git_ops import CmdResult
 from .v2_docker import Docker, WorkVolume
 from .v2_new_files import without_new_tests
@@ -38,8 +40,8 @@ for case in cases(suite):
 if not set(json.loads(sys.argv[1])) <= found or not suite.countTestCases(): sys.exit(125)
 sys.exit(int(not unittest.TextTestRunner().run(suite).wasSuccessful()))
 """
-MAX_TEST_TIMEOUT = 300
-MAX_LOG = 256 * 1024
+MAX_TEST_TIMEOUT = setting('v2_test_sandbox.max_test_timeout', 300)
+MAX_LOG = setting('v2_test_sandbox.max_log', 256 * 1024)
 TEST_CODE = "from pathlib import Path; import sys; sys.exit(0 if Path('/work/canary.txt').read_text() == 'green' else 1)"
 
 

@@ -13,7 +13,7 @@ jobs:
   offline-regression:
     if: github.ref_name == 'opencode-v3'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES || '30') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -88,13 +88,13 @@ jobs:
             ${{ runner.temp }}/v3-ecc-inventory.json
             ${{ runner.temp }}/v3-native-direct-profile.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS || '7') }}
   native-ecc:
     # One V3 campaign: run only after the complete static/offline regression.
     needs: offline-regression
     if: github.ref_name == 'opencode-v3'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES || '240') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -137,13 +137,13 @@ jobs:
             ${{ runner.temp }}/v3-native-final/native/*.log
             ${{ runner.temp }}/v3-native-final/image-build.log
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS || '7') }}
 
   consolidated-evidence:
     needs: [offline-regression, native-ecc]
     if: github.ref_name == 'opencode-v3'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES || '10') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -169,4 +169,4 @@ jobs:
           name: v3-consolidated-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v3-campaign.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS || '7') }}

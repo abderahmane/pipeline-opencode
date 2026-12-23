@@ -174,7 +174,17 @@ def test_check_remote_credentials_ignores_directories_that_are_not_git_repos(con
     assert config_check.check_remote_credentials(config).ok is True
 
 
-def test_run_all_checks_includes_the_security_checks(config):
+def _offline_registration_checks(monkeypatch):
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError("offline test fixture")
+
+    monkeypatch.setattr(requests.sessions.Session, "request", offline)
+    monkeypatch.setattr(config_check, "direct_connection_possible", lambda *_: False)
+    monkeypatch.setattr(config_check, "proxy_allows", lambda *a, **kw: None)
+
+
+def test_run_all_checks_includes_the_security_checks(config, monkeypatch):
+    _offline_registration_checks(monkeypatch)
     labels = [r.label for r in config_check.run_all_checks(config)]
     assert any("ALLOWED_AUTHORS" in label for label in labels)
     assert any("Remotes git" in label for label in labels)
@@ -219,6 +229,7 @@ def test_check_ecc_settings_accepts_every_profile_ecc_knows(config):
 
 
 def test_run_all_checks_includes_the_ecc_settings_check(config, monkeypatch):
+    _offline_registration_checks(monkeypatch)
     monkeypatch.setenv("ECC_MEMORY_SAVE_ENABLED", "true")
     labels = [r.label for r in config_check.run_all_checks(config)]
     assert "Réglages ECC supprimés" in labels

@@ -16,10 +16,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_output_guard import validate_archive
 from .v2_worktree_guard import pack_tree
 
-MAX_SCAN_FILE = 8 * 1024 * 1024
+MAX_SCAN_FILE = setting('v2_staging.max_scan_file', 8 * 1024 * 1024)
 
 
 def scanner_identity(scanner: Path, expected: str) -> str:

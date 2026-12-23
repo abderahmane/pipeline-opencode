@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_budget import Limits, valid_id
 from .v2_direct_provider import load_config, upstream_model
 from .v2_docker import Docker
@@ -98,7 +100,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     if (authorized is not True or not valid_id(model) or type(max_calls) is not int
             or type(max_corrections) is not int or not 0 <= max_corrections < max_calls
             or not valid_test_timeout(test_timeout) or not allowed or len(set(allowed)) != len(allowed)
-            or test_profile not in PROFILES or not task.strip() or len(task.encode()) > 32000):
+            or test_profile not in PROFILES or not task.strip() or len(task.encode()) > setting("v2_real_flow.max_task_bytes", 32000)):
         raise ValueError('real-flow-authorization-or-parameters')
     Limits(max_calls, seconds, 1)
     emit(progress, 'ADMISSION')

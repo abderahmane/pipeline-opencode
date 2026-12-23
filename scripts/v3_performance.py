@@ -14,9 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-MAX_BYTES = 8 * 1024 * 1024
-MAX_EVENTS = 20_000
-MIN_SAMPLE = 20
+from opencode_pipeline.operational_limits import setting
+
+MAX_BYTES = setting('v3_performance.max_bytes', 8 * 1024 * 1024)
+MAX_EVENTS = setting('v3_performance.max_events', 20_000)
+MIN_SAMPLE = setting('v3_performance.min_sample', 20)
 DAY = 86_400
 MODELS = ('groq/openai/gpt-oss-20b', 'groq/openai/gpt-oss-120b', 'opencode/big-pickle')
 SOURCES = {'local_observed': 'Observé localement',

@@ -13,6 +13,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 EXCLUDED = frozenset(
     {
         "node_modules",
@@ -26,10 +28,10 @@ EXCLUDED = frozenset(
     }
 )
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx"})
-DEFAULT_MAX_FILES = 20_000
-DEFAULT_MAX_SOURCE_BYTES = 1_048_576
-MAX_ENTRIES = 200_000
-MAX_TOTAL_SOURCE_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_FILES = setting('v3_architecture.default_max_files', 20_000)
+DEFAULT_MAX_SOURCE_BYTES = setting('v3_architecture.default_max_source_bytes', 1_048_576)
+MAX_ENTRIES = setting('v3_architecture.max_entries', 200_000)
+MAX_TOTAL_SOURCE_BYTES = setting('v3_architecture.max_total_source_bytes', 64 * 1024 * 1024)
 
 
 def inventory(

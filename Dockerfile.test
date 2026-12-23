@@ -101,6 +101,8 @@ COPY TRACKERS.md ./
 COPY v3-central-config.example.json v3-recovered.example.json ./
 COPY V3_08_14_RECONSTRUCTION.md V3_INTEGRATION_STATUS.md V3_29_C2_CENTRAL_CONFIG.md V3_29_C3_ORCHESTRATOR.md ./
 # Test des regles fail-closed du relais : copie dans /app uniquement pour pytest.
+COPY config/c15-limits.example.json ./config/c15-limits.example.json
+COPY config/v2-direct/public-content-review.json ./config/v2-direct/public-content-review.json
 COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh
 COPY config/relay/healthcheck.sh ./config/relay/healthcheck.sh
 COPY config/relay/Dockerfile ./config/relay/Dockerfile

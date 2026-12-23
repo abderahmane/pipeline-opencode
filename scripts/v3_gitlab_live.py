@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline import v2_real_git
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from opencode_pipeline.v2_contract import parse_json
 from opencode_pipeline.v2_docker import Docker
@@ -112,7 +113,7 @@ def quota_check(root: Path, calls: int) -> dict[str, Any]:
     month_used = sum(count for day, count in days.items() if day[:7] == today[:7])
     remaining = min(transport.CALL_CAP - month_used, native_call_limit(route) - days.get(today, 0))
     required = calls * 4
-    if not 4 <= calls <= transport.CALL_CAP // 4 or remaining < required:
+    if not setting("v3_gitlab_live.min_calls", 4) <= calls <= transport.CALL_CAP // 4 or remaining < required:
         raise ValueError("gitlab-pilot-insufficient-quota")
     return {"required_max_calls": required, "local_remaining": remaining,
             "upstream_remaining_verified": False}
@@ -125,7 +126,7 @@ def inspect_target(args: argparse.Namespace,
     issue = proposal["issue"]
     task = json.dumps({k: issue[k] for k in ("project", "iid", "title", "description")},
                       ensure_ascii=False)
-    if len(task.encode()) > 8000:
+    if len(task.encode()) > setting("v3_gitlab_live.max_task_bytes", 8000):
         raise ValueError("issue-controller-task-size")
     # Keep private evidence for reconciliation if a Docker volume is retained.
     temp = Path(tempfile.mkdtemp(prefix="v3-gitlab-preflight-", dir=args.state_dir))

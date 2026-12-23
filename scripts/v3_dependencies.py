@@ -16,11 +16,13 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-MAX_FILE = 16 * 1024 * 1024
-MAX_ENTRIES = 100_000
-MAX_FILES = 2_000
-MAX_TOTAL = 64 * 1024 * 1024
-MAX_ROWS = 100_000
+from opencode_pipeline.operational_limits import setting
+
+MAX_FILE = setting('v3_dependencies.max_file', 16 * 1024 * 1024)
+MAX_ENTRIES = setting('v3_dependencies.max_entries', 100_000)
+MAX_FILES = setting('v3_dependencies.max_files', 2_000)
+MAX_TOTAL = setting('v3_dependencies.max_total', 64 * 1024 * 1024)
+MAX_ROWS = setting('v3_dependencies.max_rows', 100_000)
 EXCLUDED = {'node_modules', 'vendor', 'venv', '__pycache__', 'build', 'dist', 'site-packages'}
 UNSUPPORTED = {'uv.lock', 'poetry.lock', 'Pipfile', 'Pipfile.lock', 'pdm.lock',
                'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'setup.py', 'setup.cfg'}

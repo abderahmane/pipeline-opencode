@@ -13,8 +13,10 @@ import stat
 from pathlib import Path
 from typing import Any
 
-MAX_ENTRIES = 200_000
-MAX_DEPTH = 64
+from opencode_pipeline.operational_limits import setting
+
+MAX_ENTRIES = setting('v2_worktree_guard.max_entries', 200_000)
+MAX_DEPTH = setting('v2_worktree_guard.max_depth', 64)
 
 
 def identity(info: os.stat_result) -> tuple[int, ...]:

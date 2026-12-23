@@ -20,13 +20,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from opencode_pipeline.v2_contract import parse_json
 from scripts.v2_r13_private_transport import CALL_CAP
 
 SHA = re.compile(r'[0-9a-f]{64}\Z')
-MAX_QUOTE_AGE = 300
-MAX_INPUT = 65536
+MAX_QUOTE_AGE = setting('v3_routing.max_quote_age', 300)
+MAX_INPUT = setting('v3_routing.max_input', 65536)
 ROLES = {
     'private-issue': {'orchestrator': 'groq/openai/gpt-oss-20b',
                       'developer': 'groq/openai/gpt-oss-20b',

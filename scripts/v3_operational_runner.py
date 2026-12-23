@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from scripts import v3_backup as backup
 from scripts import v3_central_config as central
@@ -32,7 +33,7 @@ from scripts import v3_telegram as telegram_api
 from scripts import v3_telegram_control as telegram
 from scripts import v3_transaction_journal as journal
 
-MAX_STATE = 1024 * 1024
+MAX_STATE = setting('v3_operational_runner.max_state', 1024 * 1024)
 INSPECTIONS = frozenset(
     {
         "architecture",
@@ -77,9 +78,9 @@ class Config:
             or not isinstance(self.project_sha256, str)
             or (self.enabled and not routing.pin(self.project_sha256))
             or type(self.max_control_requests) is not int
-            or not 1 <= self.max_control_requests <= 4096
+            or not 1 <= self.max_control_requests <= setting("v3_operational_runner.max_requests_ceiling", 4096)
             or type(self.poll_cycles) is not int
-            or not 1 <= self.poll_cycles <= 1000
+            or not 1 <= self.poll_cycles <= setting("v3_operational_runner.poll_cycles_ceiling", 1000)
         ):
             raise ValueError("invalid operational runner policy")
 

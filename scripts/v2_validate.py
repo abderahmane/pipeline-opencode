@@ -41,9 +41,33 @@ V1_IPC_PATH = 'opencode_pipeline/parallel_slots.py'
 V1_IPC_HISTORICAL = 'c2e13efca08927af81519b970fce639148d142d304a676e721316c0c18c2f385'
 V1_IPC_APPROVED = '98cc2276a81d5ca2acb04993e62906e79a6395759e40fcc86f6e2407848bb03f'
 
+# Exact C15 operator-parameterization delta; historical manifest stays immutable.
+V1_C15_APPROVED = {
+    'opencode_pipeline/acceptance.py': ('307b5d814a434dedf13ad547e5f5425ca7ae0ec936abe5d3e10bccb1463f5e47', '377620a34ef14891c8a6844439232b714e593493130375843b849ece08bd9ffc'),
+    'opencode_pipeline/agent_runner.py': ('21a0320eeafa0bdfba6765bc5c066da521e62a448b2290066bc278dfdb0534c0', 'b913250f283287b1d2d8a03c79e4e1aa724fb71fbc6c900d33ab0d80fac4854f'),
+    'opencode_pipeline/agent_server.py': ('dab686a88a13a35888ed6e7b62389af0c709b54eb63ac99412badc66be91790d', '98e1d38f5e5c4cc48bea6ee36f2d7c07c173abf4d840135ad647c61ced7ae5f7'),
+    'opencode_pipeline/azure_repos_client.py': ('87fef010325536cd4476d6b35219a0efc0c24093801e7d0e7900d6e6a7cda710', '9bd0d8800871f8dbf370f7eeb3cf0f220029fff24ec38467d175311284462ea9'),
+    'opencode_pipeline/bitbucket_client.py': ('08814e9b33693a660d9b203a63f0b4ba7ae19d25627ef29e42750380672ecdfd', '56587a5d10ef5364cde1e84395f2eac326b423d639668da1eae8389003461530'),
+    'opencode_pipeline/budgets.py': ('b2fe63084148887597e1e849e4f96b9a795f463014a9667fa39f555d1b2eccb4', '5eef08c623ccc3e0fc7c54e04f80d1fbb84b580d056d81bba263b56fad8be8fb'),
+    'opencode_pipeline/config.py': ('c248a886ab28421d754ab0834bfd8c751295a1b9469b736663157cebd52108d5', '12d3d44e9915bdc4ee6c7bf495b56ff4217a181ff4af6dda9aaa2f370944983d'),
+    'opencode_pipeline/design_review.py': ('36b0c25d7690b99dea72dd70313f042285d2bcb8540df82a1a127acf9c2407be', '865a95600c86a3b3f10ea7f3495c3e943cf78da88e34a34fbe0e61bfe6b1279b'),
+    'opencode_pipeline/git_ops.py': ('b97006b7e8b7be9ebd9267b6d05d5310962dfa80a8a3509f78f3a260230eb9c5', 'e58b883f39cc53a6f6ccb53c8e5b833b40e6aea39cb9d02d84e506d34883827b'),
+    'opencode_pipeline/gitea_client.py': ('3f88614f0e7b5ae37717734f5aef5654ccc048be37232979ef8675eb74f827cb', '2fc3c455788550891e6850feaea6fb0248caad8f5ff7d0604c8636996bf86801'),
+    'opencode_pipeline/github_client.py': ('8c13ae8f882e40971bac5cc09a7e8fe90bec1253ba2367e87e760dcb10dd50d2', '507e4aa560194153dcb8d4f82db8e59feffdb689b438c6e1ab30e0334db1727f'),
+    'opencode_pipeline/gitlab_client.py': ('bc9e1393eb7f26b169becd4d719a4fed808d91ede0c38ca7dfee6a4291ffa090', 'd8498ef4bf779c844b328b524010fcb1b1ee2da75bf30680bfdf4fd2292ef340'),
+    'opencode_pipeline/jira_client.py': ('46760542695f74efed5cf6d201954ad0f053eb473854b1762e5a899ef23e069c', '1af40a1cc99cafc52df1d6338240f65c73b24630cb0421a990180592a74521f5'),
+    'opencode_pipeline/pipeline.py': ('b2967295726e9512c4cfbf0dfd02f240f37af27e9c2ed42923986440e7edd8ac', 'ac4c8be3eb570aa7c86cfed91eab6fa1b85adbb37524858e76b30ced29e7b861'),
+    'opencode_pipeline/retry.py': ('5168886ad655fd2c75c060e977ee155eef96a7dd9a0136eb9324443c5ba1bca7', '8a4ef4dc76ca19447de8f3295e8de7426f596a4486775780bec4fe6a2f69b14f'),
+    'opencode_pipeline/security_scan.py': ('78a02e7f21d7d83e3c6d9a5f22bac03ab3ac1b427fef7cb9e41706b3229eaeef', '52c4a27cffef2f8d0902d535068703c79c3f5111f8c28a5180b39bda94aa34c4'),
+    'opencode_pipeline/task_e2e_evidence.py': ('6ff53e41cf815aaf037c4ab9f75154d20b378ad473f4dca52745f2ae547aeadd', '7e0bb95a3e5e865c460b6cf4ce91c75870589bab7d74692e1bd8b6c21beb325a'),
+    'opencode_pipeline/task_trackers.py': ('c37268a853d67ce9799f012b7ec55726ab61989c41b3972e5a3d345c354c2229', 'fd88d54c0cc2a315d5c8af470954c649905cc5df6893263d0505f0839e17b99a'),
+    'opencode_pipeline/telegram_client.py': ('7f20a248e19631c562fd6164fa059a94379736ad16d16e1b9265d7c08924a1d6', '1c070304979bd416a71a28cddc7484d846e4981cdfda9180102442c45759c605'),
+    'opencode_pipeline/tests_runner.py': ('fdea3ed8ece6587ed9db53fa7a18cb7cdce875deab0ef70a2db379cfb9362670', 'bf0a16caf34d6b5f2387bc1f32ceec69cbe3d062b19edfd56f19281922efad63'),
+}
+
 
 def v1_baseline_status() -> dict[str, Any]:
-    """Check every historical path; accept only the exact approved shared fix."""
+    """Check every historical path; accept only exact authorized IPC/C15 file identities."""
     manifest = ROOT / 'docs/v2/r9-v1-baseline.json'
     try:
         if sha(manifest) != V1_MANIFEST_SHA256:
@@ -55,7 +79,7 @@ def v1_baseline_status() -> dict[str, Any]:
             if actual == historical:
                 continue
             if (path == V1_IPC_PATH and historical == V1_IPC_HISTORICAL
-                    and actual == V1_IPC_APPROVED):
+                    and actual == V1_IPC_APPROVED) or V1_C15_APPROVED.get(path) == (historical, actual):
                 exceptions.append({'path': path, 'historical_sha256': historical,
                                    'approved_sha256': actual})
             else:

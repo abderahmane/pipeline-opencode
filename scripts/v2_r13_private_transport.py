@@ -13,6 +13,7 @@ import re
 import threading
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_external_gateway import (
     BOOTSTRAP_MODELS,
     NATIVE_RESERVATION,
@@ -25,7 +26,7 @@ from opencode_pipeline.v2_external_live import GROQ_NATIVE_OUTPUT, MAX_INPUT_BYT
 from scripts import v2_freellmapi_bootstrap as boot
 
 MODELS = tuple(sorted(BOOTSTRAP_MODELS))
-CALL_CAP = 50
+CALL_CAP = setting('v2_r13_private_transport.call_cap', 50)
 TOKEN_CAP = CALL_CAP * NATIVE_RESERVATION
 
 

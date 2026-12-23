@@ -19,6 +19,8 @@ from urllib.parse import quote
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from . import statuses
 from .git_ops import redact_text
 from .gitlab_client import (
@@ -34,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 _KEY_RE = re.compile(r"[A-Z][A-Z0-9_]{1,19}")
 _FIELDS = "summary,description,labels,status,reporter,created,updated"
-_MAX_PAGES = 20
-_MAX_COMMENT = 32000
+_MAX_PAGES = setting('jira_client.max_pages', 20)
+_MAX_COMMENT = setting('jira_client.max_comment', 32000)
 _PNG_NAME_RE = re.compile(r"e2e-issue-([1-9][0-9]*)-[1-3]\.png")
 
 

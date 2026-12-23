@@ -17,6 +17,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from opencode_pipeline.operational_limits import setting
+
 from .gitlab_url import normalize_gitlab_url, valid_web_url
 from .v2_progress import ProgressCallback, emit
 from .v2_real_flow import private_key as private_key
@@ -62,7 +64,7 @@ class GitLab:
                       headers={'PRIVATE-TOKEN': self._token, 'Content-Type': 'application/json'},
                       method=method)
         try:
-            with self._opener.open(req, timeout=25) as response:
+            with self._opener.open(req, timeout=setting("v2_real_publish.http_timeout", 25)) as response:
                 raw = response.read(1024 * 1024 + 1)
                 if len(raw) > 1024 * 1024:
                     raise ValueError('real-gitlab-response-size')
@@ -120,7 +122,7 @@ def issue_snapshot(api: GitLab, project: str, iid: int, authors: tuple[str, ...]
         raise ValueError('real-issue-author')
     title, description, updated = row.get('title'), row.get('description') or '', row.get('updated_at')
     if (not isinstance(title, str) or not isinstance(description, str) or not isinstance(updated, str) or not title.strip()
-            or len(title.encode()) + len(description.encode()) > 24000):
+            or len(title.encode()) + len(description.encode()) > setting("v2_real_publish.max_issue_bytes", 24000)):
         raise ValueError('real-issue-content')
     return dict(project=project, iid=iid, author=author, title=title, description=description, updated_at=updated)
 

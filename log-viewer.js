@@ -2,6 +2,15 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+// C15: operator-only numeric configuration; never read issue content.
+const C15_LIMITS = JSON.parse(process.env.OPENCODE_LIMITS_JSON || '{}');
+if (!C15_LIMITS || typeof C15_LIMITS !== 'object' || Array.isArray(C15_LIMITS)) throw new Error('invalid operational limits');
+function operationalLimit(name, fallback) {
+  const value = Object.hasOwn(C15_LIMITS, name) ? C15_LIMITS[name] : fallback;
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error('invalid operational limit: ' + name);
+  return value;
+}
+
 
 // Même séparation que Config : logs dans DATA_DIR, historique dans STATE_DIR,
 // avec repli DATA_DIR quand STATE_DIR est vide. HISTORY_FILE/LOG_DIR gardent priorité.
@@ -13,8 +22,8 @@ const PORT = Number(process.env.LOG_VIEWER_PORT || 7000);
 const HOST = process.env.LOG_VIEWER_HOST || '127.0.0.1';
 const PASSWORD = process.env.LOG_VIEWER_PASSWORD || '';
 const USERNAME = process.env.LOG_VIEWER_USER || 'logs';
-const MAX_LOG_BYTES = 8 * 1024 * 1024;
-const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
+const MAX_LOG_BYTES = operationalLimit("log_viewer.max_log_bytes", 8 * 1024 * 1024);
+const MAX_HISTORY_BYTES = operationalLimit("log_viewer.max_history_bytes", 64 * 1024 * 1024);
 const LOG_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}\.log$/;
 const LOCAL_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -116,7 +125,7 @@ function listLogs() {
 // Lecture incrémentale bornée : ancre les derniers octets du curseur pour détecter
 // réécriture/troncature, y compris sur le même inode. Aucun log hors confinement.
 const CHUNK_BYTES = 64 * 1024;
-const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = operationalLimit("log_viewer.max_download_bytes", 64 * 1024 * 1024);
 let activeDownloads = 0;
 const MAX_RECORD_BYTES = 1024 * 1024;
 const failuresByPeer = new Map();
@@ -838,7 +847,7 @@ const failures = new Map();
 const activeRequests = new Map();
 const retryStates = new Map();
 let pageSuspended = false;
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = ${operationalLimit("log_viewer.request_timeout_ms", 10000)};
 const BACKOFF_BASE_MS = 2000;
 const BACKOFF_MAX_MS = 30000;
 const RETRY_AFTER_MAX_MS = 300000;
@@ -1369,7 +1378,7 @@ function classifyStatus(status) {
   if (status === 'mr_created' || status === 'no_changes') return 'succes';
   return 'autre';
 }
-const MAX_EVENTS = 240;
+const MAX_EVENTS = ${operationalLimit("log_viewer.max_events", 240)};
 // Familles de statuts (copie client, même vocabulaire que le serveur) :
 // « échec de test » vs « blocage de sécurité ».
 const TEST_FAMILY_STATUSES = new Set(['tests_failed','tests_env_failed','tests_oom','task_e2e_failed']);
@@ -1503,8 +1512,8 @@ const attemptsCache = new Map();
 const attemptsLoading = new Set();
 const attemptsFailed = new Map();   // issue -> {message, at} du dernier échec
 const ATTEMPTS_PAGE = 50;
-const ATTEMPTS_MAX_RECORDS = 2000;  // 40 pages : la borne est annoncée à l'écran
-const MAX_ATTEMPTS_CACHED = 50;     // LRU : 50 issues max en mémoire
+const ATTEMPTS_MAX_RECORDS = ${operationalLimit("log_viewer.attempts_max_records", 2000)};  // 40 pages : la borne est annoncée à l'écran
+const MAX_ATTEMPTS_CACHED = ${operationalLimit("log_viewer.max_attempts_cached", 50)};     // LRU : 50 issues max en mémoire
 const ATTEMPTS_RETRY_MS = 10000;    // nouvel essai au plus tôt après un échec
 function rememberAttempts(issue, records) {
   attemptsCache.delete(issue);      // réinsertion en fin : l'ordre Map = ancienneté

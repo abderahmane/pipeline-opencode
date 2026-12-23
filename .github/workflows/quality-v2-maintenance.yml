@@ -28,7 +28,7 @@ jobs:
       github.ref_name != 'opencode-v2-diagnostic'
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_STATIC_QUALITY_TIMEOUT_MINUTES || '15') }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,14 +66,14 @@ jobs:
           name: quality-${{ matrix.check }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quality-${{ matrix.check }}.txt
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
 
   gateway-regression:
     if: >-
       (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_REGRESSION_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,14 +96,14 @@ jobs:
         with:
           name: gateway-regression-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-regression.xml
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
   gateway-native-fixture:
     if: >-
       (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_NATIVE_FIXTURE_TIMEOUT_MINUTES || '25') }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,14 +138,14 @@ jobs:
         with:
           name: gateway-native-fixture-${{ matrix.gateway }}-${{ matrix.pilot_role }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-fixture/summary.json
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
   gateway-native-delegation-fixture:
     if: >-
       (github.ref_name == 'opencode-v2-freellmapi' || github.ref_name == 'opencode-v2-qualification-r1271f')
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_NATIVE_DELEGATION_FIXTURE_TIMEOUT_MINUTES || '30') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,7 +163,7 @@ jobs:
         with:
           name: gateway-native-delegation-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-delegation/summary.json
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: warn
   gateway-native-ecc-fixture:
     if: >-
@@ -171,7 +171,7 @@ jobs:
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_NATIVE_ECC_FIXTURE_TIMEOUT_MINUTES || '30') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -189,7 +189,7 @@ jobs:
         with:
           name: gateway-native-ecc-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-ecc/summary.json
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: warn
   gateway-native-cycle-fixture:
     if: >-
@@ -197,7 +197,7 @@ jobs:
       && (github.event_name != 'workflow_dispatch' || inputs.qualification_mode == 'full')
     needs: [static-quality, gateway-regression]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_NATIVE_CYCLE_FIXTURE_TIMEOUT_MINUTES || '45') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -215,7 +215,7 @@ jobs:
         with:
           name: gateway-native-cycle-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-cycle/summary.json
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: warn
   qualification-diagnostic:
     # Never a release gate; never reserves quota or receives provider secrets.
@@ -225,7 +225,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && inputs.qualification_mode != 'full'
       && contains(fromJSON('["opencode-v2-freellmapi","opencode-v2-qualification-r1271f"]'), github.ref_name))
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_QUALIFICATION_DIAGNOSTIC_TIMEOUT_MINUTES || '45') }}
     permissions:
       contents: read
     steps:
@@ -308,7 +308,7 @@ jobs:
           path: |
             ${{ runner.temp }}/v2-diagnostic/*/summary.json
             ${{ runner.temp }}/gateway-regression.xml
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: ignore
   gateway-native-live:
     if: >-
@@ -317,7 +317,7 @@ jobs:
       && inputs.live_gateway == 'omniroute' && inputs.confirm_free_only == true
     needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture]
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_NATIVE_LIVE_TIMEOUT_MINUTES || '35') }}
     concurrency:
       group: opencode-v2-external-gateway-live
       cancel-in-progress: false
@@ -352,7 +352,7 @@ jobs:
         with:
           name: gateway-native-live-omniroute-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-live/summary.json
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: warn
 
   # FreeLLMAPI release: one manual dispatch runs the existing full offline
@@ -374,7 +374,7 @@ jobs:
       && inputs.live_gateway == 'freellmapi'
     needs: [static-quality, gateway-regression, gateway-native-fixture, gateway-native-delegation-fixture, gateway-native-ecc-fixture, gateway-native-cycle-fixture, final-offline]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_LIVE_RESERVE_TIMEOUT_MINUTES || '10') }}
     permissions:
       contents: write
     outputs:
@@ -408,7 +408,7 @@ jobs:
   gateway-live-e2e:
     needs: gateway-live-reserve
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_GATEWAY_LIVE_E2E_TIMEOUT_MINUTES || '60') }}
     permissions:
       contents: read
     concurrency:
@@ -458,5 +458,5 @@ jobs:
             ${{ runner.temp }}/v2-live-e2e/cycle/*/summary.json
             ${{ runner.temp }}/v2-live-e2e/canary.txt
             ${{ runner.temp }}/v2-live-e2e/canary.patch
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALITY_V2_MAINTENANCE_ARTIFACT_RETENTION_DAYS || '7') }}
           if-no-files-found: warn

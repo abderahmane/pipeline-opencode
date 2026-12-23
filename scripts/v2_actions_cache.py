@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import overrides
 from opencode_pipeline.v2_docker import Docker, DockerError
 from opencode_pipeline.v2_image_lock import ROLES, digest, policy_key, sha
 from opencode_pipeline.v2_real_git import git
@@ -39,7 +40,7 @@ def cache_key(profile: str, provider: str, url: str, source: Path, commit: str, 
             if name in files:
                 deps[name] = hashlib.sha256(git(source, 'show', commit + ':' + name, limit=8*1024**2)).hexdigest()
     return digest({'schema': 'v2-actions-cache/1', 'policy': policy_key(), 'inputs': inputs,
-                   'profile': profile, 'provider': provider, 'url': url, 'dependency_inputs': deps})
+                   'profile': profile, 'provider': provider, 'url': url, 'dependency_inputs': deps, 'operational_limits': overrides()})
 
 
 def cache_root(env: dict[str, str]) -> Path | None:

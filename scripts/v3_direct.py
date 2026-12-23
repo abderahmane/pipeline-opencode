@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from opencode_pipeline import v2_native_provider
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_acceptance_resume import read_private
 from opencode_pipeline.v2_contract import parse_json
 from opencode_pipeline.v2_docker import Docker
@@ -80,8 +81,8 @@ def validate(a: argparse.Namespace) -> None:
     if (a.authorize_public_code is not True or not COMMIT.fullmatch(a.commit)
             or not SHA.fullmatch(a.scanner_sha256) or not IMAGE.fullmatch(a.proxy_image)
             or not valid_test_timeout(a.timeout) or not a.allow
-            or type(a.max_calls) is not int or not 1 <= a.max_calls <= 12
-            or type(a.seconds) is not int or not 1 <= a.seconds <= 600):
+            or type(a.max_calls) is not int or not 1 <= a.max_calls <= setting("v3_direct.max_calls", 12)
+            or type(a.seconds) is not int or not 1 <= a.seconds <= setting("v3_direct.max_seconds", 600)):
         raise ValueError('v3-explicit-public-authorization-or-limits')
     source, key, out = a.source.resolve(), a.key_file.absolute(), a.out.resolve()
     if (not source.is_dir() or key != key.resolve() or key.is_relative_to(source)
@@ -96,11 +97,11 @@ def validate(a: argparse.Namespace) -> None:
 
 def read_task(a: argparse.Namespace) -> str:
     task_file: Path = a.task_file
-    if not task_file.is_file() or task_file.stat().st_size > 32000:
+    if not task_file.is_file() or task_file.stat().st_size > setting("v3_direct.max_task_bytes", 32000):
         raise ValueError('v3-task-limit')
     with task_file.open('rb') as stream:
-        task = stream.read(32001).decode('utf-8')
-    if not task.strip() or len(task.encode()) > 32000:
+        task = stream.read(setting("v3_direct.max_task_bytes", 32000) + 1).decode('utf-8')
+    if not task.strip() or len(task.encode()) > setting("v3_direct.max_task_bytes", 32000):
         raise ValueError('v3-task-limit')
     return task
 

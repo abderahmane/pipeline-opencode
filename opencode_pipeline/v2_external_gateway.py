@@ -20,20 +20,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_budget import ROLES
 from .v2_contract import parse_json
 
 GATEWAYS = frozenset({'freellmapi', 'omniroute'})
 PORTS = {'freellmapi': 3001, 'omniroute': 20128}
 BOOTSTRAP_MODELS = frozenset({'openai/gpt-oss-20b', 'openai/gpt-oss-120b'})
-MAX_RESPONSE = 2 * 1024 * 1024
-MAX_OUTPUT = 256
-RESERVATION = 2048  # Local accounting unit, not a provider token guarantee.
-NATIVE_DAILY_CALLS = 1000  # Authorized Groq native pilot ceiling, shared per provider/day.
-OTHER_NATIVE_DAILY_CALLS = 6  # Unchanged ceiling for other providers and delegation fixtures.
-NATIVE_RESERVATION = 32768
-DAILY_CALLS = 3  # Shared local provider cap across both gateways; not account-wide.
-TIMEOUT = 45
+MAX_RESPONSE = setting('v2_external_gateway.max_response', 2 * 1024 * 1024)
+MAX_OUTPUT = setting('v2_external_gateway.max_output', 256)
+RESERVATION = setting('v2_external_gateway.reservation', 2048)  # Local accounting unit, not a provider token guarantee.
+NATIVE_DAILY_CALLS = setting('v2_external_gateway.native_daily_calls', 1000)  # Authorized Groq native pilot ceiling, shared per provider/day.
+OTHER_NATIVE_DAILY_CALLS = setting('v2_external_gateway.other_native_daily_calls', 6)  # Unchanged ceiling for other providers and delegation fixtures.
+NATIVE_RESERVATION = setting('v2_external_gateway.native_reservation', 32768)
+DAILY_CALLS = setting('v2_external_gateway.daily_calls', 3)  # Shared local provider cap across both gateways; not account-wide.
+TIMEOUT = setting('v2_external_gateway.timeout', 45)
 IDENTIFIER = re.compile(r'[A-Za-z0-9_.:-]+(?:/[A-Za-z0-9_.:-]+)*\Z')
 PROVIDER = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}\Z')
 

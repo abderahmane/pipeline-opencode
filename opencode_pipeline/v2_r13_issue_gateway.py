@@ -10,6 +10,8 @@ import hashlib
 from collections.abc import Callable
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .native_v2 import AUDITOR, DEVELOPER
 from .v2_budget import Budget, Routes
 from .v2_external_gateway import PORTS, ProbeQuota, Route, Transport, bootstrap_route
@@ -22,8 +24,8 @@ from .v2_session_audit import reconcile
 
 # Bound the enumeration separately from the existing wire-size limit. Larger
 # inventories require a reviewed partitioning strategy, not silent truncation.
-MAX_ISSUE_PATHS = 128
-MAX_PATH_ENUM_BYTES = 16_384
+MAX_ISSUE_PATHS = setting('v2_r13_issue_gateway.max_issue_paths', 128)
+MAX_PATH_ENUM_BYTES = setting('v2_r13_issue_gateway.max_path_enum_bytes', 16_384)
 
 
 def narrow_paths(body: dict[str, Any], boundary: EditBoundary) -> dict[str, Any]:

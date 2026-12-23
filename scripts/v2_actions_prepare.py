@@ -18,6 +18,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_confinement import DIGEST, seccomp_digest
 from opencode_pipeline.v2_direct_provider import validate_config
 from opencode_pipeline.v2_docker import Docker, DockerError
@@ -41,6 +42,7 @@ from scripts.v2_ecc_setup import LOCK_SHA
 from scripts.v2_image_scan import SCAN_ERROR_CODES, image_scan
 from scripts.v2_install import host, image_id
 from scripts.v2_prepare_agent import GATEWAY_SOURCES
+from scripts.v2_public_review import REGISTRY, review_locked_public
 from scripts.v2_validate import smoke
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,10 +117,10 @@ def restore_pinned(docker: Docker, refs: dict, old: dict, *, diagnostics: dict[s
             present = False
         if not present:
             if diagnostics is None:
-                docker.command('pull', '--platform=linux/amd64', refs[role], timeout=1800, limit=4*1024**2)
+                docker.command('pull', '--platform=linux/amd64', refs[role], timeout=setting('v2_actions_prepare.pull_timeout', 1800), limit=4*1024**2)
             else:
                 diagnostics['runtime_step'] = 'registry-pull'
-                code, raw = docker.result('pull', '--platform=linux/amd64', refs[role], timeout=1800,
+                code, raw = docker.result('pull', '--platform=linux/amd64', refs[role], timeout=setting('v2_actions_prepare.pull_timeout', 1800),
                                           limit=4*1024**2, merge_stderr=True)
                 if code:
                     diagnostics['runtime_reason'] = pinned_pull_reason(raw)
@@ -137,7 +139,7 @@ def copy_scanner(docker: Docker, image: str, out: Path, expected: str) -> None:
     name = 'pl2-prepare-' + secrets.token_hex(12)
     docker.command('create', '--name', name, '--pull', 'never', '--network', 'none', '--entrypoint', '/bin/false', image)
     try:
-        docker.command('cp', name + ':/usr/local/bin/gitleaks', str(out), timeout=120)
+        docker.command('cp', name + ':/usr/local/bin/gitleaks', str(out), timeout=setting('v2_actions_prepare.copy_timeout', 120))
         out.chmod(0o500)
         scanner_identity(out, expected)
     finally:
@@ -152,7 +154,7 @@ def ecc_source(docker: Docker, image: str, out: Path) -> None:
                'print(json.dumps({n:base64.b64encode((p/n).read_bytes()).decode() for n in json.loads(sys.argv[1])}))')
     raw = docker.command('run', '--rm', '--pull', 'never', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
                          '--security-opt', 'no-new-privileges:true', '--user', '1000:1000', '--entrypoint', 'python3', image,
-                         '-I', '-c', program, json.dumps(list(manifest)), timeout=120, limit=16*1024**2)
+                         '-I', '-c', program, json.dumps(list(manifest)), timeout=setting('v2_actions_prepare.catalog_timeout', 120), limit=16*1024**2)
     import base64
     data = json.loads(raw)
     if set(data) != set(manifest):
@@ -169,7 +171,7 @@ def ecc_source(docker: Docker, image: str, out: Path) -> None:
 def build(docker: Docker, context: Path, *, network: str = 'none') -> str:
     iid = context.parent / (context.name + '.iid')
     code, output = docker.result('build', '--pull=false', '--platform=linux/amd64', '--network=' + network,
-                                 '--iidfile', str(iid), str(context), timeout=1800, limit=4*1024**2,
+                                 '--iidfile', str(iid), str(context), timeout=setting('v2_actions_prepare.build_timeout', 1800), limit=4*1024**2,
                                  merge_stderr=True, truncate=True)
     if code:
         print(f'Docker build [{context.name}] exit code: {code}', flush=True)
@@ -327,7 +329,7 @@ def report_findings(role: str, resolution: dict) -> None:
 def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out: Path, scanner: Path,
                   old: dict, buildfile: Path) -> dict:
     archive = out / (role + '.tar')
-    docker.command('save', '-o', str(archive), image, timeout=900)
+    docker.command('save', '-o', str(archive), image, timeout=setting('v2_actions_prepare.save_timeout', 900))
     try:
         scan = image_scan(archive, image, scanner, old['scanner_sha256'], diagnostics=True,
                           qualified_base=base_report['scan'])
@@ -347,6 +349,17 @@ def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out:
     if public_reviews:
         resolution = review_scan(scan, review | {'entries': review['entries'] + public_reviews})
         resolution['public_content_reviews'] = public_reviews
+    approved, candidates = review_locked_public(scan, base_report, resolution, role,
+                                               out / 'build-contexts/node-dependencies')
+    if approved:
+        resolution = review_scan(scan, review | {'entries': review['entries'] + public_reviews + approved})
+        resolution['public_content_reviews'] = public_reviews + approved
+    # Only provenance-verified public npm bytes are eligible for operator review.
+    # Emit hashes, never source, matched values, or arbitrary package metadata.
+    for candidate in candidates:
+        print(json.dumps({'v2_public_review_candidate': candidate}, ensure_ascii=True), flush=True)
+    resolution['public_review_candidates'] = candidates
+    resolution['operator_public_review_sha256'] = sha(REGISTRY)
     resolution = package_name_advisories(scan, base_report, resolution, role)
     report_findings(role, resolution)
     write_json(out / (role + '-review.json'), resolution)
@@ -384,7 +397,7 @@ def pack_joint(proof: Path, lockfile: Path, out: Path, summary: dict) -> str:
 
 def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stage: Callable[[str], None],
             *, source: Path | None = None, commit: str = '', files: dict | None = None,
-            qualification: bool = True, native_providers: tuple[str,...] = ()) -> dict:
+            qualification: bool = True, scan_runtime: bool = False, native_providers: tuple[str,...] = ()) -> dict:
     """Build runtime resources; perform separate qualification only when requested."""
     from urllib.parse import urlsplit
     # No arbitrary environment proxy, URL or target-controlled credentials.
@@ -392,7 +405,7 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     out.mkdir(mode=0o700, exist_ok=False)
     docker = Docker()
     host(docker)
-    if qualification:
+    if qualification or scan_runtime:
         old, reports, refs = historical()
     else:
         # The historical lock is only an immutable source of base image IDs.
@@ -475,7 +488,7 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         'USER squid\nRUN squid -k parse\nENTRYPOINT ["squid"]\nCMD ["-N","-d","1"]\n')
     images['proxy'] = build(docker, proxy, network='default')
     config['proxy_image'] = images['proxy']
-    if not qualification:
+    if not qualification and not scan_runtime:
         from opencode_pipeline.v2_image_lock import runtime_manifest
         lock = runtime_manifest(images, out / 'seccomp.json', old['scanner_sha256'])
         write_json(out / 'agent-image.lock.json', lock)
@@ -512,7 +525,17 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         raise ValueError('image-qualification-failed-' + '-'.join(failures))
     # Exercise squid configuration under the actual image identity; no provider call.
     docker.command('run', '--rm', '--pull', 'never', '--network', 'none', '--cap-drop', 'ALL',
-                   '--security-opt', 'no-new-privileges:true', '--entrypoint', 'squid', images['proxy'], '-k', 'parse', timeout=30)
+                   '--security-opt', 'no-new-privileges:true', '--entrypoint', 'squid', images['proxy'], '-k', 'parse', timeout=setting('v2_actions_prepare.smoke_timeout', 30))
+    if not qualification:
+        # Live native route: prove each derived image, but do not claim the
+        # distinct synthetic/native ECC joint qualification.
+        from opencode_pipeline.v2_image_lock import runtime_manifest
+        lock = runtime_manifest(images, out / 'seccomp.json', old['scanner_sha256'])
+        write_json(out / 'agent-image.lock.json', lock)
+        write_json(out / 'provider.json', config)
+        write_json(out / 'registry.json', {r: images[r] for r in (*ROLES, 'proxy')})
+        stage('runtime-images-qualified')
+        return {'lock': lock['content_key'], 'qualification': 'IMAGES_ONLY'}
     lock = {k: v for k, v in old.items() if k != 'content_key'}
     lock.update(policy_key=policy_key(), images=rows, build_sha256=sha(buildfile))
     lock['content_key'] = digest(lock)
