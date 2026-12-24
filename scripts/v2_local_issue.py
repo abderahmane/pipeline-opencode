@@ -15,6 +15,8 @@ from typing import Any
 
 from dotenv import dotenv_values
 
+from opencode_pipeline.gitlab_url import valid_web_url
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PREFIXES = (
     'GITLAB_', 'V2_', 'V3_', 'ECC_', 'ACCEPTANCE_', 'DESIGN_REVIEW_',
@@ -32,15 +34,19 @@ class LocalIssueError(ValueError):
     """Code d'erreur public prédéfini, sans contenu de configuration."""
 
 
-def dispatch_env(
-    base: dict[str, str], config: Path | None, issue: str, dry_run: str, publish: str,
-) -> dict[str, str]:
+def validate_dispatch(issue: str, dry_run: str, publish: str) -> None:
     if not re.fullmatch(r'[1-9][0-9]{0,9}', issue):
         raise LocalIssueError('invalid-issue-number')
     if dry_run not in ('true', 'false') or publish not in ('true', 'false'):
         raise LocalIssueError('invalid-dispatch-boolean')
     if dry_run == 'true' and publish == 'true':
         raise LocalIssueError('publication-incompatible-with-dry-run')
+
+
+def dispatch_env(
+    base: dict[str, str], config: Path | None, issue: str, dry_run: str, publish: str,
+) -> dict[str, str]:
+    validate_dispatch(issue, dry_run, publish)
     env = dict(base)
     if config is not None:
         if not config.is_file():
@@ -132,10 +138,26 @@ def run(issue: str, dry_run: str, publish: str, env_file: str) -> int:
     env['RUNNER_TEMP'] = str(directory)
     # Même point d'entrée et mêmes contrôles que le workflow pipeline-v2.
     # Aucune valeur de configuration ou secret n'est placé en argument.
-    return subprocess.run(
+    result = subprocess.run(
         [sys.executable, '-E', '-m', 'scripts.v2_actions'], cwd=ROOT, env=env,
         check=False,
     ).returncode
+    if result == 0 and publish == 'true':
+        # PASS du moteur seul (p.ex. déjà fusionnée) ne démontre pas une MR.
+        try:
+            row = json.loads(summary.read_text(encoding='utf-8'))
+            mr_url = row.get('mr_url') if isinstance(row, dict) else None
+            verified = (isinstance(row, dict) and row.get('status') == 'PASS'
+                        and row.get('issue') == int(issue) and row.get('published') is True
+                        and isinstance(mr_url, str)
+                        and valid_web_url(mr_url, env.get('GITLAB_URL') or 'https://gitlab.com')
+                        and re.search(r'/-/merge_requests/[1-9][0-9]*$', mr_url) is not None)
+        except (OSError, ValueError, TypeError):
+            verified = False
+        if not verified:
+            print('V2 | MR non confirmée par le rapport ; vérifier GitLab avant toute reprise.', flush=True)
+            return 1
+    return result
 
 
 def main() -> int:
@@ -144,7 +166,19 @@ def main() -> int:
     parser.add_argument('--dry-run', choices=('true', 'false'), default=os.environ.get('V2_LOCAL_DRY_RUN', 'true'))
     parser.add_argument('--publish', choices=('true', 'false'), default=os.environ.get('V2_LOCAL_PUBLISH', 'false'))
     parser.add_argument('--env-file', default=os.environ.get('V2_LOCAL_ENV_FILE', '.env'))
+    parser.add_argument('--backend', choices=('auto', 'native', 'vm'),
+                        default=os.environ.get('V2_LOCAL_BACKEND', 'native'))
     args = parser.parse_args()
+    backend = args.backend
+    if backend == 'auto':
+        # Dry-run reste natif ; LIVE hors Linux ne délègue que si une VM a
+        # été explicitement configurée par l'opérateur.
+        backend = ('vm' if args.dry_run == 'false'
+                   and (sys.platform != 'linux' or platform.machine() not in ('x86_64', 'amd64'))
+                   and os.environ.get('V2_VM_USER') and os.environ.get('V2_VM_REPO') else 'native')
+    if backend == 'vm':
+        from scripts import v2_vm_issue
+        return v2_vm_issue.run(args.issue, args.dry_run, args.publish, dict(os.environ))
     return run(args.issue, args.dry_run, args.publish, args.env_file)
 
 

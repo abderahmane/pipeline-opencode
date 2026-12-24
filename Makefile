@@ -344,6 +344,7 @@ else
 V2_REGISTRY_MAP ?=
 V2_FROM_SOURCE ?=
 V2_ENV_FILE ?= .env
+V2_BACKEND ?= native
 # Fail before running any V2 recipe when a historical option would be ignored.
 # Explicit V1 aliases and legacy recipes still forward their options to V1.
 V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
@@ -375,6 +376,7 @@ run-agent: export V2_LOCAL_ISSUE = $(ISSUE)
 run-agent: export V2_LOCAL_DRY_RUN = $(if $(findstring command line,$(origin DRY_RUN)),$(DRY_RUN),true)
 run-agent: export V2_LOCAL_PUBLISH = $(if $(findstring command line,$(origin PUBLISH)),$(PUBLISH),false)
 run-agent: export V2_LOCAL_ENV_FILE = $(V2_ENV_FILE)
+run-agent: export V2_LOCAL_BACKEND = $(V2_BACKEND)
 run-agent:
 ifneq ($(strip $(ISSUE)),)
 ifneq ($(strip $(V2_CONFIG)),)

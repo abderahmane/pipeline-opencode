@@ -67,6 +67,26 @@ qui satisfait ces prérequis. Le mode installateur hors ligne et
 Aucun repli V1, aucune publication implicite, aucune qualification LIVE
 automatique. Les secrets ne sont pas passés en arguments de commande.
 
+### Backend VM locale (Mac Intel et autres postes)
+
+Le backend `V2_BACKEND=vm` utilise un contrôleur Linux amd64 indépendant dans
+une VM préparée : SSH exclusivement sur 127.0.0.1, clé hôte vérifiée, même
+révision committée et checkout propre, configuration privée dans la VM,
+sans transfert automatique de sources ni de tokens. Le défaut `native`
+maintient le comportement précédent ; `auto` sélectionne la VM uniquement
+en LIVE hors Linux amd64 lorsque son utilisateur et checkout sont configurés.
+Consulter le [guide VM locale](docs/v2/VM-LOCAL.md) pour l'installation et les
+paramètres `V2_VM_*`.
+
+```bash
+make run-agent-v2 ISSUE=159 V2_BACKEND=vm
+make run-agent-v2 ISSUE=159 V2_BACKEND=vm DRY_RUN=false PUBLISH=true
+```
+
+Un succès de publication exige un rapport de la MR effectivement vérifiée
+par le moteur. Une interruption de la connexion ne provoque aucune relance
+automatique ; contrôler le rapport dans la VM et GitLab avant toute reprise.
+
 ## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.
