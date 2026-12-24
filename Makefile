@@ -343,6 +343,7 @@ else
 # Fresh Linux build or exact admitted registry restore. No model calls.
 V2_REGISTRY_MAP ?=
 V2_FROM_SOURCE ?=
+V2_ENV_FILE ?= .env
 # Fail before running any V2 recipe when a historical option would be ignored.
 # Explicit V1 aliases and legacy recipes still forward their options to V1.
 V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
@@ -366,8 +367,22 @@ else
 	@echo 'Image installée ; aucun fournisseur ni tâche démarrés. Pour le pipeline : V2_CONFIG=profil.json.'
 endif
 
+# Les valeurs sont transmises par environnement, jamais interpolées dans
+# une commande shell. Une issue explicite ne peut pas sélectionner un profil.
+run-agent: export V2_LOCAL_ISSUE = $(ISSUE)
+# Les autorisations LIVE/publication doivent être explicites sur la ligne make ;
+# ne pas hériter d'un ancien DRY_RUN=false ou PUBLISH=true exporté pour V1.
+run-agent: export V2_LOCAL_DRY_RUN = $(if $(findstring command line,$(origin DRY_RUN)),$(DRY_RUN),true)
+run-agent: export V2_LOCAL_PUBLISH = $(if $(findstring command line,$(origin PUBLISH)),$(PUBLISH),false)
+run-agent: export V2_LOCAL_ENV_FILE = $(V2_ENV_FILE)
 run-agent:
+ifneq ($(strip $(ISSUE)),)
 ifneq ($(strip $(V2_CONFIG)),)
+	@echo 'ISSUE et V2_CONFIG sont mutuellement exclusifs.' >&2; exit 1
+else
+	$(PYTHON) -m scripts.v2_local_issue
+endif
+else ifneq ($(strip $(V2_CONFIG)),)
 	$(MAKE) pipeline V2_CONFIG="$(V2_CONFIG)" V2_AUTHORIZE="$(V2_AUTHORIZE)"
 else
 	@echo 'Essai natif hors ligne uniquement. Pour une tâche : V2_CONFIG=profil.json V2_AUTHORIZE=1.'

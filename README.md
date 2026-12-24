@@ -35,6 +35,38 @@ Le correctif de compatibilité Ollama R12.1 est intégré au runner local ; voir
 
 Pour une tâche V2 réelle, le profil doit fournir `seconds` explicitement. Les options historiques V1 ne sont pas acceptées sur les commandes V2 principales : utilisez `RUNTIME=v1` ou les alias `*-v1`. Voir [R12.2](docs/v2/R122-audit-fixes.md).
 
+### Issue GitLab réelle : lancement local V2 (V3 intégrée)
+
+Renseigner dans le fichier opérateur `.env` les mêmes variables GitLab et
+modèles que dans le workflow `pipeline-v2` (ne jamais committer les secrets).
+Les variables de configuration déjà exportées dans le terminal ont priorité. Le fichier est lu
+comme dotenv, jamais exécuté comme shell. Utiliser une nouvelle issue autorisée
+`status::todo` et `repo::<nom>`, avec des critères d'acceptation.
+
+```bash
+make run-agent-v2 ISSUE=123                         # lecture réelle, sans IA
+make run-agent-v2 ISSUE=123 DRY_RUN=false            # IA, tests, sans MR
+make run-agent-v2 ISSUE=123 DRY_RUN=false PUBLISH=true # MR brouillon autorisée
+```
+
+`DRY_RUN=true` et `PUBLISH=false` sont les défauts ; leur combinaison
+`DRY_RUN=true PUBLISH=true` est refusée. L’autorisation LIVE/publication
+doit figurer explicitement sur la ligne make, jamais être héritée de V1. `V2_ENV_FILE=.env` est configurable
+(chaîne vide : variables exportées uniquement). `ISSUE` ne se combine pas
+avec `V2_CONFIG`. Sans issue, le comportement historique est conservé.
+Le moteur Actions prépare les ressources selon `V2_AUTO_PREPARE` (défaut local
+`true`), utilise les dépendances runtime verrouillées et écrit un nouveau
+`pipeline-v2-summary.json` dans un répertoire temporaire privé affiché.
+
+Le précontrôle d'une issue est possible sans Docker (accès GitLab nécessaire).
+Le traitement LIVE exige toujours un contrôleur Linux amd64, Docker local et
+cgroup v2, Compose et toutes les attestations du moteur. Sur Mac Intel/ARM,
+Windows ou Linux ARM, utiliser si disponible une VM **Linux amd64** locale
+qui satisfait ces prérequis. Le mode installateur hors ligne et
+`PIPELINE_CGROUP_REQUIRED=false` n'autorisent pas un LIVE sans confinement.
+Aucun repli V1, aucune publication implicite, aucune qualification LIVE
+automatique. Les secrets ne sont pas passés en arguments de commande.
+
 ## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.
