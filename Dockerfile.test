@@ -103,6 +103,7 @@ COPY V3_08_14_RECONSTRUCTION.md V3_INTEGRATION_STATUS.md V3_29_C2_CENTRAL_CONFIG
 # Test des regles fail-closed du relais : copie dans /app uniquement pour pytest.
 COPY config/c15-limits.example.json ./config/c15-limits.example.json
 COPY config/v2-direct/public-content-review.json ./config/v2-direct/public-content-review.json
+COPY config/v2-direct/public-fingerprint-review.json ./config/v2-direct/public-fingerprint-review.json
 COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh
 COPY config/relay/healthcheck.sh ./config/relay/healthcheck.sh
 COPY config/relay/Dockerfile ./config/relay/Dockerfile

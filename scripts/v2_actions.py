@@ -582,6 +582,8 @@ def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
 
 def preflight_limits(env: dict[str, str]) -> tuple[int, int, int, int]:
     from opencode_pipeline.v2_budget import Limits
+    for name in ('V2_NPM_METADATA_QUARANTINE', 'V2_PUBLIC_FINGERPRINT_REVIEW'):
+        flag(env.get(name, 'true'))
     validate_limits()
     try:
         timeout = int(env.get('V2_TEST_TIMEOUT', '120'))

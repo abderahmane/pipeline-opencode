@@ -116,6 +116,8 @@ jobs:
           V2_AUTO_PREPARE: 'true'
           V2_PREFLIGHT_LIVE_CONFIG: ${{ vars.V2_PREFLIGHT_LIVE_CONFIG || 'false' }}
           V2_REQUIRE_QUALIFIED_IMAGES: ${{ vars.V2_REQUIRE_QUALIFIED_IMAGES || 'false' }}
+          V2_NPM_METADATA_QUARANTINE: ${{ vars.V2_NPM_METADATA_QUARANTINE || 'true' }}
+          V2_PUBLIC_FINGERPRINT_REVIEW: ${{ vars.V2_PUBLIC_FINGERPRINT_REVIEW || 'true' }}
           V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
           V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}

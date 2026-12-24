@@ -16,6 +16,13 @@ def test_identity_changes_only_with_relevant_inputs(monkeypatch, tmp_path):
     assert first == key(commit='b'*40)
     assert first != key(url='https://other.org/v1')
     assert first != key(profile='node-native')
+    monkeypatch.setenv('V2_NPM_METADATA_QUARANTINE', 'false')
+    assert first != key()
+    monkeypatch.delenv('V2_NPM_METADATA_QUARANTINE')
+    monkeypatch.setenv('V2_PUBLIC_FINGERPRINT_REVIEW', 'false')
+    assert first != key()
+    monkeypatch.delenv('V2_PUBLIC_FINGERPRINT_REVIEW')
+    assert first == key()
     manifests['package-lock.json'] += b'changed'
     assert first != key()
 

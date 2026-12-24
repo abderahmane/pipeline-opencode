@@ -42,7 +42,12 @@ from scripts.v2_ecc_setup import LOCK_SHA
 from scripts.v2_image_scan import SCAN_ERROR_CODES, image_scan
 from scripts.v2_install import host, image_id
 from scripts.v2_prepare_agent import GATEWAY_SOURCES
-from scripts.v2_public_review import REGISTRY, review_locked_public
+from scripts.v2_public_review import (
+    PIN_REGISTRY,
+    REGISTRY,
+    fingerprint_enabled,
+    review_locked_public,
+)
 from scripts.v2_validate import smoke
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -360,6 +365,7 @@ def qualify_image(docker: Docker, image: str, role: str, base_report: dict, out:
         print(json.dumps({'v2_public_review_candidate': candidate}, ensure_ascii=True), flush=True)
     resolution['public_review_candidates'] = candidates
     resolution['operator_public_review_sha256'] = sha(REGISTRY)
+    resolution['public_fingerprint_review_sha256'] = sha(PIN_REGISTRY)
     resolution = package_name_advisories(scan, base_report, resolution, role)
     report_findings(role, resolution)
     write_json(out / (role + '-review.json'), resolution)
@@ -400,6 +406,12 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
             qualification: bool = True, scan_runtime: bool = False, native_providers: tuple[str,...] = ()) -> dict:
     """Build runtime resources; perform separate qualification only when requested."""
     from urllib.parse import urlsplit
+
+    from scripts.v2_npm_quarantine import enabled as quarantine_enabled
+
+    # Fail before Docker work for malformed operator switches.
+    fingerprint_enabled()
+    quarantine_enabled()
     # No arbitrary environment proxy, URL or target-controlled credentials.
     config = validate_config({'provider': provider_name, 'base_url': provider_url, 'proxy_image': 'sha256:' + '0'*64})
     out.mkdir(mode=0o700, exist_ok=False)
@@ -436,6 +448,8 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         images['gateway'] = gateway(docker, refs['gateway'], work / 'gateway')
     # The historical test image is only Python. Install a Node toolchain in a
     # separate derived role, never in the agent or a target repository.
+    node_base_tag = None
+    node_base_id = None
     if profile in ('node', 'node-native', 'angular'):
         stage('build-node-test-toolchain')
         ctx = work / 'test'
@@ -454,6 +468,8 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
                 docker.command('tag', images['test'], tag)
                 if image_id(docker, tag) != images['test']:
                     raise ValueError('node-toolchain-tag-mismatch')
+                node_base_tag = tag
+                node_base_id = images['test']
                 (dep / 'Dockerfile').write_text(recipe(tag))
                 images['test'] = build(docker, dep)
     stage('build-proxy')
@@ -497,20 +513,54 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         stage('runtime-resources-prepared')
         return {'lock': lock['content_key'], 'qualification': 'NOT_PERFORMED'}
     buildfile = out / 'build.json'
-    write_json(buildfile, {'schema': 'v2-actions-derived-build/1', 'source_policy': policy_key(),
+    def record_build() -> None:
+        write_json(buildfile, {'schema': 'v2-actions-derived-build/1', 'source_policy': policy_key(),
                            'historical_lock_sha256': LOCK_SHA, 'images': images,
                            'contexts': {str(p.relative_to(work)): sha(p) for p in sorted(work.rglob('*')) if p.is_file()},
                            'bases': refs, 'qualification_claimed': False})
+    record_build()
     stage('qualify-derived-images')
     rows = {}
     failures = []
-    for role in ROLES:
+    # Finish test rebuilding before sealing any other newly derived role.
+    for role in ('test', *(r for r in ROLES if r != 'test')):
         if images[role] == old['images'][role]['image_id']:
             shutil.copyfile(OLD / (role + '-image.json'), out / (role + '-image.json'))
             rows[role] = old['images'][role]
         else:
             try:
-                rows[role] = qualify_image(docker, images[role], role, reports[role], out, scanner, old, buildfile)
+                try:
+                    rows[role] = qualify_image(docker, images[role], role, reports[role], out, scanner, old, buildfile)
+                except ValueError as exc:
+                    if role != 'test' or node_base_tag is None or str(exc) != 'new-image-unreviewed-findings-test':
+                        raise
+                    from scripts.v2_actions_node_deps import recipe
+                    from scripts.v2_npm_quarantine import (
+                        REMOVE_SCRIPT,
+                        enabled,
+                        quarantine_plan,
+                    )
+                    if not enabled():
+                        raise
+                    dep = work / 'node-dependencies'
+                    plan = quarantine_plan(dep, json.loads((out / 'test-review.json').read_text()))
+                    if not plan:
+                        raise
+                    if image_id(docker, node_base_tag) != node_base_id:
+                        raise ValueError('node-toolchain-tag-mismatch') from exc
+                    # Preserve the failed inspection; do not approve or ignore its findings.
+                    for name in ('scan', 'review'):
+                        shutil.copyfile(out / ('test-' + name + '.json'), out / ('test-before-quarantine-' + name + '.json'))
+                    write_json(dep / 'quarantine-plan.json', plan)
+                    (dep / 'quarantine-remove.cjs').write_text(REMOVE_SCRIPT)
+                    (dep / 'Dockerfile').write_text(recipe(node_base_tag, quarantine=True))
+                    (work / 'node-dependencies.iid').unlink(missing_ok=True)
+                    stage('rebuild-test-with-quarantined-metadata')
+                    print(json.dumps({'v2_npm_metadata_quarantined': len(plan)}), flush=True)
+                    images[role] = build(docker, dep)
+                    record_build()
+                    # One rebuild only. Every remaining finding still fails closed.
+                    rows[role] = qualify_image(docker, images[role], role, reports[role], out, scanner, old, buildfile)
             except (ValueError, DockerError) as exc:
                 failures.append(role)
                 print(json.dumps({'v2_qualification_failed_role': role, 'reason': str(exc) if re.fullmatch(r'[a-z][a-z0-9:-]{2,100}', str(exc)) else type(exc).__name__}), flush=True)

@@ -120,12 +120,14 @@ def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, 
     return True
 
 
-def recipe(base: str) -> str:
+def recipe(base: str, *, quarantine: bool = False) -> str:
     # The offline install cannot fetch a new package, git ref or external URL.
     # Package scripts, binary postinstalls and all target source are excluded.
     return ('FROM ' + base + ' AS dependency-build\nUSER root\n'
             'WORKDIR /dependency-build\nCOPY package.json package-lock.json ./\nCOPY tarballs/ /tarballs/\n'
             'RUN set -eu; for f in /tarballs/*.tgz; do npm cache add "$f" --cache /tmp/npm-cache --offline --ignore-scripts; done; '
             'npm ci --offline --ignore-scripts --no-audit --no-fund --cache /tmp/npm-cache\n'
-            'FROM ' + base + '\nCOPY --from=dependency-build /dependency-build/node_modules/ /node_modules/\n'
+            + ('COPY quarantine-plan.json quarantine-remove.cjs /tmp/npm-quarantine/\n'
+               'RUN node /tmp/npm-quarantine/quarantine-remove.cjs /tmp/npm-quarantine/quarantine-plan.json\n' if quarantine else '')
+            + 'FROM ' + base + '\nCOPY --from=dependency-build /dependency-build/node_modules/ /node_modules/\n'
             'USER 1000:1000\nWORKDIR /work\n')

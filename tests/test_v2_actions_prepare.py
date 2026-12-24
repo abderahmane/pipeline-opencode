@@ -381,3 +381,60 @@ def test_just_diff_does_not_hide_additional_real_finding():
     layer['finding_count'] += 1
     entries, result = resolve_just_diff(base, scan, review)
     assert len(entries) == 4 and result['unresolved'] == 1 and result['status'] == 'FAIL'
+
+
+@pytest.mark.parametrize('policy,second_fails', [('true', False), ('false', False), ('true', True)])
+def test_quarantine_rebuild_and_rescan_once(monkeypatch, tmp_path, policy, second_fails):
+    from scripts import v2_npm_quarantine
+    old, _, _ = prep.historical()
+    original = {r: old['images'][r]['image_id'] for r in prep.ROLES}
+    original['ecc'] = 'sha256:' + '9'*64
+    base_id = 'sha256:' + '5'*64
+    first_id = 'sha256:' + '6'*64
+    final_id = 'sha256:' + '7'*64
+    proxy_id = 'sha256:' + '8'*64
+    class FakeDocker:
+        def command(self, *args, **kwargs):
+            assert args[0] in ('tag', 'run')
+    monkeypatch.setenv('V2_NPM_METADATA_QUARANTINE', policy)
+    monkeypatch.setattr(prep, 'Docker', FakeDocker)
+    monkeypatch.setattr(prep, 'host', lambda *_: None)
+    monkeypatch.setattr(prep, 'restore_pinned', lambda *_: original.copy())
+    monkeypatch.setattr(prep, 'copy_scanner', lambda d, i, p, h: p.write_bytes(b'test scanner'))
+    monkeypatch.setattr(prep, 'ecc_source', lambda d, i, p: p.write_bytes(b'test ecc'))
+    monkeypatch.setattr(prep, 'image_id', lambda *_: base_id)
+    def stage_deps(source, commit, files, context, scanner, sha):
+        context.mkdir()
+        return True
+    monkeypatch.setattr(npm, 'stage', stage_deps)
+    calls = []
+    def build(docker, context, **kw):
+        calls.append(context.name)
+        if context.name == 'test':
+            return base_id
+        if context.name == 'proxy':
+            return proxy_id
+        return final_id if (context / 'quarantine-plan.json').exists() else first_id
+    monkeypatch.setattr(prep, 'build', build)
+    monkeypatch.setattr(v2_npm_quarantine, 'quarantine_plan', lambda *a: [{'path':'node_modules/example/a.js.map'}])
+    scanned = []
+    def qualify(docker, image, role, report, out, scanner, old, buildfile):
+        scanned.append((role, image))
+        assert json.loads(buildfile.read_text())['images'][role] == image
+        if role == 'test' and (image == first_id or second_fails):
+            prep.write_json(out / 'test-review.json', {'remaining': []})
+            prep.write_json(out / 'test-scan.json', {'status': 'VIOLATION'})
+            raise ValueError('new-image-unreviewed-findings-test')
+        return {'image_id': image, 'status': 'PASS', 'unresolved': 0}
+    monkeypatch.setattr(prep, 'qualify_image', qualify)
+    args = (tmp_path / 'resources', 'node', 'opencode', 'https://opencode.ai/inference/openai/v1', lambda *_: None)
+    kwargs = {'source': tmp_path, 'qualification': False, 'scan_runtime': True}
+    if policy == 'false' or second_fails:
+        with pytest.raises(ValueError, match='image-qualification-failed-test'):
+            prep.prepare(*args, **kwargs)
+    else:
+        result = prep.prepare(*args, **kwargs)
+        assert result['qualification'] == 'IMAGES_ONLY'
+        assert json.loads((args[0] / 'registry.json').read_text())['test'] == final_id
+    assert calls.count('node-dependencies') == (2 if policy == 'true' else 1)
+    assert [image for role, image in scanned if role == 'test'] == ([first_id, final_id] if policy == 'true' else [first_id])
