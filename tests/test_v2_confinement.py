@@ -114,9 +114,13 @@ def test_pack_refuses_bad_tree(tmp_path, kind):
     elif kind == 'fifo':
         os.mkfifo(tmp_path / 'alias')
     elif kind == 'alias':
+        if (tmp_path / 'BASE').exists():
+            pytest.skip('filesystem coalesces case aliases; archive collision tested separately')
         (tmp_path / 'BASE').write_text('different')
     elif kind == 'unicode-alias':
         (tmp_path / 'é').touch()
+        if (tmp_path / 'e\u0301').exists():
+            pytest.skip('filesystem coalesces Unicode aliases; archive collision tested separately')
         (tmp_path / 'e\u0301').touch()
     else:
         (tmp_path / 'base').chmod(0o4755)
@@ -142,7 +146,7 @@ def test_export_bad_metadata(name, kind, mode):
     assert not inspect_export(tar([info]), {})['ok']
 
 
-@pytest.mark.parametrize('names', [('x', 'x'), ('x', 'X'), ('x', 'x/file'), ('A/file', 'a/other')])
+@pytest.mark.parametrize('names', [('x', 'x'), ('x', 'X'), ('x', 'x/file'), ('A/file', 'a/other'), ('é', 'e\u0301')])
 def test_export_collision(names):
     assert not inspect_export(tar([tarfile.TarInfo(n) for n in names]), {})['ok']
 

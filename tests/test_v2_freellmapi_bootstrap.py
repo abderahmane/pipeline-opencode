@@ -142,6 +142,9 @@ def test_sidecar_bootstrap_unprivileged(monkeypatch, tmp_path, mode, capsys):
         monkeypatch.setenv('V2_FREELLMAPI_ROLE_ROUTES', json.dumps(routes))
         argv += ['--pilot-role', 'auditor']
     monkeypatch.setattr(sys, 'argv', argv)
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, sidecar)
     monkeypatch.setattr(sidecar.os, 'umask', Mock())
     docker = Mock()
     docker.command.side_effect = lambda *args, **kwargs: (

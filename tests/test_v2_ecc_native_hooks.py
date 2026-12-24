@@ -143,3 +143,20 @@ def test_native_hook_config_and_observation():
     result = hooks.observe_native(encoded(rows))
     assert result['status'] == 'OBSERVED' and result['calls'] == {'write': 1}
     assert hooks.observe_native(encoded(rows[:-1]))['status'] == 'OBSERVED_INCOMPLETE'
+
+
+def test_stage_with_shasum_and_spaces(tmp_path, monkeypatch):
+    # Simulate a POSIX host without sha256sum, using the actual fallback.
+    tools = tmp_path / 'tools'
+    tools.mkdir()
+    for command in ('mkdir', 'chmod', 'shasum'):
+        binary = shutil.which(command)
+        if binary is None:
+            pytest.skip(f'{command} unavailable for POSIX shasum rehearsal')
+        (tools / command).symlink_to(binary)
+    plugin = tmp_path / 'native hooks'
+    monkeypatch.setattr(hooks, 'PLUGIN', str(plugin))
+    monkeypatch.setenv('PATH', str(tools))
+    subprocess.run(['/bin/sh', '-ec', hooks.stage()], check=True, timeout=10)
+    for name, content in hooks.sources().items():
+        assert (plugin / name).read_text() == content

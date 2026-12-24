@@ -560,7 +560,8 @@ class Backend:
 def synthetic_source(root: Path) -> tuple[Path, ecc._Snapshot]:
     source = root / 'source'
     source.mkdir(mode=0o755)
-    _bounded_git(('init', '-b', 'main'), source)
+    _bounded_git(('init',), source)
+    _bounded_git(('symbolic-ref', 'HEAD', 'refs/heads/main'), source)
     (source / 'result.txt').write_text('Synthetic ECC fixture only.\n')
     _bounded_git(('add', '--', 'result.txt'), source)
     _bounded_git(('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',

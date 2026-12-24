@@ -116,6 +116,9 @@ def test_campaign_stops_after_missing_command_proof(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     from scripts import v2_live_cycle as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
     monkeypatch.delenv('V2_GATEWAY_API_KEY', raising=False)

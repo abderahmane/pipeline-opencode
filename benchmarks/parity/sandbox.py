@@ -154,11 +154,20 @@ def prepare_v1(manifest: dict, corpus: Path, run_id: str, source: Path, output: 
     openssl = shutil.which('openssl', path=os.defpath)
     if openssl is None:
         raise ValueError('openssl required for the local fixture certificate')
-    subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-                    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
-                    '-keyout', str(inputs / 'fixture.key'), '-out', str(inputs / 'fixture.crt')],
-                   env={'PATH': os.defpath, 'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True)
+    # Older LibreSSL lacks req -addext. Supply the same explicit SAN through
+    # an isolated config, without consulting the operator's OpenSSL config.
+    config = inputs / 'fixture-openssl.cnf'
+    with config.open('x', encoding='ascii') as stream:
+        stream.write('[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n'
+                     '[dn]\nCN = 127.0.0.1\n[ext]\nsubjectAltName = IP:127.0.0.1\n')
+    try:
+        subprocess.run([openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                        '-config', str(config), '-keyout', str(inputs / 'fixture.key'),
+                        '-out', str(inputs / 'fixture.crt')],
+                       env={'PATH': os.defpath, 'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True)
+    finally:
+        config.unlink()
     name = 'bench-' + uuid.uuid4().hex
     command = v1_command(image, name, output, repo, repo_type, task['commit'], task_name)
     record = {'schema': 'bench-offline-launch/v1', 'manifest_sha256': manifest['sha256'],

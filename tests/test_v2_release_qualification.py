@@ -13,6 +13,9 @@ RUNTIME = {'summary_sha256': 'd' * 64, 'lock': 'e' * 64}
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, q)
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
     monkeypatch.setattr(q.qualified, 'load', Mock(return_value=Mock(identity=RUNTIME)))
     monkeypatch.setattr(q, 'Docker', Mock())

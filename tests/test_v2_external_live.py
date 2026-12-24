@@ -152,6 +152,9 @@ def test_state_archive(tmp_path, name):
 
 @pytest.mark.parametrize('gateway', ['freellmapi', 'omniroute'])
 def test_private_umask_public_canary_reaches_native_session(tmp_path, monkeypatch, gateway):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, harness)
     # Reproduce the real staging path, with Docker/registry/scanner stubbed.
     # Before the fix pack_tree rejects the 0600 file under controller umask 077.
     import os
@@ -207,6 +210,9 @@ def test_runtime_pull_reason_is_redacted(raw, expected):
 
 
 def test_runtime_reports_failed_pull_role_without_raw_output(route, tmp_path, monkeypatch):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, harness)
     import os
 
     from opencode_pipeline.v2_docker import DockerError
@@ -230,6 +236,9 @@ def test_runtime_reports_failed_pull_role_without_raw_output(route, tmp_path, mo
 
 
 def test_runtime_unknown_exception_is_redacted(route, tmp_path, monkeypatch):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, harness)
     import os
 
     monkeypatch.setattr(harness, 'Docker', Mock(side_effect=ValueError('test-secret')))
@@ -353,6 +362,9 @@ def test_observe_transport_bounded_failure(route):
 
 
 def test_native_failure_report_includes_agent_and_gateway_reason(route, tmp_path, monkeypatch):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, harness)
     import os
 
     from opencode_pipeline.v2_failure_detail import AgentExit

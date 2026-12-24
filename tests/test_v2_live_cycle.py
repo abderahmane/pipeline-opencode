@@ -231,6 +231,9 @@ def configure_env(monkeypatch, tmp_path):
 
 def test_runner_zero_exit_without_proof_stops(tmp_path, monkeypatch):
     from scripts import v2_live_cycle as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     configure_env(monkeypatch, tmp_path)
     child = Mock(return_value=Mock(returncode=0))
@@ -248,6 +251,9 @@ def test_runner_zero_exit_without_proof_stops(tmp_path, monkeypatch):
 
 def test_runner_requires_confirmation_and_rejects_bad_role_map(tmp_path, monkeypatch):
     from scripts import v2_live_cycle as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     configure_env(monkeypatch, tmp_path)
     child = Mock()
@@ -263,6 +269,9 @@ def test_runner_requires_confirmation_and_rejects_bad_role_map(tmp_path, monkeyp
 
 def test_runner_rejects_missing_qualification_before_child(tmp_path, monkeypatch):
     from scripts import v2_live_cycle as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     configure_env(monkeypatch, tmp_path)
     child = Mock()
@@ -312,6 +321,9 @@ def test_two_provider_preflights_before_native_cycle(tmp_path, monkeypatch, fail
 
 def test_native_cycle_never_starts_if_provider_gate_blocks(tmp_path, monkeypatch):
     from scripts import v2_live_cycle as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     configure_env(monkeypatch, tmp_path)
     child = Mock()

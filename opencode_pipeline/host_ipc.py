@@ -1,4 +1,4 @@
-"""Private Linux IPC for TRUSTED Python supervisors, not for agents.
+"""Private Unix IPC for TRUSTED Python supervisors, not for agents.
 
 No listener, pathname, shared database, credentials in environment or worker
 assertion of termination. The inherited endpoint is a capability. A host
@@ -7,6 +7,7 @@ this module does not implement that containment adapter. Candidate only.
 """
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -45,22 +46,65 @@ class HostProof(Protocol):
         ...
 
 
-def channel() -> tuple[socket.socket, socket.socket]:
-    """Create a private capability pair; transfer only to trusted supervisor.
+def channel(transport: str = 'auto') -> tuple[socket.socket, socket.socket]:
+    """Private inherited endpoint: SEQPACKET preferred; framed stream fallback.
 
-    No SO_PEERCRED claim about the child PID: a socketpair is created by the
-    parent. The launcher must prevent access via ptrace/proc and FD passing.
+    No listener or peer identity claim. The launcher still owns isolation,
+    descriptor access and independent cleanup proof. Unsupported capabilities
+    fail closed. Explicit seqpacket never falls back.
     """
-    if not hasattr(socket, 'SOCK_SEQPACKET'):
-        raise SlotError('transport Linux SEQPACKET requis')
-    return socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    if transport not in ('auto', 'seqpacket', 'stream'):
+        raise SlotError('transport IPC invalide')
+    if not hasattr(socket.socket, 'recvmsg') or not hasattr(socket, 'AF_UNIX'):
+        raise SlotError('transport IPC Unix avec recvmsg requis')
+    seqpacket = getattr(socket, 'SOCK_SEQPACKET', None)
+    if transport != 'stream' and seqpacket is not None:
+        try:
+            return socket.socketpair(socket.AF_UNIX, seqpacket)
+        except OSError as exc:
+            if transport != 'auto' or exc.errno not in (
+                    errno.EPROTONOSUPPORT, errno.ESOCKTNOSUPPORT, errno.EOPNOTSUPP,
+                    errno.EAFNOSUPPORT, errno.EPROTOTYPE):
+                raise
+    if transport == 'seqpacket':
+        raise SlotError('transport SEQPACKET indisponible')
+    return socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
 
 
 def _check_socket(sock: socket.socket) -> None:
-    if (sock.family != socket.AF_UNIX
-            or sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_SEQPACKET):
+    if (sock.family != socket.AF_UNIX or not hasattr(sock, 'recvmsg')
+            or sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) not in
+            (socket.SOCK_STREAM, getattr(socket, 'SOCK_SEQPACKET', -1))):
         raise SlotError('canal privé invalide')
     os.set_inheritable(sock.fileno(), False)
+
+
+def _stream(sock: socket.socket) -> bool:
+    return sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
+
+
+def _read_chunk(sock: socket.socket, size: int) -> bytes:
+    # No ancillary descriptors accepted, including truncated SCM_RIGHTS.
+    raw, ancillary, flags, _ = sock.recvmsg(size, 0)
+    if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or ancillary:
+        raise SlotError('paquet IPC tronqué ou auxiliaire')
+    return raw
+
+
+def _read_exact(sock: socket.socket, size: int, deadline: float, *, allow_eof: bool = False) -> bytes:
+    result = bytearray()
+    while len(result) < size:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SlotError('échéance IPC atteinte')
+        sock.settimeout(remaining)
+        chunk = _read_chunk(sock, size - len(result))
+        if not chunk:
+            if allow_eof and not result:
+                return b''
+            raise SlotError('trame IPC incomplète')
+        result.extend(chunk)
+    return bytes(result)
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -73,11 +117,23 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _recv(sock: socket.socket) -> dict[str, object] | None:
-    raw, ancillary, flags, _ = sock.recvmsg(_MAX_PACKET, 0)
-    if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or ancillary:
-        raise SlotError('paquet IPC tronqué ou auxiliaire')
-    if not raw:
-        return None
+    if _stream(sock):
+        timeout = sock.gettimeout()
+        deadline = time.monotonic() + (timeout if timeout is not None else _RPC_TIMEOUT)
+        try:
+            header = _read_exact(sock, 4, deadline, allow_eof=True)
+            if not header:
+                return None
+            size = int.from_bytes(header, 'big')
+            if not 0 < size <= _MAX_PACKET:
+                raise SlotError('longueur IPC invalide')
+            raw = _read_exact(sock, size, deadline)
+        finally:
+            sock.settimeout(timeout)
+    else:
+        raw = _read_chunk(sock, _MAX_PACKET)
+        if not raw:
+            return None
     try:
         value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
     except (ValueError, RecursionError) as exc:
@@ -89,7 +145,11 @@ def _recv(sock: socket.socket) -> dict[str, object] | None:
 
 def _send(sock: socket.socket, value: dict[str, object]) -> None:
     raw = json.dumps(value, separators=(',', ':'), allow_nan=False).encode('utf-8')
-    if len(raw) > _MAX_PACKET or sock.send(raw) != len(raw):
+    if len(raw) > _MAX_PACKET:
+        raise SlotError('envoi IPC incomplet')
+    if _stream(sock):
+        sock.sendall(len(raw).to_bytes(4, 'big') + raw)
+    elif sock.send(raw) != len(raw):
         raise SlotError('envoi IPC incomplet')
 
 

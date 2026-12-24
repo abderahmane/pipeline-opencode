@@ -115,3 +115,40 @@ Le domaine SMTP n'est pas ouvert : e-mail via `api.resend.com` et Slack via
 `hooks.slack.com` sont autorisés **uniquement pour le conteneur pipeline** dans
 `docker/egress-proxy/allowlist.txt`. Après modification de la liste, redémarrer
 le proxy. Ne jamais fournir ces identifiants au service `agent`.
+
+### IPC local V2 intégré : transport candidat
+
+Le contrôleur hôte de référence accepte `IpcController(..., transport="auto")`
+(valeur par défaut), `"seqpacket"` (pas de repli) ou `"stream"` (trames
+bornées, canal Unix privé hérité). Le mode auto conserve SEQPACKET lorsque
+pris en charge et ne se replie que sur une erreur de capacité du noyau.
+Aucune écoute réseau, aucun changement de preuve de nettoyage et aucun
+remboursement de réservation sur perte de connexion. Les descripteurs
+auxiliaires, trames partielles, tailles invalides et replays restent refusés.
+Ce transport ne qualifie pas un backend de confinement : les contrôles LIVE
+Linux, et le bootstrap de référence Linux avec SO_PEERCRED/MSG_CMSG_CLOEXEC,
+restent stricts. Windows sans recvmsg reste refusé.
+
+### Tests de V2 (V3 intégrée) sur un poste opérateur
+
+Utiliser un environnement virtuel **extérieur au dépôt** : la qualification
+inspecte réellement le contenu de l'arbre et refuse les liens symboliques.
+Ne pas neutraliser ce contrôle et ne pas supprimer les métadonnées de
+sous-modules d'un dépôt actif pour contourner le refus. Utiliser un clone
+propre, sans métadonnées de sous-modules non admises, pour la recette Q0/Q8.
+
+    python3 -m venv "$HOME/.venvs/opencode-v2"
+    source "$HOME/.venvs/opencode-v2/bin/activate"
+    python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+    python -m pip check
+    make test-v2 PYTHON=python PYTEST_ARGS="-q -ra --junitxml=$HOME/qualification-v2.xml"
+
+Les fixtures LIVE simulées ne font aucun appel fournisseur : leur simulation
+du drapeau hôte Linux est limitée au module sous test. Cela ne valide pas
+l'exécution LIVE sur Mac ni Windows. Les tests de refus demeurent actifs.
+Les tests de collisions utilisent les archives même si le système de fichiers
+ne peut pas matérialiser deux noms équivalents. Un test ignoré reste indiqué
+comme tel. Git, Node.js et OpenSSL doivent fonctionner sur l'hôte ; vérifier
+leurs versions avec `git --version`, `node --version` et `openssl version`.
+Le bootstrap du benchmark Linux avec SO_PEERCRED et MSG_CMSG_CLOEXEC n'est
+pas porté par le transport stream.

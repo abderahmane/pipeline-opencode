@@ -420,3 +420,13 @@ def test_installer_mode_invalid(monkeypatch):
     monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'typo')
     with pytest.raises(ValueError, match='PIPELINE_V2_INSTALLER_MODE'):
         install.host(HostDocker())
+
+
+def test_make_configurable_python():
+    result = make('build-v2', 'PYTHON=/fixture/python')
+    assert result.returncode == 0
+    assert '/fixture/python -m scripts.v2_install build' in result.stdout
+    result = make('test-deps', 'PYTHON=/fixture/python')
+    assert result.returncode == 0
+    assert 'sys.prefix != sys.base_prefix' in result.stdout
+    assert '/fixture/python -m pip install --require-hashes' in result.stdout

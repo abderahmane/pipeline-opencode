@@ -34,6 +34,9 @@ def archive(folder, value):
 
 @pytest.fixture
 def harness(tmp_path, monkeypatch, request):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, recover)
     failed_stage, fail_http = getattr(request, 'param', ('author', 429))
     monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
     monkeypatch.delenv('V2_GATEWAY_API_KEY', raising=False)
@@ -176,4 +179,19 @@ def test_hosted_never_enables_local_resume(tmp_path, monkeypatch):
     root = tmp_path / 'recovery'
     with pytest.raises(ValueError, match='resume-trusted-local-host-required'):
         recover.execute(root, recover.qualified.Qualification(tmp_path, 'a' * 64), confirmed=True, restarting=False)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize('platform_name', ['darwin', 'win32'])
+def test_non_linux_resume_still_refuses(tmp_path, monkeypatch, platform_name):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(recover, 'sys', SimpleNamespace(platform=platform_name))
+    docker = Mock()
+    monkeypatch.setattr(recover, 'Docker', docker)
+    root = tmp_path / 'recovery'
+    with pytest.raises(ValueError, match='resume-trusted-local-host-required'):
+        recover.execute(root, recover.qualified.Qualification(tmp_path, 'a' * 64),
+                        confirmed=True, restarting=False)
+    docker.assert_not_called()
     assert not root.exists()

@@ -147,6 +147,9 @@ def test_fail_closed(qualified, mutation, monkeypatch):
 def test_cycle_runtime_uses_qualified_helper_and_never_restores_historical(qualified, tmp_path, monkeypatch):
     from opencode_pipeline.v2_external_gateway import Route
     from scripts import v2_external_live as runner
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, runner)
 
     _, resources, ids, _, seal = qualified
     spec = seal()

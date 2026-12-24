@@ -97,9 +97,12 @@ class IpcBackend(Protocol):
 class IpcController:
     """Candidate handoff, no production launcher or configuration switch."""
 
-    def __init__(self, coordinator: Coordinator, backend: IpcBackend) -> None:
+    def __init__(self, coordinator: Coordinator, backend: IpcBackend, *, transport: str = 'auto') -> None:
+        if transport not in ('auto', 'seqpacket', 'stream'):
+            raise SlotError('transport IPC invalide')
         self.coordinator = coordinator
         self.backend = backend
+        self.transport = transport
 
     def session(self, host: socket.socket, lease: Lease, handle: IpcWorkerHandle,
                 deadline: float) -> HostSession:
@@ -118,7 +121,7 @@ class IpcController:
         started = False
         qualified = False
         try:
-            host, endpoint = channel()
+            host, endpoint = channel(self.transport)
             with host, endpoint:
                 session = self.session(host, lease, handle, deadline)
                 started = True  # BEFORE possible partial launch

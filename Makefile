@@ -354,7 +354,7 @@ endif
 endif
 .PHONY: build agent-up run-agent check-agent smoke-v2 v2-status cgroup-check
 build:
-	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
+	$(PYTHON) -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
 
 # No daemon to start on the host: the V2 native runner creates its own
 # disposable hardened container when an authorized task is launched.
@@ -371,17 +371,17 @@ ifneq ($(strip $(V2_CONFIG)),)
 	$(MAKE) pipeline V2_CONFIG="$(V2_CONFIG)" V2_AUTHORIZE="$(V2_AUTHORIZE)"
 else
 	@echo 'Essai natif hors ligne uniquement. Pour une tâche : V2_CONFIG=profil.json V2_AUTHORIZE=1.'
-	python3 -m scripts.v2_install smoke
+	$(PYTHON) -m scripts.v2_install smoke
 endif
 
 check-agent: agent-up
 smoke-v2:
-	python3 -m scripts.v2_install smoke
+	$(PYTHON) -m scripts.v2_install smoke
 v2-status:
-	python3 -m scripts.v2_install check
+	$(PYTHON) -m scripts.v2_install check
 
 cgroup-check:
-	python3 -m scripts.v2_install cgroup-check
+	$(PYTHON) -m scripts.v2_install cgroup-check
 
 # Preserve the historical CI/dev recipes without accidentally changing the
 # Compose image underneath them. Explicit RUNTIME=v1 is recommended.
@@ -408,23 +408,23 @@ build-v1 agent-up-v1 run-agent-v1 check-agent-v1:
 .PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup
 pipeline:
 ifneq ($(strip $(V2_CONFIG)),)
-	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
+	$(PYTHON) -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
 else
-	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
+	$(PYTHON) -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
 endif
 
 pipeline-setup:
-	python3 -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
+	$(PYTHON) -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
 
 pipeline-check:
-	python3 -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
+	$(PYTHON) -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
 
 pipeline-monitor:
-	python3 -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
+	$(PYTHON) -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
 
 
 ecc-local-check:
-	python3 -m scripts.v2_ecc_local_check
+	$(PYTHON) -m scripts.v2_ecc_local_check
 
 # Integrated V2 (including V3): collect the entire regression suite.
 PYTHON ?= python3
@@ -434,3 +434,10 @@ test-v1:
 	$(MAKE) RUNTIME=v1 test
 test-v2 test-all:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) tests scripts/ecc_v2_port
+
+# Explicit operator action, never write to system-managed Python.
+.PHONY: test-deps
+test-deps:
+	$(PYTHON) -c "import sys; sys.exit(0 if sys.prefix != sys.base_prefix else 'Environment virtuel requis')"
+	$(PYTHON) -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+	$(PYTHON) -m pip check

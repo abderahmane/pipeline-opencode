@@ -10,6 +10,9 @@ from scripts import v2_r13_private_issue as cli
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
+    from tests.portable_host import simulate_linux
+
+    simulate_linux(monkeypatch, cli)
     tmp_path.chmod(0o700)
     state = tmp_path / 'state'
     state.mkdir(mode=0o700)

@@ -48,13 +48,18 @@ def configure(cfg: str, *, native: bool = False) -> str:
 
 
 def stage() -> str:
-    commands = ['umask 077', 'mkdir ' + PLUGIN]
+    commands = ['umask 077', 'mkdir ' + shlex.quote(PLUGIN),
+                'if command -v sha256sum >/dev/null 2>&1; then '
+                'verify_sha256() { sha256sum -c -; }; '
+                'elif command -v shasum >/dev/null 2>&1; then '
+                'verify_sha256() { shasum -a 256 -c -; }; '
+                'else exit 1; fi']
     for name, text in sources().items():
-        dest = PLUGIN + '/' + name
+        dest = shlex.quote(PLUGIN + '/' + name)
         commands.append('printf %s ' + shlex.quote(text) + ' > ' + dest)
         digest = hashlib.sha256(text.encode()).hexdigest()
-        commands.append('printf "%s  %s\\n" ' + digest + ' ' + dest + ' | sha256sum -c - >/dev/null')
-    commands.append('chmod 0500 ' + PLUGIN + '; chmod 0400 ' + PLUGIN + '/*')
+        commands.append('printf "%s  %s\\n" ' + digest + ' ' + dest + ' | verify_sha256 >/dev/null')
+    commands.append('chmod 0500 ' + shlex.quote(PLUGIN) + '; chmod 0400 ' + shlex.quote(PLUGIN) + '/*')
     return '\n'.join(commands) + '\n'
 
 
