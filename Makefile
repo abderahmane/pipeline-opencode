@@ -425,3 +425,12 @@ pipeline-monitor:
 
 ecc-local-check:
 	python3 -m scripts.v2_ecc_local_check
+
+# Integrated V2 (including V3): collect the entire regression suite.
+PYTHON ?= python3
+PYTEST_ARGS ?= -q
+.PHONY: test-v1 test-v2 test-all
+test-v1:
+	$(MAKE) RUNTIME=v1 test
+test-v2 test-all:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) tests scripts/ecc_v2_port

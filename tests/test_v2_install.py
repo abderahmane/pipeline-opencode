@@ -337,6 +337,7 @@ def test_host_cgroup_switch(monkeypatch, host_platform, required, allowed):
     ('linux', 'x86_64', None),
 ])
 def test_mac_switch_never_bypasses_daemon_cgroup(monkeypatch, os_type, architecture, cgroup):
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'strict')
     monkeypatch.setattr(install.sys, 'platform', 'darwin')
     monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
     monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')

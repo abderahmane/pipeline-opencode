@@ -8,7 +8,6 @@ local campaign quota authorizes sends. This is not a global quota service.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -31,7 +30,6 @@ from opencode_pipeline.v2_external_gateway import (
     Reservation,
     Route,
     Transport,
-    native_call_limit,
 )
 from opencode_pipeline.v2_recovery import durable
 from scripts import v2_install as install
@@ -379,16 +377,13 @@ class CampaignQuota(ProbeQuota):
                 role: str | None = None) -> Reservation:
         if not native or route.provider != 'groq' or route.gateway != 'freellmapi':
             raise ValueError('github-live-route')
-        # Every hosted writer uses this same advisory lock, across processes.
-        # SQLite still performs its own original BEGIN IMMEDIATE reservation.
-        # The runner's private HOME is never shared with another campaign.
-        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            if self.summary(route)['attempts'] >= self.budget:
-                raise ValueError('gateway-local-quota-exhausted')
-            slot = super().reserve(route, native=True, run_id=run_id, role=role)
-            return Reservation(slot.attempt, self.budget - native_call_limit(route) + slot.remaining)
+        return super().reserve(route, native=True, run_id=run_id, role=role)
+
+    def _reservation_ceiling(self, route: Route, native: bool) -> int:
+        # Count and insert under the same SQLite BEGIN IMMEDIATE transaction.
+        # Never flock the database itself (Darwin SQLite locking conflicts).
+        return min(self.budget, super()._reservation_ceiling(route, native))
+
 
 
 def campaign_budget() -> int:

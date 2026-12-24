@@ -179,12 +179,15 @@ class ProbeQuota:
         if row != (*self._binding(route, role, day), 'OPEN'):
             raise ValueError('gateway-run-binding')
 
+    def _reservation_ceiling(self, route: Route, native: bool) -> int:
+        return native_call_limit(route) if native else DAILY_CALLS
+
     def reserve(self, route: Route, *, native: bool = False, run_id: str | None = None,
                 role: str | None = None) -> Reservation:
         if (run_id is None) != (role is None) or (run_id is not None and not native):
             raise ValueError('gateway-run-binding')
         day, attempt = self.day(), uuid.uuid4().hex
-        ceiling = native_call_limit(route) if native else DAILY_CALLS
+        ceiling = self._reservation_ceiling(route, native)
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if run_id is not None and role is not None:
