@@ -300,3 +300,76 @@ def test_historical_restore_never_admits_current_policy(monkeypatch, tmp_path):
     assert report['historical_lock_matches_current_policy'] is False
     assert report['pipeline_resources_present'] is False
     assert report['production_ready'] is False
+
+
+class HostDocker:
+    def __init__(self, os_type='linux', architecture='x86_64', cgroup=2):
+        self.info = {'OSType': os_type, 'Architecture': architecture, 'CgroupVersion': cgroup}
+
+    def command(self, *args, **kwargs):
+        assert args == ('info', '--format', '{{json .}}')
+        return json.dumps(self.info).encode()
+
+
+@pytest.mark.parametrize('host_platform,required,allowed', [
+    ('linux', None, True), ('linux', 'false', True),
+    ('darwin', None, False), ('darwin', '', False), ('darwin', 'true', False),
+    ('darwin', 'false', True), ('win32', 'false', False),
+])
+def test_host_cgroup_switch(monkeypatch, host_platform, required, allowed):
+    monkeypatch.setattr(install.sys, 'platform', host_platform)
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.delenv('PIPELINE_CGROUP_REQUIRED', raising=False)
+    if required is not None:
+        monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', required)
+    if not allowed:
+        with pytest.raises(ValueError, match='linux-amd64-python311-required'):
+            install.host(HostDocker())
+    else:
+        row = install.host(HostDocker())
+        assert row['docker_cgroup_version'] == 2
+        assert row['native_linux_host'] is (host_platform == 'linux')
+        assert row['host_cgroup_proven'] is False
+
+
+@pytest.mark.parametrize('os_type,architecture,cgroup', [
+    ('windows', 'x86_64', 2), ('linux', 'aarch64', 2), ('linux', 'x86_64', 1),
+    ('linux', 'x86_64', None),
+])
+def test_mac_switch_never_bypasses_daemon_cgroup(monkeypatch, os_type, architecture, cgroup):
+    monkeypatch.setattr(install.sys, 'platform', 'darwin')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    with pytest.raises(ValueError, match='local-linux-amd64-cgroup-v2'):
+        install.host(HostDocker(os_type, architecture, cgroup))
+
+
+def test_cgroup_invalid_bool_fails(monkeypatch):
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'typo')
+    with pytest.raises(ValueError, match='PIPELINE_CGROUP_REQUIRED'):
+        install.host(HostDocker())
+
+
+def test_make_cgroup_check_and_legacy_setup():
+    assert 'scripts.v2_install cgroup-check' in make('cgroup-check', 'PIPELINE_CGROUP_REQUIRED=false').stdout
+    assert 'sudo mkdir' in make('cgroup-setup', 'RUNTIME=v1').stdout
+
+
+def test_mac_installer_check_never_claims_admission(monkeypatch, capsys):
+    monkeypatch.setattr(install.sys, 'platform', 'darwin')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    monkeypatch.setattr(install, 'Docker', HostDocker)
+    monkeypatch.setattr(install, 'image_id', lambda *args: install.LINUX_IMAGE)
+    monkeypatch.setattr(install, 'verify_installed', lambda *args: None)
+    monkeypatch.setattr(install, 'availability', lambda *args: {
+        'pipeline_resources_present': True, 'historical_lock_matches_current_policy': True,
+        'production_ready': False,
+    })
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'check'])
+    assert install.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['image_admitted_for_pipeline'] is False
+    assert report['pipeline_resources_present'] is False
+    assert report['host_cgroup_proven'] is False
+    assert report['production_ready'] is False

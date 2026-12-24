@@ -352,7 +352,7 @@ ifneq ($(V1_ONLY_OPTIONS),)
 $(error Options V1 incompatibles avec V2 : $(V1_ONLY_OPTIONS). Utiliser RUNTIME=v1 ou une cible *-v1)
 endif
 endif
-.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status
+.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status cgroup-check
 build:
 	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
 
@@ -379,6 +379,9 @@ smoke-v2:
 	python3 -m scripts.v2_install smoke
 v2-status:
 	python3 -m scripts.v2_install check
+
+cgroup-check:
+	python3 -m scripts.v2_install cgroup-check
 
 # Preserve the historical CI/dev recipes without accidentally changing the
 # Compose image underneath them. Explicit RUNTIME=v1 is recommended.
