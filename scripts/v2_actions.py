@@ -410,7 +410,12 @@ def review_options(env: dict, model: str) -> dict:
     tdd_mode = env.get('ECC_TDD_MODE') or 'red-green'
     if tdd_mode not in ('red-green','characterization'):
         raise ValueError('tdd-mode-invalid')
-    return {'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
+    from opencode_pipeline.v2_commit_policy import identity
+
+    git_identity = identity(env.get('GIT_AUTHOR_NAME'), env.get('GIT_AUTHOR_EMAIL'))
+    return {'git_author_name':git_identity[0] if git_identity else None,
+            'git_author_email':git_identity[1] if git_identity else None,
+            'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
             'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
             'extra_commands':extras, 'command_model':env.get('ECC_MODEL_COMMAND') or env.get('ECC_MODEL') or model, 'tdd_refactor':env.get('ECC_TDD_REFACTOR','true')!='false', 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
             'tdd':tdd, 'tdd_mode':tdd_mode,
@@ -420,7 +425,7 @@ def review_options(env: dict, model: str) -> dict:
             'plan_model':env.get('ECC_MODEL_PLAN') or env.get('ECC_MODEL') or model,
             'build_fix':enabled and env.get('ECC_BUILD_FIX_ENABLED','false')=='true',
             'build_model':env.get('ECC_MODEL_BUILD_FIX') or env.get('ECC_MODEL') or env.get('MODEL_FIX') or model,
-            'commit_message':enabled and env.get('ECC_COMMIT_MESSAGE_ENABLED','false')=='true',
+            'commit_message':enabled and flag(env.get('ECC_COMMIT_MESSAGE_ENABLED') or 'false'),
             'commit_model':env.get('ECC_MODEL_COMMIT_MESSAGE') or env.get('ECC_MODEL') or model,
             'acceptance':env.get('ACCEPTANCE_ENABLED','true')!='false',
             'acceptance_model':env.get('ACCEPTANCE_MODEL') or model,
@@ -479,9 +484,9 @@ def final_gate_statuses(rows: list[dict]) -> dict:
     result={}
     for entry in rows:
         kind=entry.get('kind')
-        if kind not in ('review','security','shield','acceptance_controller','scope_review'):
+        if kind not in ('review','security','shield','acceptance_controller','scope_review','commit_message_validation'):
             continue
-        if kind=='acceptance_controller':
+        if kind in ('acceptance_controller','commit_message_validation'):
             ok=entry.get('status')=='PASS'
         else:
             ok=entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS'
@@ -528,7 +533,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -731,6 +736,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if strict_dry and not recovering:
             model = env.get('MODEL_DEV') or 'opencode/big-pickle'
             review = review_options(env, model)
+            from scripts.v3_v2_live_policy import preflight
+            policy = preflight(env.get('V3_V2_CENTRAL_CONFIG_JSON',''), model, review)
+            if policy is not None:
+                report['v3_model_policy'] = policy
             from opencode_pipeline.v2_external_gateway import external_model
             from opencode_pipeline.v2_native_provider import ROUTES
             strict_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str) and v),
@@ -742,10 +751,20 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['live_config_preflight'] = 'LOCAL_CHECKS_PASS'
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
+    report['image_scan_policy'] = {
+        'require_images': flag(env.get('V2_REQUIRE_QUALIFIED_IMAGES','false')),
+        'npm_metadata_quarantine': flag(env.get('V2_NPM_METADATA_QUARANTINE','true')),
+        'public_fingerprint_review': flag(env.get('V2_PUBLIC_FINGERPRINT_REVIEW','true')),
+    }
     # From here on, explicit live dispatch. The trusted runner can prepare the
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
     review = review_options(env, model)
+    from scripts.v3_v2_live_policy import preflight
+    policy = preflight(env.get('V3_V2_CENTRAL_CONFIG_JSON',''), model, review)
+    if policy is not None:
+        report['v3_model_policy'] = policy
+        review['v3_model_pin'] = policy['active_model']
     from opencode_pipeline.v2_external_gateway import external_model
     from opencode_pipeline.v2_native_provider import ROUTES
     chosen_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str)),
@@ -776,6 +795,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
     resources = RESOURCES
     unqualified = automatic and not qualification_only
+    if not qualification_only and not recovering:
+        if policy is not None:
+            require(unqualified and model.partition('/')[0] in ROUTES, 'v3-v2-model-policy-native-only')
+        if review['commit_message'] or review['git_author_name']:
+            require(unqualified, 'v2-commit-policy-native-only')
     if review['agent_models'] and not (qualification_only or recovering):
         require(unqualified and model.partition('/')[0] in ROUTES, 'ecc-agent-model-map-native-only')
     if review['tdd_required'] and not (qualification_only or recovering):
@@ -810,6 +834,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             lock, scanner, refs, provider = runtime_resources(resources)
             require(prepared['lock'] == lock['content_key'], 'runtime-manifest-identity-mismatch')
             report['qualification'] = {'status': 'IMAGES_ONLY' if scan_runtime else 'NOT_PERFORMED', 'lock': lock['content_key']}
+            if scan_runtime and type(prepared.get('metadata_quarantined')) is int:
+                report['qualification']['metadata_quarantined'] = prepared['metadata_quarantined']
             compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
                             'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
             allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
@@ -1034,6 +1060,12 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['prior_suite_required'] = result['prior_suite_required']
         if isinstance(result.get('prior_suite_exits'), list) and all(type(x) is int for x in result['prior_suite_exits']):
             report['prior_suite_exits'] = result['prior_suite_exits']
+        meta = result.get('commit_metadata')
+        if (isinstance(meta,dict) and meta.get('source') in ('ecc','controller','deterministic-disabled')
+                and re.fullmatch(r'[a-f0-9]{64}', str(meta.get('subject_sha256','')))
+                and meta.get('identity') in ('operator','pilot-default')
+                and type(meta.get('generation_required')) is bool):
+            report['commit_metadata'] = {k:meta[k] for k in ('source','subject_sha256','identity','generation_required')}
         for field in ('commit_before', 'commit_after'):
             if re.fullmatch(r'[a-f0-9]{40}', str(result.get(field, ''))):
                 report[field] = result[field]

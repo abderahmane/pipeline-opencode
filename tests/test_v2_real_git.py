@@ -20,6 +20,7 @@ def setup(tmp_path, monkeypatch):
     real.git(source, 'commit', '-m', 'initial')
     oid = real.git(source, 'rev-parse', 'HEAD').decode().strip()
     monkeypatch.setattr(real, 'scan_archive', lambda *a: {'status': 'PASS'})
+    monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_archive', lambda *a: {'status': 'PASS'})
     out = tmp_path / 'run'
     real.prepare(source, oid, out, tmp_path/'scanner', 'a'*64)
     return source, oid, out

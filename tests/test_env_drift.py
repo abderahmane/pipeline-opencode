@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # scan regex), avec leur point de consommation réel.
 _INDIRECT_CONSUMED = {
     "V2_PREFLIGHT_LIVE_CONFIG": "trusted v2_actions dry-run validation settings mapping",
+    "V3_V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v3_v2_live_policy.preflight",
     "V2_REQUIRE_QUALIFIED_IMAGES": "trusted GitHub/local settings mapping in v2_actions",
 
     "AGENT_RUNNER_URL": "agent_runner.URL_ENV (lot 16)",

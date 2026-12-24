@@ -183,6 +183,30 @@ DEFAULTS: dict[str, int | float] = {
     'v3_runner_resume.max_bytes': 4194304,
 }
 
+# Non-overridable outer safety envelope. Operational values remain adjustable
+# inside it; these ceilings are controller invariants, never data from an issue.
+ABSOLUTE_CEILINGS = {
+    "v2_confinement.memory": 8589934592,
+    "v2_confinement.max_memory": 8589934592,
+    "v2_confinement.pids": 512,
+    "v2_confinement.max_pids": 512,
+    "v2_confinement.cpus": 8,
+    "v2_confinement.max_cpus": 8,
+    "v2_confinement.fsize": 134217728,
+    "v2_confinement.max_fsize": 134217728,
+    "v2_confinement.nofile": 8192,
+    "v2_confinement.home_tmp_bytes": 1073741824,
+    "v2_confinement.tmp_bytes": 1073741824,
+    "v2_budget.max_calls": 10000,
+    "v2_budget.max_seconds": 86400,
+    "v2_budget.max_fallback_models": 5,
+    "v2_output_guard.max_archive": 83886080,
+    "v2_output_guard.max_total": 67108864,
+    "v2_output_guard.max_file": 16777216,
+    "v2_output_guard.max_entries": 20000,
+}
+
+
 def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -205,6 +229,8 @@ def parse(raw: str) -> dict[str, int | float]:
         if (type(value) is not type(default) or value <= 0
                 or value > 2**53 - 1 or not math.isfinite(value)):
             raise ValueError("invalid-operational-limit")
+        if key in ABSOLUTE_CEILINGS and value > ABSOLUTE_CEILINGS[key]:
+            raise ValueError("absolute-operational-limit")
     return row
 
 

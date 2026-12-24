@@ -30,7 +30,7 @@ from .v2_worktree_guard import pack_tree
 TITLES = {'review_format_retry':'Relecture ECC — réponse non structurée', 'security_format_retry':'Sécurité ECC — réponse non structurée', 'scope_segment':'Périmètre — segment', 'scope_synthesis':'Périmètre — synthèse', 'scope_format_retry':'Périmètre — réponse non structurée', 'scope_review':'Contrôle différentiel du périmètre fonctionnel', 'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
           'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
-          'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC'}
+          'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC', 'commit_message_validation':'Validation du message de commit'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
@@ -75,10 +75,12 @@ def review_text(raw: bytes) -> str:
     return clean_text('\n'.join(lines)).strip()
 
 
-def review_config(model: str, role: str, system: str, calls: int, seconds: int) -> str:
+def review_config(model: str, role: str, system: str, calls: int, seconds: int, *, subject_only: bool = False) -> str:
     row = json.loads(config(model, (), calls, seconds))
     agent = row['agents'].pop('pipeline-edit')
-    agent['system'] = system + '\n\nReview only. Read, glob and grep are allowed. Do not edit, run commands or delegate. Report findings with file references; never claim to have run tests.'
+    agent['system'] = system + '\n\nRead, glob and grep are allowed. Do not edit, run commands or delegate. '
+    agent['system'] += ('Return only the requested commit subject; never report a review or claim to have run tests.'
+                        if subject_only else 'Review only. Report findings with file references; never claim to have run tests.')
     agent['description'] = 'ECC 2.2.3 ' + role + ' (read-only)'
     row['agents'][role] = agent
     row['default_agent'] = role
@@ -107,12 +109,13 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
     # A task-specific machine protocol must also be present at the trusted
     # system/command layer, not only at the end of a long user prompt.
     stage_protocol = {
+        'commit_message': 'Return exactly one plain Conventional Commits subject of at most 72 characters. No review, markdown, Git commands, explanation or body. The controller alone commits.',
         'scope_segment': 'This is a functional differential packet review, not a generic code review. The controller requires exactly one final SCOPE_RESULT: JSON object with the exact evidence SHA256 and per-path source quotes and proof. Never replace it with a generic APPROVE or VERDICT. Preserve FAIL or UNVERIFIABLE when warranted.',
         'scope_synthesis': 'This is the global functional scope synthesis. Follow the exact SCOPE_RESULT JSON protocol and packet identity supplied by the controller. Never substitute a general code-review verdict. Preserve FAIL or UNVERIFIABLE when warranted.',
         'acceptance': 'Evaluate only the supplied criterion IDs. Finish with exactly one VERDICT_CRITERES: JSON object containing all and only those IDs with statut and preuve. Never substitute a general code review verdict.',
         'acceptance_baseline': 'Evaluate only the supplied criterion IDs on the original baseline. Finish with exactly one VERDICT_CRITERES: JSON object containing all and only those IDs with statut and preuve.',
     }.get(kind, '')
-    cfg = review_config(model, role, recipe['agent_guidance']+'\n\n'+stage_protocol, calls, seconds)
+    cfg = review_config(model, role, recipe['agent_guidance']+'\n\n'+stage_protocol, calls, seconds, subject_only=kind=='commit_message')
     command = recipe.get('command')
     if command:
         from .v2_ecc_commands import register

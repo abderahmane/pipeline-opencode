@@ -76,5 +76,5 @@ def test_budget_validation_before_live(env):
 
 def test_inconsistent_resource_config(monkeypatch):
     monkeypatch.setenv('OPENCODE_LIMITS_JSON', '{"v2_confinement.memory": 17179869184}')
-    with pytest.raises(ValueError, match='inconsistent-container-limits'):
+    with pytest.raises(ValueError, match='absolute-operational-limit'):
         validate()

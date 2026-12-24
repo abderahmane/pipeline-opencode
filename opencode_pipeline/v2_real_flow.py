@@ -48,6 +48,9 @@ class _QualifyOptions(_ScopeOptions, total=False):
     tests_only: bool
     after_tests: Callable[[Path, bytes, dict[str, Any]], dict[str, Any]]
     review_corrections: int
+    commit_message_required: bool
+    commit_title: str
+    git_identity: tuple[str, str] | None
 
 
 def private_key(path: Path) -> str:
@@ -120,6 +123,20 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     native_transport = native_selected(direct, runtime_unqualified=runtime_unqualified)
     full_model = model
     opt = phase_options or {}
+    from .v2_commit_policy import identity
+
+    commit_identity = identity(opt.get('git_author_name'), opt.get('git_author_email'))
+    commit_required = bool(opt.get('commit_message'))
+    commit_title = (issue or {}).get('title', '')
+    if not isinstance(commit_title, str):
+        commit_title = ''
+    if opt.get('v3_model_pin') is not None:
+        from scripts.v3_v2_live_policy import verify_roles
+        if not native_transport or not ecc_source or not issue:
+            raise ValueError('v3-v2-model-policy-native-only')
+        verify_roles(full_model,opt,opt['v3_model_pin'])
+    if commit_required and not (native_transport and ecc_source and issue):
+        raise ValueError('ecc-commit-message-native-review-required')
     if opt.get('scope_review') and not (native_transport and ecc_source and issue):
         raise ValueError('semantic-scope-native-review-required')
     if opt.get('agent_models') and not native_transport:
@@ -225,6 +242,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         if native_transport and command_recipe:
             from .v2_ecc_commands import model_for
             chosen = model_for(opt, command_recipe, chosen or full_model)
+        if opt.get('v3_model_pin') is not None and (chosen or full_model) != opt['v3_model_pin']:
+            raise ValueError('v3-v2-model-policy-mismatch')
         selected_direct, selected_key, identifier = direct,key,model_id(chosen) if chosen and not native_transport else model
         if native_transport and chosen:
             if direct is None:
@@ -282,7 +301,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
             snapshot = out/'resumed-input.tar'
             durable(snapshot,raw)
             services = Services(out,admission_lock['images'],seccomp,scanner,scanner_sha,direct,egress,key,ecc_source,
-                opt | {'review_fixes':0,'acceptance_fixes':0,'acceptance_strict':True,'commit_message':False},progress,issue,full_model)
+                opt | {'review_fixes':0,'acceptance_fixes':0,'acceptance_strict':True,'commit_message':commit_required},progress,issue,full_model)
             services.task = task
             resume_services = services
             def resume_after_tests(repo: Path, archive: bytes, current: dict[str, Any]) -> dict[str, Any]:
@@ -304,6 +323,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
             report.update(qualify(out,snapshot,allowed,lock,seccomp,scanner,scanner_sha,timeout=test_timeout,
                 progress=progress,test_profile=test_profile,new_files=new_files,max_corrections=0,
                 native_dynamic=True,runtime_unqualified=True,frozen_tests=frozen,after_tests=resume_after_tests,
+                commit_message_required=commit_required, commit_title=commit_title, git_identity=commit_identity,
                 **resume_scope))
             report['test_reports']=tdd_rows+report.get('test_reports',[])
             if report['status']=='PASS':
@@ -447,6 +467,9 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         if services:
             phase_kw['after_tests'] = after_tests
             phase_kw['review_corrections'] = services.remaining_review+services.remaining_acceptance+int(bool(frozen_tests and not characterization and opt.get('tdd_refactor',True)))
+        phase_kw['commit_message_required'] = commit_required
+        phase_kw['commit_title'] = commit_title
+        phase_kw['git_identity'] = commit_identity
         report.update(qualify(out, first, allowed, lock, seccomp, scanner, scanner_sha,
                               timeout=test_timeout, fix=correction if max_corrections and not characterization else None, progress=progress,
                               test_profile=test_profile, new_files=new_files, max_corrections=max_corrections,

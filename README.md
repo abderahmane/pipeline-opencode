@@ -71,6 +71,8 @@ make agent-up-v1 OMNIROUTE=1
 
 Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DESIGN_REVIEW_MODEL*` sont décrites dans [`.env.example`](.env.example). Les modèles `opencode/*` et ceux d’OmniRoute correspondent à des fournisseurs distincts : utiliser des identifiants effectivement accessibles dans le conteneur, avec les autorisations adaptées.
 
+Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualification images et modèle central V3) sont détaillés dans [C16 — corrections et limites](V3_29_C16_CONSOLIDATION.md).
+
 ## Candidat V3 — extensions facultatives V3.8 à V3.29 C5
 
 Le socle V3.0–V3.7 reste distinct de V1/V2. Les extensions sont disponibles dans les modules Python V3 du répertoire `scripts/` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.

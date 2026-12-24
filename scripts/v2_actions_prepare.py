@@ -522,6 +522,7 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     stage('qualify-derived-images')
     rows = {}
     failures = []
+    metadata_quarantined = 0
     # Finish test rebuilding before sealing any other newly derived role.
     for role in ('test', *(r for r in ROLES if r != 'test')):
         if images[role] == old['images'][role]['image_id']:
@@ -561,6 +562,7 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
                     record_build()
                     # One rebuild only. Every remaining finding still fails closed.
                     rows[role] = qualify_image(docker, images[role], role, reports[role], out, scanner, old, buildfile)
+                    metadata_quarantined = len(plan)
             except (ValueError, DockerError) as exc:
                 failures.append(role)
                 print(json.dumps({'v2_qualification_failed_role': role, 'reason': str(exc) if re.fullmatch(r'[a-z][a-z0-9:-]{2,100}', str(exc)) else type(exc).__name__}), flush=True)
@@ -585,7 +587,7 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
         write_json(out / 'provider.json', config)
         write_json(out / 'registry.json', {r: images[r] for r in (*ROLES, 'proxy')})
         stage('runtime-images-qualified')
-        return {'lock': lock['content_key'], 'qualification': 'IMAGES_ONLY'}
+        return {'lock': lock['content_key'], 'qualification': 'IMAGES_ONLY', 'metadata_quarantined': metadata_quarantined}
     lock = {k: v for k, v in old.items() if k != 'content_key'}
     lock.update(policy_key=policy_key(), images=rows, build_sha256=sha(buildfile))
     lock['content_key'] = digest(lock)

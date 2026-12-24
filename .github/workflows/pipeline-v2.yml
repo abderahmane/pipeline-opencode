@@ -117,6 +117,7 @@ jobs:
           V2_PREFLIGHT_LIVE_CONFIG: ${{ vars.V2_PREFLIGHT_LIVE_CONFIG || 'false' }}
           V2_REQUIRE_QUALIFIED_IMAGES: ${{ vars.V2_REQUIRE_QUALIFIED_IMAGES || 'false' }}
           V2_NPM_METADATA_QUARANTINE: ${{ vars.V2_NPM_METADATA_QUARANTINE || 'true' }}
+          V3_V2_CENTRAL_CONFIG_JSON: ${{ vars.V3_V2_CENTRAL_CONFIG_JSON }}
           V2_PUBLIC_FINGERPRINT_REVIEW: ${{ vars.V2_PUBLIC_FINGERPRINT_REVIEW || 'true' }}
           V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
@@ -140,6 +141,8 @@ jobs:
           GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT }}
           GITLAB_REPOS: ${{ vars.GITLAB_REPOS }}
           REPOS: ${{ vars.REPOS }}
+          GIT_AUTHOR_NAME: ${{ vars.GIT_AUTHOR_NAME }}
+          GIT_AUTHOR_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL }}
           GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
           STATUS_LABEL_TODO: ${{ vars.STATUS_LABEL_TODO }}

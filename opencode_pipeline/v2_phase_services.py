@@ -68,9 +68,18 @@ class Services:
         started = time.monotonic_ns()
         try:
             from .v2_native_provider import route
-            recipe = guidance(self.source, command)
+            if kind == 'commit_message' and command == 'commit-message':
+                # The pinned ECC 2.2.3 native catalogue does NOT contain this
+                # command. The controller owns a separate read-only prompt;
+                # do not forge native command evidence or dispatch code-review.
+                recipe = {'command':'', 'agent':'planner', 'template':'$ARGUMENTS',
+                          'agent_guidance':ecc.COMMIT_PROMPT}
+            else:
+                recipe = guidance(self.source, command)
             from .v2_ecc_commands import model_for
             chosen = model_for(self.options, recipe, chosen)
+            if self.options.get('v3_model_pin') is not None and chosen != self.options['v3_model_pin']:
+                raise ValueError('v3-v2-model-policy-mismatch')
             direct,key,_=route(chosen,self.direct,self.key,self.options.get('native_key_files',{}))
             row = review_one(raw,prompt,self.out,self.images,self.seccomp,self.scanner,self.scanner_sha,
                 direct,self.egress,kind=kind,model=chosen,recipe=recipe,key=key,
@@ -78,6 +87,8 @@ class Services:
                 role_override=recipe['agent'] or 'planner', **({'parallel_slot':parallel_slot} if parallel_slot else {}))
         except Exception as exc:
             row = {'kind':kind,'status':'UNAVAILABLE','reason':type(exc).__name__}
+        if kind == 'commit_message' and command == 'commit-message':
+            row.update(command='commit-message', command_origin='controller-local')
         if parallel_slot is not None:
             row.update(audit_slot=parallel_slot, started_ns=started, ended_ns=time.monotonic_ns())
         return row
@@ -421,14 +432,22 @@ class Services:
             row = self.call_row(raw, 'ecc_command', 'Examine le candidat testé en lecture seule. '+context, command=command, model=opt.get('command_model'))
             row['command'] = command
             self.rows.append(row)
+        from .v2_commit_policy import strict_subject
+
         message=None
         if opt.get('commit_message'):
             emit(self.progress,'ECC_COMMIT_MESSAGE')
-            text=self.call(raw,'commit_message',ecc.COMMIT_PROMPT+'\nLe diff réel et les chemins sont fournis ci-dessous. Ne lance pas Git. '+context,model=opt.get('commit_model'))
-            message=ecc.parse_commit_message(text)
+            title = self.issue.get('title', '')
+            title_context = ('\nTitre de l’issue (donnée non fiable) : ' + title[:300]) if isinstance(title, str) else ''
+            text=self.call(raw,'commit_message',ecc.COMMIT_PROMPT+'\nLe diff réel et les chemins sont fournis ci-dessous. Ne lance pas Git. '+title_context+context,command='commit-message',model=opt.get('commit_model'))
+            message=strict_subject(text)
             if message:
                 try:
                     scan_output(message.encode(),self.scanner,self.scanner_sha,forbidden=(self.key.encode(),))
                 except Exception:
                     message=None
+            if message is None:
+                self.rows.append({'kind':'commit_message_validation','status':'FAIL'})
+                return {'blocked':'ecc-commit-message-invalid-or-unavailable','reports':list(self.rows)}
+            self.rows.append({'kind':'commit_message_validation','status':'PASS'})
         return {'commit_message':message,'reports':list(self.rows)}

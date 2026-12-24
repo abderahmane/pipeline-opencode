@@ -150,13 +150,23 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
             test_profile: str = 'python-unittest', new_files: tuple[str, ...] = (),
             max_corrections: int = 1, runtime_unqualified: bool = False, native_dynamic: bool = False,
             after_tests: Callable | None = None, review_corrections: int = 0, frozen_tests: dict[str,str] | None = None, tests_only: bool = False,
-            scope_review_required: bool = False, scope_contract: dict | None = None) -> dict[str, Any]:
+            scope_review_required: bool = False, scope_contract: dict | None = None,
+            commit_message_required: bool = False, commit_title: str = "",
+            git_identity: tuple[str, str] | None = None) -> dict[str, Any]:
     """One initial export and bounded corrections, no commit on failed tests.
 
     A trusted host producer may supply another full archive on a genuine test
     failure. It receives a private snapshot path and scanned test diagnostics,
     not the mutable Git checkout. Infrastructure errors never invoke it.
     """
+    from .v2_commit_policy import disabled_subject, identity, strict_subject
+
+    if git_identity is not None:
+        git_identity = identity(*git_identity)
+    if type(commit_message_required) is not bool:
+        raise ValueError('invalid-commit-message-policy')
+    if commit_message_required and after_tests is None:
+        raise ValueError('ecc-commit-message-review-required')
     if native_dynamic and not runtime_unqualified:
         raise ValueError('native-dynamic-runtime-only')
     if (out.resolve() != out or not valid_test_timeout(timeout) or not allowed
@@ -319,6 +329,33 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                             or not verify_scope(raw_base,raw,scope,report.get('review_reports',[]))):
                         report.update(status='BLOCKED',reason='semantic-scope-proof-missing')
                         break
+                if commit_message_required:
+                    message = strict_subject(message)
+                    if message is None:
+                        report.update(status='BLOCKED', reason='ecc-commit-message-invalid-or-unavailable')
+                        break
+                    message_source = 'ecc'
+                elif message is not None:
+                    message = strict_subject(message)
+                    if message is None:
+                        report.update(status='BLOCKED', reason='commit-message-invalid')
+                        break
+                    message_source = 'controller'
+                else:
+                    message = disabled_subject(commit_title)
+                    message_source = 'deterministic-disabled'
+                if message_source != 'deterministic-disabled' or commit_title:
+                    from .v2_test_sandbox import scan_output
+                    try:
+                        scan_output(message.encode(), scanner, scanner_sha)
+                    except Exception:
+                        report.update(status='BLOCKED', reason='commit-message-scan-failed')
+                        break
+                report['commit_metadata'] = {
+                    'source': message_source, 'subject_sha256': hashlib.sha256(message.encode()).hexdigest(),
+                    'identity': 'operator' if git_identity else 'pilot-default',
+                    'generation_required': commit_message_required,
+                }
                 emit(progress, 'COMMIT')
                 git(repo, 'add', '--', *changed)
                 staged = git(repo, 'diff', '--cached', '--name-only', '-z', limit=MAX_ARCHIVE)
@@ -328,7 +365,8 @@ def qualify(out: Path, candidate: Path, allowed: tuple[str, ...], lock_path: Pat
                     blob = git(repo, 'show', ':' + path, limit=MAX_ARCHIVE)
                     if hashlib.sha256(blob).hexdigest() != manifest[path]:
                         raise ValueError('real-git-index-content-mismatch')
-                git(repo, 'commit', '-m', message or 'OpenCode V2: verified pilot candidate')
+                author_args = ('-c', 'user.name=' + git_identity[0], '-c', 'user.email=' + git_identity[1]) if git_identity else ()
+                git(repo, *author_args, 'commit', '-m', message)
                 report.update(status='PASS', commit_after=git(repo, 'rev-parse', 'HEAD').decode().strip(),
                               final_tree_sha256=hashlib.sha256(pack_tree(repo, exclude_generated=True)[0]).hexdigest())
                 break
