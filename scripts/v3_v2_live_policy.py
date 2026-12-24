@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from scripts import v3_central_config as central
-
 
 def verify_roles(model: str, options: dict[str, Any], active: str) -> None:
     chosen = [model, *(v for k,v in options.items() if k.endswith('_model') and v),
@@ -19,6 +17,11 @@ def verify_roles(model: str, options: dict[str, Any], active: str) -> None:
 def preflight(raw: str, model: str, options: dict[str, Any]) -> dict[str, str] | None:
     if not raw:
         return None
+    # Disabled policy must not load the optional V3 configuration graph.
+    try:
+        import scripts.v3_central_config as central
+    except ModuleNotFoundError:
+        raise ValueError('v3-central-runtime-dependency-unavailable') from None
     try:
         cfg = central.parse(raw.encode())
     except (ValueError, TypeError, UnicodeError):

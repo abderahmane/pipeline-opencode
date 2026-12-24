@@ -151,3 +151,35 @@ def test_pinned_catalogue_uses_local_commit_prompt(tmp_path, monkeypatch):
     monkeypatch.setattr(svc,'review_one',review)
     row=service.call_row(b'raw','commit_message','subject only',command='commit-message')
     assert row['status']=='COMPLETED' and row['command']=='commit-message' and row['command_origin']=='controller-local'
+
+
+def test_disabled_central_policy_does_not_import_v3_graph():
+    import subprocess
+    import sys
+
+    code = """
+import importlib.abc
+import sys
+class MissingCentral(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'scripts.v3_central_config':
+            raise ModuleNotFoundError('fixture central missing', name=fullname)
+sys.meta_path.insert(0, MissingCentral())
+from scripts.v3_v2_live_policy import preflight
+assert preflight('', 'fixture/model', {}) is None
+try:
+    preflight('{}', 'fixture/model', {})
+except ValueError as exc:
+    assert str(exc) == 'v3-central-runtime-dependency-unavailable'
+else:
+    raise AssertionError('enabled policy silently skipped')
+"""
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_runtime_smoke_offline(capsys):
+    from scripts import v2_runtime_smoke
+
+    assert v2_runtime_smoke.main() == 0
+    assert 'V2 RUNTIME SMOKE: PASS' in capsys.readouterr().out

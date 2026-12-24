@@ -34,6 +34,15 @@ jobs:
           git config --global commit.gpgsign false
       - name: Clone exact avec tags historiques
         run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v3-reviewed" "$GITHUB_SHA" --release-tags
+      - name: Vérification du moteur avec le verrou runtime seul
+        working-directory: ${{ runner.temp }}/v3-reviewed
+        run: |
+          set -eu
+          runtime="$RUNNER_TEMP/v3-runtime-smoke"
+          python -m venv "$runtime"
+          "$runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+          "$runtime/bin/python" -m pip check
+          "$runtime/bin/python" -m scripts.v2_runtime_smoke
       - name: Dépendances verrouillées
         working-directory: ${{ runner.temp }}/v3-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"

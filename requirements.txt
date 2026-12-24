@@ -1,3 +1,5 @@
 # Entrées directes ; installer requirements.lock avec --require-hashes.
 requests==2.33.0
 python-dotenv==1.2.2
+# Analyse des dépendances V3 utilisée par la politique centrale du moteur V2.
+packaging==26.3

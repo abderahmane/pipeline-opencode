@@ -100,3 +100,14 @@ def test_no_unchecked_pip_input_into_test_image():
     assert "-r requirements-dev.lock" in text
     assert "COPY requirements*.txt requirements*.lock ./" in text
     assert "FROM ${BASE_IMAGE}" in text  # local image just built, not an external moving tag
+
+
+def test_runtime_packaging_lock_and_smoke_gate():
+    locks = ('requirements.lock', 'requirements-dev.lock', 'requirements-audit.lock')
+    rows = [next(row for row in entries(lock) if row.startswith('packaging==')) for lock in locks]
+    assert len(set(rows)) == 1
+    assert rows[0].split()[0] in entries('requirements.txt')
+    pipeline = (ROOT / '.github/workflows/pipeline-v2.yml').read_text()
+    assert pipeline.index('-r requirements.lock') < pipeline.index('scripts.v2_runtime_smoke') < pipeline.index('python -m scripts.v2_actions\n')
+    qualification = (ROOT / '.github/workflows/qualification-v3.yml').read_text()
+    assert qualification.index('python -m venv "$runtime"') < qualification.index('-r requirements.lock') < qualification.index('scripts.v2_runtime_smoke') < qualification.index('-r requirements-dev.lock')
