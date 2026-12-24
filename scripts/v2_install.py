@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, cast
 
-from opencode_pipeline.env_flags import env_bool
+from opencode_pipeline.env_flags import env_bool, env_choice
 from opencode_pipeline.v2_docker import Docker, DockerError, host_env
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_ecc_setup as setup
@@ -45,21 +45,26 @@ SMOKE_STATUS = 'PASS_R105_PACKAGED_OFFLINE'
 
 def host(docker: Docker) -> dict[str, Any]:
     # V1's flag is retained for the operator interface. In V2 false only
-    # relaxes the installer host requirement on Intel macOS; it never relaxes
-    # the Linux Docker daemon's cgroup v2 requirement or authorizes a task.
+    # relaxes the installer host requirement on Intel macOS. The separate
+    # offline mode never authorizes a task.
     required = env_bool('PIPELINE_CGROUP_REQUIRED', True)
+    mode = env_choice('PIPELINE_V2_INSTALLER_MODE', 'strict', ('strict', 'offline-compatible'))
     native = sys.platform == 'linux'
     mac = sys.platform == 'darwin'
     if (not native and not (mac and not required)) or platform.machine() != 'x86_64' or sys.version_info < (3, 11):
         raise ValueError('linux-amd64-python311-required; Intel macOS offline installer: PIPELINE_CGROUP_REQUIRED=false')
     row = json.loads(docker.command('info', '--format', '{{json .}}', limit=4*1024**2))
+    version = str(row.get('CgroupVersion'))
+    allowed_versions = ('1', '2') if mode == 'offline-compatible' else ('2',)
     if (row.get('OSType') != 'linux' or row.get('Architecture') not in ('x86_64', 'amd64')
-            or str(row.get('CgroupVersion')) != '2'):
+            or version not in allowed_versions):
         raise ValueError('local-linux-amd64-cgroup-v2-docker-required')
     return {'host_platform': sys.platform, 'host_architecture': platform.machine(),
-            'host_cgroup_required': required, 'docker_cgroup_version': 2,
+            'host_cgroup_required': required, 'docker_cgroup_version': int(version),
+            'installer_mode': mode, 'docker_cgroup_v2_available': version == '2',
             'native_linux_host': native, 'host_cgroup_proven': False,
-            'scope': 'native-linux-installer' if native else 'macos-offline-installer-only'}
+            'scope': ('cgroup-v1-offline-installer-only' if version == '1' else
+                      'native-linux-installer' if native else 'macos-offline-installer-only')}
 
 
 def git(*args: str) -> str:
@@ -358,9 +363,10 @@ def main() -> int:
         docker = Docker()
         boundary = host(docker)
         if args.action == 'cgroup-check':
-            print(json.dumps({'status': 'DOCKER_CGROUP_V2_AVAILABLE', 'production_ready': False,
+            print(json.dumps({'status': ('DOCKER_CGROUP_V2_AVAILABLE' if boundary['docker_cgroup_v2_available']
+                                         else 'DOCKER_CGROUP_V1_OFFLINE_ONLY'), 'production_ready': False,
                               'provider_called': False, **boundary}, sort_keys=True))
-            return 0
+            return 0 if boundary['docker_cgroup_v2_available'] else 1
         proof: dict[str, Any] | None
         if args.action == 'build':
             commit = clean_commit()
@@ -378,18 +384,18 @@ def main() -> int:
                 raise ValueError('source-changed-during-build')
             docker.command('tag', image, TAG)
             # If the packaged scanner differs, the existing pin remains required.
-            if boundary['native_linux_host']:
+            if boundary['native_linux_host'] and boundary['docker_cgroup_v2_available']:
                 install_scanner(docker, image)
         else:
             image = image_id(docker, TAG)
             verify_installed(docker, image)
             proof = smoke(docker, image) if args.action == 'smoke' else None
         resources = availability(docker)
-        if not boundary['native_linux_host']:
+        if not boundary['native_linux_host'] or not boundary['docker_cgroup_v2_available']:
             resources['pipeline_resources_present'] = False
         report = {'status': 'IMAGE_AVAILABLE' if args.action == 'check' else 'OFFLINE_IMAGE_READY',
                   'image': image, 'tag': TAG, 'opencode': '2.3.0', 'ecc': '2.2.3',
-                  'image_admitted_for_pipeline': boundary['native_linux_host'] and image == LINUX_IMAGE and resources['historical_lock_matches_current_policy'], 'smoke': proof,
+                  'image_admitted_for_pipeline': boundary['native_linux_host'] and boundary['docker_cgroup_v2_available'] and image == LINUX_IMAGE and resources['historical_lock_matches_current_policy'], 'smoke': proof,
                   'provider_called': False} | resources | boundary
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0

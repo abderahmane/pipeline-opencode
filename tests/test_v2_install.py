@@ -373,3 +373,49 @@ def test_mac_installer_check_never_claims_admission(monkeypatch, capsys):
     assert report['pipeline_resources_present'] is False
     assert report['host_cgroup_proven'] is False
     assert report['production_ready'] is False
+
+
+@pytest.mark.parametrize('platform_name', ['linux', 'darwin'])
+@pytest.mark.parametrize('mode,allowed', [('strict', False), ('offline-compatible', True)])
+def test_cgroup_v1_offline_opt_in(monkeypatch, platform_name, mode, allowed):
+    monkeypatch.setattr(install.sys, 'platform', platform_name)
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', mode)
+    if not allowed:
+        with pytest.raises(ValueError, match='local-linux-amd64-cgroup-v2'):
+            install.host(HostDocker(cgroup=1))
+        return
+    row = install.host(HostDocker(cgroup=1))
+    assert row['docker_cgroup_version'] == 1
+    assert row['docker_cgroup_v2_available'] is False
+    assert row['host_cgroup_proven'] is False
+    assert row['scope'] == 'cgroup-v1-offline-installer-only'
+
+
+def test_cgroup_v1_never_admitted(monkeypatch, capsys):
+    monkeypatch.setattr(install.sys, 'platform', 'linux')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'offline-compatible')
+    monkeypatch.setattr(install, 'Docker', lambda: HostDocker(cgroup=1))
+    monkeypatch.setattr(install, 'image_id', lambda *args: install.LINUX_IMAGE)
+    monkeypatch.setattr(install, 'verify_installed', lambda *args: None)
+    monkeypatch.setattr(install, 'availability', lambda *args: {
+        'pipeline_resources_present': True, 'historical_lock_matches_current_policy': True,
+        'production_ready': False,
+    })
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'check'])
+    assert install.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['image_admitted_for_pipeline'] is False
+    assert report['pipeline_resources_present'] is False
+    assert report['production_ready'] is False
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'cgroup-check'])
+    assert install.main() == 1
+    assert json.loads(capsys.readouterr().out)['status'] == 'DOCKER_CGROUP_V1_OFFLINE_ONLY'
+
+
+def test_installer_mode_invalid(monkeypatch):
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'typo')
+    with pytest.raises(ValueError, match='PIPELINE_V2_INSTALLER_MODE'):
+        install.host(HostDocker())
