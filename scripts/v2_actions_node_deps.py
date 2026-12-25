@@ -13,6 +13,9 @@ import hashlib
 import json
 import re
 import urllib.request
+import time
+import urllib.error
+import http.client
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -65,8 +68,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         return None
 
-
-def download(url: str, integrity: str, target: Path, remaining: int) -> int:
+def _download_once(url: str, integrity: str, target: Path, remaining: int) -> int:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     h = hashlib.sha512()
     total = 0
@@ -87,6 +89,57 @@ def download(url: str, integrity: str, target: Path, remaining: int) -> int:
         raise
     return total
 
+def download(
+    url: str,
+    integrity: str,
+    target: Path,
+    remaining: int,
+) -> int:
+    attempts = max(
+        1,
+        setting('v2_actions_node_deps.download_attempts', 3),
+    )
+    delay = max(
+        0,
+        setting('v2_actions_node_deps.retry_delay', 5),
+    )
+
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_once(
+                url, integrity, target, remaining
+            )
+
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            reason = f'HTTP-{exc.code}'
+
+        except urllib.error.URLError as exc:
+            reason = type(exc.reason).__name__
+
+        except (
+            TimeoutError,
+            ConnectionError,
+            http.client.IncompleteRead,
+        ) as exc:
+            reason = type(exc).__name__
+
+        print(
+            f'V2 | npm download | '
+            f'attempt={attempt}/{attempts} | '
+            f'reason={reason}',
+            flush=True,
+        )
+
+        if attempt == attempts:
+            raise ValueError(
+                'npm-download-retries-exhausted'
+            )
+
+        time.sleep(delay * attempt)
+
+    raise RuntimeError('npm-download-unreachable')
 
 def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, scanner_sha: str) -> bool:
     if 'package.json' not in files:

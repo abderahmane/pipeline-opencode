@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import time
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -31,6 +32,7 @@ from .v2_review_policy import (
 from .v2_review_reports import review_one, same_files, shield_one
 from .v2_semantic_scope import PRESERVE_BEHAVIOR
 from .v2_test_sandbox import scan_output
+from .v2_failure_detail import failure_detail
 
 PLAN_PROTOCOL = ('The controller already has authorization for autonomous execution within the issue. '
     'Do not ask routine confirmation. Return DECISION_REQUIRED on a separate line only if a real '
@@ -86,7 +88,18 @@ class Services:
                 calls=int(self.options['calls']),seconds=int(self.options['seconds']),forbidden=(self.key.encode(),key.encode()),
                 role_override=recipe['agent'] or 'planner', **({'parallel_slot':parallel_slot} if parallel_slot else {}))
         except Exception as exc:
-            row = {'kind':kind,'status':'UNAVAILABLE','reason':type(exc).__name__}
+            row = {
+                'kind': kind,
+                'status': 'UNAVAILABLE',
+                'reason': type(exc).__name__,
+                'diagnostic': failure_detail(exc),
+            }
+            print(
+                'V2 | Diagnostic agent | '
+                + json.dumps(row, ensure_ascii=False),
+                file=sys.stderr,
+                flush=True,
+            )
         if kind == 'commit_message' and command == 'commit-message':
             row.update(command='commit-message', command_origin='controller-local')
         if parallel_slot is not None:

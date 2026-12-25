@@ -52,15 +52,23 @@ exit "$rc"
 '''
 # A metadata-only native invocation verifies that the trusted plugin is loaded
 # before starting any task. Its request hook refuses inference in preflight.
-NATIVE_WAIT = WAIT.replace('/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"\nrc=$?', r'''PIPELINE_NATIVE_PREFLIGHT=1 /usr/local/bin/opencode api --standalone GET /api/model >/dev/null 2>&1
+NATIVE_WAIT = WAIT.replace(
+    '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"\nrc=$?',
+    r'''PIPELINE_NATIVE_PREFLIGHT=1 /usr/local/bin/opencode api --standalone GET /api/model >/dev/null 2>&1
 rc=$?
-if [ "$rc" = 0 ] && grep -qx '{"event":"setup"}' /tmp/r1221-native-http.jsonl; then
+if [ "$rc" != 0 ]; then
+    printf 'native-guard-setup preflight-exit=%s\n' "$rc" >&2
+    rc=70
+elif [ ! -f /tmp/r1221-native-http.jsonl ]; then
+    printf '%s\n' 'native-guard-setup evidence-missing' >&2
+    rc=70
+elif ! grep -qx '{"event":"setup"}' /tmp/r1221-native-http.jsonl; then
+    printf '%s\n' 'native-guard-setup evidence-invalid' >&2
+    rc=70
+else
     rm -f /tmp/r1221-native-http.jsonl /tmp/r107-ecc-events.jsonl
     (umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")
     rc=$?
-else
-    printf '%s\n' native-guard-setup >&2
-    rc=70
 fi''')
 READ_STORE = r'''set -eu
 mkdir -p /home/agent/data /home/agent/state

@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 from urllib.error import HTTPError, URLError
@@ -63,18 +64,60 @@ class GitLab:
                       data=None if body is None else json.dumps(body).encode(),
                       headers={'PRIVATE-TOKEN': self._token, 'Content-Type': 'application/json'},
                       method=method)
-        try:
-            with self._opener.open(req, timeout=setting("v2_real_publish.http_timeout", 25)) as response:
-                raw = response.read(1024 * 1024 + 1)
-                if len(raw) > 1024 * 1024:
-                    raise ValueError('real-gitlab-response-size')
-                return json.loads(raw)
-        except HTTPError as exc:
-            if missing and exc.code == 404:
-                return None
-            raise ValueError('real-gitlab-http-' + str(exc.code)) from None
-        except (URLError, OSError):
-            raise ValueError('real-gitlab-transport') from None
+
+
+        attempts = (
+            setting('v2_real_publish.http_attempts', 3)
+            if method == 'GET' else 1
+        )
+        delay = setting('v2_real_publish.retry_delay', 5)
+
+        for attempt in range(1, attempts + 1):
+            try:
+                with self._opener.open(
+                    req,
+                    timeout=setting(
+                        'v2_real_publish.http_timeout', 25
+                    ),
+                ) as response:
+                    raw = response.read(1024 * 1024 + 1)
+                    if len(raw) > 1024 * 1024:
+                        raise ValueError(
+                            'real-gitlab-response-size'
+                        )
+                    return json.loads(raw)
+
+            except HTTPError as exc:
+                if missing and exc.code == 404:
+                    return None
+
+                if (
+                    exc.code not in (408, 429, 500, 502, 503, 504)
+                    or attempt == attempts
+                ):
+                    raise ValueError(
+                        'real-gitlab-http-' + str(exc.code)
+                    ) from None
+
+                reason = f'HTTP-{exc.code}'
+
+            except (URLError, OSError) as exc:
+                if attempt == attempts:
+                    raise ValueError(
+                        'real-gitlab-transport'
+                    ) from None
+
+                reason = type(exc).__name__
+
+            print(
+                f'V2 | GitLab retry | '
+                f'attempt={attempt}/{attempts} | '
+                f'reason={reason}',
+                flush=True,
+            )
+            time.sleep(delay * attempt)
+
+        raise RuntimeError('real-gitlab-retry-unreachable')
 
 
 def project_path(project: str) -> str:

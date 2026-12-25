@@ -85,6 +85,8 @@ DEFAULTS: dict[str, int | float] = {
     'v2_actions_prepare.save_timeout': 900,
     'v2_actions_prepare.smoke_timeout': 30,
     'v2_actions_node_deps.download_timeout': 30,
+    'v2_actions_node_deps.download_attempts': 3,
+    'v2_actions_node_deps.retry_delay': 5,
     'v2_actions_node_deps.max_manifest_bytes': 8388608,
     'v2_actions.compose_timeout': 90,
     'v2_actions.pull_timeout': 600,
@@ -181,6 +183,8 @@ DEFAULTS: dict[str, int | float] = {
     'v3_routing.max_quote_age': 300,
     'v3_runner_resume.max_attempts': 256,
     'v3_runner_resume.max_bytes': 4194304,
+    'v2_real_publish.http_attempts': 3,
+    'v2_real_publish.retry_delay': 5,
 }
 
 # Non-overridable outer safety envelope. Operational values remain adjustable
@@ -204,6 +208,8 @@ ABSOLUTE_CEILINGS = {
     "v2_output_guard.max_total": 67108864,
     "v2_output_guard.max_file": 16777216,
     "v2_output_guard.max_entries": 20000,
+    'v2_real_publish.http_attempts': 10,
+    'v2_real_publish.retry_delay': 60,
 }
 
 

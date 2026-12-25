@@ -175,6 +175,9 @@ _AGENT_MARKERS = {
     'permission-denied': ('permission denied', 'eacces', 'eperm'),
     'network-error': ('econnrefused', 'enotfound', 'connection refused', 'fetch failed'),
     'read-only-filesystem': ('read-only file system', 'erofs'),
+    'native-preflight-exit': ('preflight-exit=',),
+    'native-evidence-missing': ('evidence-missing',),
+    'native-evidence-invalid': ('evidence-invalid',),
 }
 _TRANSPORT_REASONS = frozenset("""
     native-price-unverified native-model-mismatch native-budget-exhausted native-request-refused native-guard-setup native-read-outside-work native-unsupported-transport native-protected-path native-tool-protected
