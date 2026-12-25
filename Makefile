@@ -346,10 +346,10 @@ V2_FROM_SOURCE ?=
 V2_ENV_FILE ?= .env
 # Cgroup du démon Docker visé par V2 : 2 (défaut) ou 1 (choix explicite).
 # La valeur passée sur la ligne make ou dans l'environnement prime sur .env.
-# LIVE (DRY_RUN=false) hors Linux x86_64 : contrôleur Linux dans Docker, sans VM
-# supplémentaire. native/vm/auto/docker restent sélectionnables explicitement.
+# Issue (dry-run ou LIVE) hors Linux x86_64 : contrôleur Linux dans Docker, sans
+# Python sur l'hôte ni VM supplémentaire. native/vm/auto/docker restent sélectionnables.
 V2_HOST_PLATFORM ?= $(shell uname -s 2>/dev/null)-$(shell uname -m 2>/dev/null)
-V2_DEFAULT_BACKEND = $(if $(and $(filter false,$(if $(findstring command line,$(origin DRY_RUN)),$(DRY_RUN))),$(filter-out Linux-x86_64,$(V2_HOST_PLATFORM))),docker,native)
+V2_DEFAULT_BACKEND = $(if $(filter-out Linux-x86_64,$(V2_HOST_PLATFORM)),docker,native)
 V2_BACKEND ?= $(V2_DEFAULT_BACKEND)
 # Fail before running any V2 recipe when a historical option would be ignored.
 # Explicit V1 aliases and legacy recipes still forward their options to V1.

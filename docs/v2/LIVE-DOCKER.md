@@ -1,4 +1,17 @@
-# LIVE V2/V3 avec Docker seul (cgroup v2 ou v1)
+# Issues V2/V3 avec Docker seul (cgroup v2 par défaut, v1 au choix)
+
+OpenCode 2 est le moteur par défaut. V1 reste accessible avec `RUNTIME=v1`.
+
+| Hôte | Commande | Prérequis |
+| --- | --- | --- |
+| macOS Intel ou Apple Silicon | `make run-agent ISSUE=…` | Docker, make |
+| Linux ARM | `make run-agent ISSUE=…` | Docker, make |
+| Linux x86_64 | `make run-agent ISSUE=…` | moteur natif (Python 3.11+, `requirements.lock`) ; sinon ajouter `V2_BACKEND=docker` |
+| Windows PowerShell | `scripts/v2_docker_live.ps1` | Docker Desktop, conteneurs Linux |
+| Windows Git Bash | `make run-agent ISSUE=…` | Docker Desktop, make |
+
+`make build`, les essais hors ligne et `V2_CONFIG=…` gardent leurs contraintes
+d'hôte antérieures ; ils ne sont pas nécessaires pour traiter une issue.
 
 ## Commande
 
@@ -9,15 +22,16 @@ make run-agent-v2 ISSUE=159 DRY_RUN=false PUBLISH=true
 make run-agent-v2 ISSUE=159 DRY_RUN=false PUBLISH=true PIPELINE_CGROUP_VERSION=1
 ```
 
-Sur un hôte autre que Linux x86_64, un LIVE passe par défaut par le contrôleur
-Docker. Sur Linux x86_64, le moteur natif reste utilisé (`V2_BACKEND=docker` pour
+Sur un hôte autre que Linux x86_64, une issue (dry-run ou LIVE) passe par défaut
+par le contrôleur Docker. Sur Linux x86_64, le moteur natif reste utilisé (`V2_BACKEND=docker` pour
 forcer le contrôleur). `native`, `vm` et `auto` gardent leur comportement.
 
 Windows sans `make` (les variables d'environnement restent prises en compte) :
 
 ```powershell
+# Si les scripts locaux sont bloqués : Set-ExecutionPolicy -Scope Process RemoteSigned
 $env:PIPELINE_CGROUP_VERSION = '1'   # seulement pour un démon cgroup v1
-powershell -File scripts/v2_docker_live.ps1 -Issue 159 -DryRun false -Publish true
+./scripts/v2_docker_live.ps1 -Issue 159 -DryRun false -Publish true
 ```
 
 ## Modèle de confiance
@@ -40,7 +54,7 @@ shell ou ligne make uniquement.
 
 | Variable | Défaut |
 | --- | --- |
-| `V2_BACKEND` | `docker` en LIVE hors Linux x86_64, sinon `native` |
+| `V2_BACKEND` | `docker` hors Linux x86_64, sinon `native` |
 | `V2_DOCKER_SOCKET` | `/var/run/docker.sock` |
 | `V2_CONTROLLER_IMAGE` | `opencode-v2-live-controller:local` |
 | `V2_CONTROLLER_NAME` | `opencode-v2-live-controller` (sert aussi de verrou) |
@@ -57,7 +71,9 @@ shell ou ligne make uniquement.
   storing images » sur les Docker Desktop récents.
 - Moins de 2 CPU pour Docker : poser
   `OPENCODE_LIMITS_JSON={"v2_confinement.cpus":1}`.
-- Apple Silicon / arm64 : poser `V2_ALLOW_AMD64_EMULATION=true` (émulation).
+- Démon arm64 : le contrôleur active seul l'émulation amd64
+  (`V2_ALLOW_AMD64_EMULATION=false` l'interdit). Plus lent : augmenter au besoin
+  `V2_TEST_TIMEOUT`.
 - Issue : ouverte, auteur autorisé, un seul label de statut `status::todo`
   (ou libellé configuré) et un seul `repo::<nom>` présent dans `REPOS`.
 - Après une interruption brutale, relancer avec la même `ISSUE` ; vérifier les

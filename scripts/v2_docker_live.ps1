@@ -28,12 +28,18 @@ if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) { Stop-Blocked 'opera
 if ($env:DOCKER_HOST -or $env:DOCKER_CONTEXT) { Stop-Blocked 'explicit-remote-docker-context-refused' }
 $driver = docker info --format '{{json .DriverStatus}}'
 if ($LASTEXITCODE -ne 0) { Stop-Blocked 'local-docker-unavailable' }
-if ("$driver" -match 'io\.containerd\.snapshotter') { Stop-Blocked 'docker-containerd-image-store-unsupported' }
+if ("$driver" -match 'io\.containerd\.snapshotter') {
+    [Console]::Error.WriteLine('Docker Desktop: Settings > General, decocher "Use containerd for pulling and storing images".')
+    Stop-Blocked 'docker-containerd-image-store-unsupported'
+}
 docker container inspect $Name *> $null
 if ($LASTEXITCODE -eq 0) { Stop-Blocked 'live-controller-already-exists' }
 
 $registry = Get-Content -Raw (Join-Path $Root 'config/v2-direct/registry-r1221.json') | ConvertFrom-Json
-foreach ($ref in ($registry.PSObject.Properties.Value | Sort-Object -Unique)) {
+# Un dry-run n'execute aucune image du pipeline : rien a tirer.
+$refs = @()
+if ($DryRun -eq 'false') { $refs = $registry.PSObject.Properties.Value | Sort-Object -Unique }
+foreach ($ref in $refs) {
     docker image inspect $ref *> $null
     if ($LASTEXITCODE -ne 0) {
         docker pull --platform linux/amd64 $ref
@@ -61,6 +67,12 @@ try {
             $forward += @('-e', $item.Name)
         }
     }
+    $arch = docker info --format '{{.Architecture}}'
+    if ($arch -match '^(aarch64|arm64)$' -and $null -eq [Environment]::GetEnvironmentVariable('V2_ALLOW_AMD64_EMULATION') `
+            -and -not (Select-String -LiteralPath $EnvFile -Quiet -Pattern '^\s*(export\s+)?V2_ALLOW_AMD64_EMULATION=')) {
+        [Console]::Error.WriteLine('Demon arm64 : execution des images linux/amd64 par emulation.')
+        $forward += @('-e', 'V2_ALLOW_AMD64_EMULATION=true')
+    }
     $memory = Get-Setting 'V2_CONTROLLER_MEMORY' '2g'
     $pids = Get-Setting 'V2_CONTROLLER_PIDS' '512'
     docker create --name $Name --platform linux/amd64 --init --read-only --tmpfs /tmp `
@@ -73,16 +85,23 @@ try {
         @forward $Image | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'controller-create-failed' }
     $created = $true
-    docker cp $EnvFile "${Name}:$Work/operator.env"
+    # Docker 20.10 refuse "docker cp" vers un conteneur en lecture seule : copie
+    # par un conteneur auxiliaire jamais demarre, qui monte le meme volume.
+    docker create --name "$Name-config" --platform linux/amd64 --network none `
+        -v "${Volume}:/work" --entrypoint /bin/true $Image | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Blocked 'controller-config-copy-failed' }
+    docker cp $EnvFile "${Name}-config:/work/operator.env"
+    $copied = $LASTEXITCODE
+    docker rm -v "$Name-config" *> $null
+    if ($copied -ne 0) { Stop-Blocked 'controller-config-copy-failed' }
     docker start -a $Name
     $status = $LASTEXITCODE
     $report = Get-Setting 'V2_CONTROLLER_REPORT' (Join-Path $Root "v2-live-report-issue-$Issue.json")
     docker cp "${Name}:$Work/summary.json" $report *> $null
-    if ($LASTEXITCODE -eq 0) { Write-Output "Rapport LIVE copié : $report" }
+    if ($LASTEXITCODE -eq 0) { Write-Output "Rapport LIVE copie : $report" }
 }
 finally {
-    if ($created) { docker rm -f -v $Name *> $null }
+    if ($created) { docker rm -f -v $Name "$Name-config" *> $null }
     docker volume rm $Volume *> $null
 }
 exit $status

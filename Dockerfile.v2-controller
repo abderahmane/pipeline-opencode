@@ -4,8 +4,11 @@
 # seccomp de Docker 20.10.6 (clone3 refusé avec EPERM).
 ARG CONTROLLER_BASE=library/docker:24@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e
 FROM ${CONTROLLER_BASE}
-RUN apk add --no-cache python3 py3-pip git ca-certificates \
-    && python3 -m venv /opt/venv
+RUN apk upgrade --no-cache \
+    && apk add --no-cache python3 py3-pip git ca-certificates libexpat \
+    && python3 -c "import pyexpat; print(pyexpat.EXPAT_VERSION)" \
+    && python3 -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip --version
 COPY requirements.lock /opt/pipeline/requirements.lock
 RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /opt/pipeline/requirements.lock
 # Sources publiques du moteur seulement : voir le fichier .dockerignore associé.

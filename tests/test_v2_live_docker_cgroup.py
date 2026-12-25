@@ -128,10 +128,12 @@ def test_actions_children_keep_platform_settings(monkeypatch):
 FAKE_DOCKER = r'''#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1 $2" in
-  "info --format") echo "${FAKE_DRIVER:-[]}" ;;
+  "info --format")
+    case "$3" in *Architecture*) echo "${FAKE_ARCH:-x86_64}" ;; *) echo "${FAKE_DRIVER:-[]}" ;; esac ;;
   "container inspect") exit "${FAKE_EXISTS:-1}" ;;
   "volume inspect") echo /var/lib/docker/volumes/work/_data ;;
   "start -a") exit "${FAKE_STATUS:-0}" ;;
+  "run --rm") cat > "$FAKE_LOG.stdin"; exit "${FAKE_COPY:-0}" ;;
 esac
 '''
 
@@ -189,16 +191,74 @@ def test_launcher_refuses_before_creating_anything(launcher, extra, reason):
 @pytest.mark.parametrize('host,dry,expected', [
     ('Darwin-x86_64', 'false', 'v2_docker_live.sh'),
     ('Darwin-arm64', 'false', 'v2_docker_live.sh'),
-    ('Darwin-x86_64', 'true', 'scripts.v2_local_issue'),
+    ('Darwin-x86_64', 'true', 'v2_docker_live.sh'),
+    ('MINGW64_NT-10.0-x86_64', 'false', 'v2_docker_live.sh'),
+    ('Linux-aarch64', 'false', 'v2_docker_live.sh'),
     ('Linux-x86_64', 'false', 'scripts.v2_local_issue'),
 ])
-def test_make_selects_controller_only_for_live_on_foreign_host(host, dry, expected):
+def test_make_selects_controller_on_foreign_host(host, dry, expected):
     if shutil.which('make') is None:
         pytest.skip('make absent')
     out = subprocess.run(['make', '-n', 'run-agent', 'ISSUE=159', f'DRY_RUN={dry}',
                           f'V2_HOST_PLATFORM={host}'], cwd=ROOT, capture_output=True, text=True,
                          check=True, env={'PATH': os.environ['PATH']}).stdout
     assert expected in out
+
+
+def test_dry_run_pulls_nothing_and_live_pulls_pinned_images(launcher):
+    result, log = launcher(V2_LOCAL_DRY_RUN='true', V2_LOCAL_PUBLISH='false',
+                           FAKE_STATUS='0')
+    assert result.returncode == 0 and 'image inspect' not in log
+    result, log = launcher()
+    assert 'image inspect ghcr.io/' in log
+
+
+@pytest.mark.parametrize('arch,setting,enabled', [
+    ('aarch64', None, True), ('arm64', None, True), ('x86_64', None, False),
+    ('aarch64', 'false', False),
+])
+def test_emulation_is_automatic_only_on_arm_without_operator_choice(launcher, arch, setting, enabled):
+    extra = {'FAKE_ARCH': arch} | ({'V2_ALLOW_AMD64_EMULATION': setting} if setting else {})
+    result, log = launcher(**extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ('V2_ALLOW_AMD64_EMULATION=true' in log) is enabled
+
+
+def test_git_bash_on_windows_keeps_docker_paths_and_uses_host_form(launcher, tmp_path):
+    bin_dir = tmp_path / 'bin'
+    (bin_dir / 'uname').write_text('#!/bin/sh\necho MINGW64_NT-10.0\n')
+    (bin_dir / 'cygpath').write_text('#!/bin/sh\nprintf "C:%s\\n" "$2"\n')
+    for name in ('uname', 'cygpath'):
+        (bin_dir / name).chmod(0o755)
+    result, log = launcher(V2_LOCAL_ENV_FILE='C:' + str(tmp_path / 'operator.env'))
+    # Le fichier C:... n'existe pas sous Linux : refus net, sans conteneur.
+    assert json.loads(result.stdout)['reason'] == 'operator-env-file-missing'
+    assert 'create ' not in log
+    text = LAUNCHER.read_text()
+    assert "MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'" in text
+
+
+def test_opencode_v2_is_the_default_of_every_issue_launch(tmp_path):
+    config = tmp_path / '.env'
+    config.write_text('OPENCODE_RUNTIME=v1\n')
+    env = v2_local_issue.dispatch_env({}, config, '159', 'true', 'false')
+    assert env['OPENCODE_RUNTIME'] == 'v2'
+    assert 'RUNTIME ?= v2\n' in (ROOT / 'Makefile').read_text()
+
+
+def test_env_file_goes_through_stdin_not_cp_into_read_only_container(launcher, tmp_path):
+    # Docker 20.10 refuse « docker cp » vers un conteneur en lecture seule.
+    result, log = launcher()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / 'docker.log.stdin').read_text() == 'GITLAB_TOKEN=file-secret\n'
+    assert not any(line.startswith('cp ') and line.endswith('operator.env')
+                   for line in log.splitlines())
+
+
+def test_config_copy_failure_stops_before_start_and_cleans_up(launcher):
+    result, log = launcher(FAKE_COPY='1')
+    assert result.returncode == 1 and 'controller-config-copy-failed' in result.stdout
+    assert 'start -a' not in log and 'volume rm opencode-v2-live-controller-work' in log
 
 
 def test_controller_image_is_pinned_and_excludes_secrets():
