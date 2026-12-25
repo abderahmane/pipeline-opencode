@@ -56,6 +56,8 @@ COPY Dockerfile.agent-flutter docker-compose.flutter.yml ./
 COPY Dockerfile.opencode-v2 OPENCODE_V2.md ./
 # R10 : fichiers racine lus par les tests du pilote V2 (image de test uniquement).
 COPY Dockerfile.agent-v2 main_v2.py ./
+# Contrôleur LIVE Docker : lu par tests/test_v2_live_docker_cgroup.py.
+COPY Dockerfile.v2-controller Dockerfile.v2-controller.dockerignore ./
 # Service scanner (Semgrep/Trivy) : lu par tests/test_env_drift.py (clés de compose). Ligne dédiée, comme ci-dessus.
 COPY Dockerfile.scanner docker-compose.scanner.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py

@@ -25,6 +25,11 @@ from typing import Any, cast
 
 from opencode_pipeline.env_flags import env_bool, env_choice
 from opencode_pipeline.v2_docker import Docker, DockerError, host_env
+from opencode_pipeline.v2_platform_policy import (
+    architectures,
+    cgroup_version,
+    check_v1_capabilities,
+)
 from opencode_pipeline.v2_staging import scanner_identity
 from scripts import v2_ecc_setup as setup
 from scripts.v2_ecc_image_mac import build_context
@@ -55,10 +60,13 @@ def host(docker: Docker) -> dict[str, Any]:
         raise ValueError('linux-amd64-python311-required; Intel macOS offline installer: PIPELINE_CGROUP_REQUIRED=false')
     row = json.loads(docker.command('info', '--format', '{{json .}}', limit=4*1024**2))
     version = str(row.get('CgroupVersion'))
-    allowed_versions = ('1', '2') if mode == 'offline-compatible' else ('2',)
-    if (row.get('OSType') != 'linux' or row.get('Architecture') not in ('x86_64', 'amd64')
+    wanted = cgroup_version(os.environ)
+    allowed_versions = ('1', '2') if mode == 'offline-compatible' else (wanted,)
+    if (row.get('OSType') != 'linux' or row.get('Architecture') not in architectures(os.environ)
             or version not in allowed_versions):
-        raise ValueError('local-linux-amd64-cgroup-v2-docker-required')
+        raise ValueError(f'local-linux-amd64-cgroup-v{wanted}-docker-required')
+    if mode == 'strict' and version == '1':
+        check_v1_capabilities(row)
     return {'host_platform': sys.platform, 'host_architecture': platform.machine(),
             'host_cgroup_required': required, 'docker_cgroup_version': int(version),
             'installer_mode': mode, 'docker_cgroup_v2_available': version == '2',

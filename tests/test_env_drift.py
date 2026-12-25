@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # Variables consommées via une CONSTANTE ou un nom passé en variable (invisibles du
 # scan regex), avec leur point de consommation réel.
 _INDIRECT_CONSUMED = {
+    "PIPELINE_CGROUP_VERSION": "v2_platform_policy.VERSION_ENV (cgroup du démon V2 LIVE)",
+    "V2_ALLOW_AMD64_EMULATION": "v2_platform_policy.EMULATION_ENV (émulation amd64 explicite)",
     "V2_PREFLIGHT_LIVE_CONFIG": "trusted v2_actions dry-run validation settings mapping",
     "V3_V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v3_v2_live_policy.preflight",
     "V2_REQUIRE_QUALIFIED_IMAGES": "trusted GitHub/local settings mapping in v2_actions",
@@ -58,6 +60,13 @@ _INDIRECT_CONSUMED = {
 # Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
 # réglages techniques internes, sans intérêt à régler pour un utilisateur).
 _TECHNICAL_VARS = {
+    "V2_LOCAL_ISSUE": "transmise par la cible make run-agent au lanceur ; jamais un réglage .env",
+    "V2_LOCAL_DRY_RUN": "transmise par make ; l'autorisation LIVE doit rester explicite",
+    "V2_LOCAL_PUBLISH": "transmise par make ; la publication doit rester explicite",
+    "V2_LOCAL_ENV_FILE": "transmise par make (V2_ENV_FILE)",
+    "V2_LOCAL_BACKEND": "transmise par make (V2_BACKEND)",
+    "V2_VM_USER": "backend VM optionnel, réglage shell documenté dans docs/v2/VM-LOCAL.md",
+    "V2_VM_REPO": "backend VM optionnel, réglage shell documenté dans docs/v2/VM-LOCAL.md",
     "GITHUB_ACTIONS": "indicateur GitHub Actions ; LIVE hébergé uniquement avec réservation durable vérifiée",
     "RUNNER_ENVIRONMENT": "identité du runner GitHub injectée par Actions",
     "RUNNER_TEMP": "répertoire temporaire privé du runner Actions",

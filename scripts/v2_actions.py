@@ -33,6 +33,12 @@ from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
 from opencode_pipeline.v2_new_files import validate_new_paths
+from opencode_pipeline.v2_platform_policy import (
+    EMULATION_ENV,
+    VERSION_ENV,
+    probe_cgroup_v1,
+    require_daemon,
+)
 from opencode_pipeline.v2_progress import snapshot as progress_snapshot
 from opencode_pipeline.v2_real_git import git, inventory
 from opencode_pipeline.v2_real_publish import (
@@ -178,7 +184,8 @@ def private_write(path: Path, text: str) -> None:
 
 
 def clean_env() -> dict[str, str]:
-    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME', LIMITS_ENV) if k in os.environ}
+    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME', LIMITS_ENV,
+                                     VERSION_ENV, EMULATION_ENV) if k in os.environ}
 
 
 def command(args: list[str], *, timeout: int, env: dict | None = None, capture: bool = False) -> str:
@@ -869,8 +876,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     upstream_model(provider, model)
     host = urlsplit(provider['base_url']).hostname
     require(host in allowlist_path.read_text().splitlines(), 'provider-host-not-in-operator-allowlist')
-    require(command(['docker', 'info', '--format', '{{.OSType}}/{{.Architecture}}/{{.CgroupVersion}}'], timeout=30, capture=True)
-            in ('linux/x86_64/2', 'linux/amd64/2'), 'linux-amd64-cgroup-v2-required')
+    cgroup = require_daemon(env, lambda fmt: command(['docker', 'info', '--format', fmt], timeout=30, capture=True))
+    report['docker_cgroup_version'] = cgroup
     from scripts.ecc_v2_port.real_guidance import guidance
     from scripts.v2_ecc_evidence import import_proof
     guidance(resources / 'ecc-source.zip', 'tdd')
@@ -897,6 +904,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                     print(json.dumps({'v2_qualification_cache': 'save-unavailable', 'error_type': type(exc).__name__}), flush=True)
         else:
             restore_images(lock, refs, provider)
+    if cgroup == 1:
+        # Before any claim or model call: the v1 kernel must enforce the limits.
+        probe_cgroup_v1(lambda argv: command(argv, timeout=setting("v2_actions.compose_timeout", 90), capture=True),
+                        lock['images']['helper']['image_id'], resources / 'seccomp.json')
+        report['cgroup_v1_enforcement'] = 'VERIFIED'
     if qualification_only:
         report.update(status='PASS', mode='qualification_only', provider_called=False, published=False)
         return

@@ -1,0 +1,64 @@
+# LIVE V2/V3 avec Docker seul (cgroup v2 ou v1)
+
+## Commande
+
+```sh
+# Démon cgroup v2 (défaut)
+make run-agent-v2 ISSUE=159 DRY_RUN=false PUBLISH=true
+# Démon cgroup v1, choisi explicitement
+make run-agent-v2 ISSUE=159 DRY_RUN=false PUBLISH=true PIPELINE_CGROUP_VERSION=1
+```
+
+Sur un hôte autre que Linux x86_64, un LIVE passe par défaut par le contrôleur
+Docker. Sur Linux x86_64, le moteur natif reste utilisé (`V2_BACKEND=docker` pour
+forcer le contrôleur). `native`, `vm` et `auto` gardent leur comportement.
+
+Windows sans `make` (les variables d'environnement restent prises en compte) :
+
+```powershell
+$env:PIPELINE_CGROUP_VERSION = '1'   # seulement pour un démon cgroup v1
+powershell -File scripts/v2_docker_live.ps1 -Issue 159 -DryRun false -Publish true
+```
+
+## Modèle de confiance
+
+Le contrôleur reçoit `/var/run/docker.sock` : il dispose des droits du démon,
+comme le moteur natif Linux qui pilote Docker directement. Un défaut dans le
+contrôleur aurait donc ces droits. Aucun code du dépôt cible n'y est exécuté.
+Le conteneur est en lecture seule, sans capability, avec `no-new-privileges`.
+Les conteneurs d'agent et de test gardent leurs restrictions et attestations.
+Le fichier `.env` est copié dans un volume Docker supprimé en fin d'exécution.
+
+En cgroup v1, une sonde hors ligne vérifie dans le noyau les limites mémoire,
+swap, PID et CPU avant toute réclamation d'issue et tout appel IA.
+
+## Réglages
+
+`PIPELINE_CGROUP_VERSION` et `V2_ALLOW_AMD64_EMULATION` se posent dans `.env`,
+le shell ou la ligne make. Les réglages suivants sont lus avant le contrôleur :
+shell ou ligne make uniquement.
+
+| Variable | Défaut |
+| --- | --- |
+| `V2_BACKEND` | `docker` en LIVE hors Linux x86_64, sinon `native` |
+| `V2_DOCKER_SOCKET` | `/var/run/docker.sock` |
+| `V2_CONTROLLER_IMAGE` | `opencode-v2-live-controller:local` |
+| `V2_CONTROLLER_NAME` | `opencode-v2-live-controller` (sert aussi de verrou) |
+| `V2_CONTROLLER_MEMORY` / `V2_CONTROLLER_PIDS` | `2g` / `512` |
+| `V2_CONTROLLER_BASE` | image `docker:24` épinglée (miroir possible) |
+| `V2_CONTROLLER_BUILD_NETWORK` | réseau Docker par défaut |
+| `V2_CONTROLLER_REPORT` | `v2-live-report-issue-<n>.json` à la racine |
+
+## Prérequis et limites
+
+- Les images de `config/v2-direct/registry-r1221.json` doivent être accessibles
+  (`docker login ghcr.io` si elles sont privées).
+- Magasin d'images classique : désactiver « Use containerd for pulling and
+  storing images » sur les Docker Desktop récents.
+- Moins de 2 CPU pour Docker : poser
+  `OPENCODE_LIMITS_JSON={"v2_confinement.cpus":1}`.
+- Apple Silicon / arm64 : poser `V2_ALLOW_AMD64_EMULATION=true` (émulation).
+- Issue : ouverte, auteur autorisé, un seul label de statut `status::todo`
+  (ou libellé configuré) et un seul `repo::<nom>` présent dans `REPOS`.
+- Après une interruption brutale, relancer avec la même `ISSUE` ; vérifier les
+  conteneurs `v2-provider-proxy` et `pl2-*` restants.

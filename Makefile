@@ -344,7 +344,13 @@ else
 V2_REGISTRY_MAP ?=
 V2_FROM_SOURCE ?=
 V2_ENV_FILE ?= .env
-V2_BACKEND ?= native
+# Cgroup du démon Docker visé par V2 : 2 (défaut) ou 1 (choix explicite).
+# La valeur passée sur la ligne make ou dans l'environnement prime sur .env.
+# LIVE (DRY_RUN=false) hors Linux x86_64 : contrôleur Linux dans Docker, sans VM
+# supplémentaire. native/vm/auto/docker restent sélectionnables explicitement.
+V2_HOST_PLATFORM ?= $(shell uname -s 2>/dev/null)-$(shell uname -m 2>/dev/null)
+V2_DEFAULT_BACKEND = $(if $(and $(filter false,$(if $(findstring command line,$(origin DRY_RUN)),$(DRY_RUN))),$(filter-out Linux-x86_64,$(V2_HOST_PLATFORM))),docker,native)
+V2_BACKEND ?= $(V2_DEFAULT_BACKEND)
 # Fail before running any V2 recipe when a historical option would be ignored.
 # Explicit V1 aliases and legacy recipes still forward their options to V1.
 V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
@@ -381,6 +387,8 @@ run-agent:
 ifneq ($(strip $(ISSUE)),)
 ifneq ($(strip $(V2_CONFIG)),)
 	@echo 'ISSUE et V2_CONFIG sont mutuellement exclusifs.' >&2; exit 1
+else ifeq ($(strip $(V2_BACKEND)),docker)
+	sh scripts/v2_docker_live.sh
 else
 	$(PYTHON) -m scripts.v2_local_issue
 endif

@@ -1,0 +1,17 @@
+# Contrôleur LIVE V2/V3 pour les hôtes qui ne sont pas Linux amd64 (macOS,
+# Windows, arm64). Il exécute le même moteur scripts.v2_actions que Linux.
+# Base musl volontaire : un glibc récent ne sait pas créer de threads sous le
+# seccomp de Docker 20.10.6 (clone3 refusé avec EPERM).
+ARG CONTROLLER_BASE=library/docker:24@sha256:9b17a9f25adf17b88d0a013b4f00160754adf4b07ccbe9986664a49886c2c98e
+FROM ${CONTROLLER_BASE}
+RUN apk add --no-cache python3 py3-pip git ca-certificates \
+    && python3 -m venv /opt/venv
+COPY requirements.lock /opt/pipeline/requirements.lock
+RUN /opt/venv/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /opt/pipeline/requirements.lock
+# Sources publiques du moteur seulement : voir le fichier .dockerignore associé.
+COPY . /opt/pipeline/
+RUN chmod -R a+rX,go-w /opt/pipeline
+WORKDIR /opt/pipeline
+ENV PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["/opt/venv/bin/python", "-m", "scripts.v2_local_issue", "--backend", "native"]

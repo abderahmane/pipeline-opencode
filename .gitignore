@@ -35,3 +35,4 @@ coverage/
 *.log
 *.tmp
 .DS_Store
+v2-live-report-issue-*.json
