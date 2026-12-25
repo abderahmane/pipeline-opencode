@@ -540,11 +540,18 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','preflight_attempts','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
-        rows.append({'kind':item['kind'],'status':item['status']})
+        summary = {'kind':item['kind'],'status':item['status']}
+        diagnostic = safe_diagnostics(item.get('diagnostic'))
+        if diagnostic:
+            summary['diagnostic'] = diagnostic
+        for key in ('requests', 'successful', 'preflight_attempts'):
+            if type(item.get(key)) is int and 0 <= item[key] <= 100000:
+                summary[key] = item[key]
+        rows.append(summary)
         # Use plain indented text so model-generated Markdown cannot create
         # GitLab quick actions, mentions or a fabricated status heading.
         raw = body.encode()[:45000].decode('utf-8','ignore')

@@ -341,7 +341,7 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
                 services = Services(out,admission_lock['images'],seccomp,scanner,scanner_sha,direct,egress,key,ecc_source,opt,progress,issue,full_model)
                 plan_context = services.preplan(baseline_raw,task + ('\nController mode: '+tdd_mode+'; '+('only new tests of existing behavior, no production edits.' if tdd_mode=='characterization' else 'new tests must genuinely fail before implementation, no artificial failures.') if tdd_active else ''))
                 if services.decision_required:
-                    report.update(status='BLOCKED', reason='design-decision-required')
+                    report.update(status='BLOCKED', reason=services.preplan_block_reason or 'design-decision-required')
                     return report
             except Exception as exc:
                 row = {'kind':'design_plan','status':'UNAVAILABLE','reason':type(exc).__name__}

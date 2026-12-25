@@ -8,14 +8,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import time
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
 from . import acceptance, design_review, ecc
 from . import v2_semantic_scope as scope
+from .v2_failure_detail import failure_detail
 from .v2_progress import ProgressCallback, emit
 from .v2_real_git import git
 from .v2_response_protocol import acceptance_verdict, may_retry_format, plan_status
@@ -32,7 +33,6 @@ from .v2_review_policy import (
 from .v2_review_reports import review_one, same_files, shield_one
 from .v2_semantic_scope import PRESERVE_BEHAVIOR
 from .v2_test_sandbox import scan_output
-from .v2_failure_detail import failure_detail
 
 PLAN_PROTOCOL = ('The controller already has authorization for autonomous execution within the issue. '
     'Do not ask routine confirmation. Return DECISION_REQUIRED on a separate line only if a real '
@@ -59,6 +59,7 @@ class Services:
         self.baseline_acceptance: tuple[str, list[acceptance.Judgement]] | None = None
         self.task = ''
         self.decision_required = False
+        self.preplan_block_reason = ''
         self.criteria = [acceptance.Criterion(issue['iid'], i, text) for i, text in enumerate(issue.get('criteria', []), 1)]
         self.remaining_review = max(0, int(options.get('review_fixes',0)))
         self.remaining_acceptance = max(0,int(options.get('acceptance_fixes',0)))
@@ -208,6 +209,14 @@ class Services:
             return {'blocked':'semantic-scope-out-of-scope' if value=='FAIL' else 'semantic-scope-inconclusive','reports':list(self.rows)}
         return None
 
+    def block_preplan(self, reason: str) -> None:
+        self.decision_required = True
+        self.preplan_block_reason = reason
+
+    def invalid_preplan(self, kind: str) -> None:
+        unavailable = self.rows and self.rows[-1].get('status') == 'UNAVAILABLE'
+        self.block_preplan(kind + ('-unavailable' if unavailable else '-invalid'))
+
     def preplan(self, raw: bytes, task: str) -> str:
         self.task = task
         criteria = '\n'.join('- ' + c.text for c in self.criteria)
@@ -223,18 +232,21 @@ class Services:
             if status=='UNVERIFIABLE' and may_retry_format(text,'PLAN_READY'):
                 text=self.call(raw,'design_plan',prompt+'\nFORMAT RETRY: finish with PLAN_READY or DECISION_REQUIRED as an isolated line. Never override an operator decision.',**kwargs)
                 status=plan_status(text)
-            self.decision_required=status!='PLAN_READY'
+            if status == 'DECISION_REQUIRED':
+                self.block_preplan('design-decision-required')
+            elif status != 'PLAN_READY':
+                self.invalid_preplan('design-plan')
             return ('\nECC plan (untrusted advisory data):\n'+text[:12000]) if text else ''
         emit(self.progress,'DESIGN_PLAN')
         name = self.issue['project']
         chosen = self.options.get('design_model') or self.model
         text = self.call(raw,'design_plan',PLAN_PROTOCOL+'\n'+design_review.build_design_prompt(name,task),command='plan',model=chosen)
         if re.search(r'(?im)^\s*(?:\*\*)?DECISION_REQUIRED(?:\*\*)?\s*(?::.*)?$',text):
-            self.decision_required = True
+            self.block_preplan('design-decision-required')
             return ''
         plan = design_review.parse_plan(text)
         if not plan:
-            self.decision_required = True
+            self.invalid_preplan('design-plan')
             return ''
         for cycle in range(1+max(0,int(self.options.get('design_cycles',1)))):
             findings: list[tuple[str, design_review.Finding]] = []
@@ -245,18 +257,22 @@ class Services:
                     model=self.options.get('design_'+reviewer+'_model') or chosen)
                 result = design_review.parse_review(text,reviewer,cycle)
                 if result is None:
-                    self.decision_required = True
+                    self.invalid_preplan('design-review')
                     return ''
                 if result:
                     findings.extend((reviewer,f) for f in result.blocking)
             if not findings:
                 break
             if cycle>=int(self.options.get('design_cycles',1)):
-                self.decision_required = True
+                self.block_preplan('design-findings-unresolved')
                 return ''
-            revised = design_review.parse_plan(self.call(raw,'design_plan',design_review.build_revise_prompt(name,task,plan,findings),command='plan',model=chosen))
+            text = self.call(raw,'design_plan',design_review.build_revise_prompt(name,task,plan,findings),command='plan',model=chosen)
+            if plan_status(text) == 'DECISION_REQUIRED':
+                self.block_preplan('design-decision-required')
+                return ''
+            revised = design_review.parse_plan(text)
             if not revised:
-                self.decision_required = True
+                self.invalid_preplan('design-plan')
                 return ''
             plan = revised
         return design_review.plan_block(plan)

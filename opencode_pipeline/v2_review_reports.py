@@ -151,7 +151,9 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
             if code or not text or not evidence.get('successful'):
                 raise ValueError('ecc-review-no-report')
             return {'kind':kind, 'status':'COMPLETED', 'agent':role, 'model':model, 'text':text,
-                    'requests':evidence['requests'], 'successful':evidence['successful'], **({'command':command} if command else {})}
+                    'requests':evidence['requests'], 'successful':evidence['successful'],
+                    **({'preflight_attempts':evidence['preflight_attempts']} if 'preflight_attempts' in evidence else {}),
+                    **({'command':command} if command else {})}
         except BaseException:
             failed(journal)
             raise

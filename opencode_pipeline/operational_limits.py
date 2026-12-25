@@ -87,6 +87,9 @@ DEFAULTS: dict[str, int | float] = {
     'v2_actions_node_deps.download_timeout': 30,
     'v2_actions_node_deps.download_attempts': 3,
     'v2_actions_node_deps.retry_delay': 5,
+    'v2_native_provider.preflight_attempts': 3,
+    'v2_native_provider.preflight_retry_delay': 2,
+    'v2_real_publish.retry_after_max_sec': 60,
     'v2_actions_node_deps.max_manifest_bytes': 8388608,
     'v2_actions.compose_timeout': 90,
     'v2_actions.pull_timeout': 600,
@@ -190,6 +193,12 @@ DEFAULTS: dict[str, int | float] = {
 # Non-overridable outer safety envelope. Operational values remain adjustable
 # inside it; these ceilings are controller invariants, never data from an issue.
 ABSOLUTE_CEILINGS = {
+    'v2_actions_node_deps.download_attempts': 10,
+    'v2_actions_node_deps.retry_delay': 60,
+    'v2_actions_node_deps.download_timeout': 600,
+    'v2_native_provider.preflight_attempts': 5,
+    'v2_native_provider.preflight_retry_delay': 30,
+    'v2_real_publish.retry_after_max_sec': 300,
     "v2_confinement.memory": 8589934592,
     "v2_confinement.max_memory": 8589934592,
     "v2_confinement.pids": 512,

@@ -1,17 +1,22 @@
 """Explicit GitLab issue admission and create-only draft MR publication.
 
 Host-only credentials; one pinned issue, project, target and verified commit.
-No automatic retries, merges, issue updates or native qualification claims.
+Bounded retries for GET only; no automatic replay of writes or qualification claims.
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
+import ssl
 import subprocess
+import sys
 import tempfile
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 from urllib.error import HTTPError, URLError
@@ -65,7 +70,6 @@ class GitLab:
                       headers={'PRIVATE-TOKEN': self._token, 'Content-Type': 'application/json'},
                       method=method)
 
-
         attempts = (
             setting('v2_real_publish.http_attempts', 3)
             if method == 'GET' else 1
@@ -73,6 +77,7 @@ class GitLab:
         delay = setting('v2_real_publish.retry_delay', 5)
 
         for attempt in range(1, attempts + 1):
+            wait: float = delay * attempt
             try:
                 with self._opener.open(
                     req,
@@ -100,9 +105,21 @@ class GitLab:
                     ) from None
 
                 reason = f'HTTP-{exc.code}'
+                retry_after = exc.headers.get('Retry-After') if exc.headers else None
+                if retry_after:
+                    try:
+                        asked = (int(retry_after) if retry_after.isdecimal()
+                                 else (parsedate_to_datetime(retry_after).astimezone(UTC) - datetime.now(UTC)).total_seconds())
+                    except (ValueError, TypeError, OverflowError, AttributeError):
+                        asked = 0
+                    if asked > setting('v2_real_publish.retry_after_max_sec', 60):
+                        # Fail rather than violate the server's minimum delay.
+                        raise ValueError('real-gitlab-http-' + str(exc.code)) from None
+                    wait = max(wait, asked)
 
-            except (URLError, OSError) as exc:
-                if attempt == attempts:
+            except (URLError, OSError, http.client.IncompleteRead) as exc:
+                cause = exc.reason if isinstance(exc, URLError) else exc
+                if attempt == attempts or isinstance(cause, ssl.SSLCertVerificationError):
                     raise ValueError(
                         'real-gitlab-transport'
                     ) from None
@@ -113,9 +130,10 @@ class GitLab:
                 f'V2 | GitLab retry | '
                 f'attempt={attempt}/{attempts} | '
                 f'reason={reason}',
+                file=sys.stderr,
                 flush=True,
             )
-            time.sleep(delay * attempt)
+            time.sleep(wait)
 
         raise RuntimeError('real-gitlab-retry-unreachable')
 

@@ -167,5 +167,10 @@
   "v3_runner_resume.max_attempts": 256,
   "v3_runner_resume.max_bytes": 4194304,
   "v2_real_publish.http_attempts": 3,
-  "v2_real_publish.retry_delay": 5
+  "v2_real_publish.retry_delay": 5,
+  "v2_actions_node_deps.download_attempts": 3,
+  "v2_actions_node_deps.retry_delay": 5,
+  "v2_native_provider.preflight_attempts": 3,
+  "v2_native_provider.preflight_retry_delay": 2,
+  "v2_real_publish.retry_after_max_sec": 60
 }

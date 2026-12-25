@@ -1,6 +1,7 @@
 """Bounded failure metadata for host-side V2 diagnostics; never raw payloads."""
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import Any
 
@@ -154,6 +155,14 @@ class AgentExit(ValueError):
 # JSON errors may contain prompts, tokens or source code in nested fields.
 _AGENT_MARKERS = {
     'native-guard-setup': ('native-guard-setup',),
+    'native-guard-log-open': ('native-guard-log-open',),
+    'native-guard-options': ('native-guard-options',),
+    'native-guard-model': ('native-guard-model',),
+    'native-guard-session-hooks': ('native-guard-session-hooks',),
+    'native-guard-tool-hook': ('native-guard-tool-hook',),
+    'native-guard-report': ('native-guard-report',),
+    'native-preflight-network': ('native-preflight-network',),
+    'native-preflight-config': ('native-preflight-config',),
     'native-price-unverified': ('native-price-unverified',),
     'native-model-mismatch': ('native-model-mismatch',),
     'native-budget-exhausted': ('native-budget-exhausted',),
@@ -225,8 +234,12 @@ def transport_diagnostic(exc: Exception) -> dict[str, Any]:
 def agent_output_diagnostic(raw: bytes) -> dict[str, Any]:
     # Search only in memory; never return the matching text or arbitrary JSON.
     content = raw.decode('utf-8', errors='replace').casefold()
-    return {'output_received': bool(raw), 'categories': sorted(
+    row: dict[str, Any] = {'output_received': bool(raw), 'categories': sorted(
         k for k, markers in _AGENT_MARKERS.items() if any(m in content for m in markers))}
+    exits = re.findall(r'(?m)^native-guard-setup preflight-exit=([0-9]{1,3})\s*$', content)
+    if exits and 1 <= int(exits[-1]) <= 255:
+        row['preflight_exit_code'] = int(exits[-1])
+    return row
 
 
 def gateway_rows_diagnostic(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -283,6 +296,8 @@ def safe_diagnostics(value: Any) -> dict[str, Any]:
             clean['output_received'] = agent['output_received']
         if isinstance(agent.get('categories'), list):
             clean['categories'] = sorted({v for v in agent['categories'] if isinstance(v, str) and v in _AGENT_MARKERS})
+        if type(agent.get('preflight_exit_code')) is int and 1 <= agent['preflight_exit_code'] <= 255:
+            clean['preflight_exit_code'] = agent['preflight_exit_code']
         if clean:
             result['agent'] = clean
     command = value.get('command')

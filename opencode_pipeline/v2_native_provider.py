@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .operational_limits import setting
 from .v2_budget import Limits, valid_id
 from .v2_direct_provider import PROXY_URL
 from .v2_pilot_profile import edit_config
@@ -109,6 +110,8 @@ def stage(model: str, calls: int, seconds: int) -> str:
               'IFS= read -r '+variable, 'test -n "$'+variable+'"', 'export '+variable,
               'export PIPELINE_NATIVE_MODEL=' + shlex.quote(model),
               'export PIPELINE_NATIVE_CALLS=' + str(calls), 'export PIPELINE_NATIVE_SECONDS=' + str(seconds),
+              'export PIPELINE_NATIVE_PREFLIGHT_ATTEMPTS=' + str(setting('v2_native_provider.preflight_attempts', 3)),
+              'export PIPELINE_NATIVE_PREFLIGHT_RETRY_DELAY=' + str(setting('v2_native_provider.preflight_retry_delay', 2)),
               'export HTTPS_PROXY=' + PROXY_URL + ' HTTP_PROXY=' + PROXY_URL + ' ALL_PROXY=' + PROXY_URL,
               'export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" all_proxy="$ALL_PROXY" NO_PROXY= no_proxy=']
     return '\n'.join(lines) + '\n'

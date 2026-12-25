@@ -54,21 +54,56 @@ exit "$rc"
 # before starting any task. Its request hook refuses inference in preflight.
 NATIVE_WAIT = WAIT.replace(
     '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"\nrc=$?',
-    r'''PIPELINE_NATIVE_PREFLIGHT=1 /usr/local/bin/opencode api --standalone GET /api/model >/dev/null 2>&1
-rc=$?
-if [ "$rc" != 0 ]; then
+    r'''preflight_attempt=0
+preflight_ok=0
+preflight_log=$(mktemp /tmp/r1221-preflight.XXXXXX) || exit 70
+while [ "$preflight_attempt" -lt "$PIPELINE_NATIVE_PREFLIGHT_ATTEMPTS" ]; do
+    preflight_attempt=$((preflight_attempt+1))
+    PIPELINE_NATIVE_PREFLIGHT=1 /usr/local/bin/opencode api --standalone GET /api/model >"$preflight_log" 2>&1
+    rc=$?
+    proof=/tmp/r1221-native-http.jsonl
+    if [ "$rc" = 0 ]; then
+        if [ ! -f "$proof" ]; then
+            printf '%s\n' 'native-guard-setup evidence-missing' >&2
+        elif [ -L "$proof" ] || [ "$(cat "$proof")" != '{"event":"setup"}' ]; then
+            printf '%s\n' 'native-guard-setup evidence-invalid' >&2
+        else
+            preflight_ok=1
+        fi
+        break
+    fi
     printf 'native-guard-setup preflight-exit=%s\n' "$rc" >&2
-    rc=70
-elif [ ! -f /tmp/r1221-native-http.jsonl ]; then
-    printf '%s\n' 'native-guard-setup evidence-missing' >&2
-    rc=70
-elif ! grep -qx '{"event":"setup"}' /tmp/r1221-native-http.jsonl; then
-    printf '%s\n' 'native-guard-setup evidence-invalid' >&2
-    rc=70
-else
-    rm -f /tmp/r1221-native-http.jsonl /tmp/r107-ecc-events.jsonl
+    # Emit only fixed categories, never the raw metadata command output.
+    for category in native-guard-log-open native-guard-options native-guard-model native-guard-session-hooks native-guard-tool-hook native-guard-report; do
+        if grep -Fq "$category" "$preflight_log"; then printf '%s\n' "$category" >&2; fi
+    done
+    if grep -Eiq 'ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|network error|socket hang up' "$preflight_log"; then
+        printf '%s\n' native-preflight-network >&2
+    fi
+    if grep -Eiq 'configinvaliderror|configvalidationerror|invalid configuration|permission denied|EACCES|EROFS|certificate verify|native-guard-options|native-guard-log-open' "$preflight_log"; then
+        printf '%s\n' native-preflight-config >&2
+        break
+    fi
+    # Never replay a denied guard, inference or malformed evidence.
+    # The API metadata operation ran without a task; the preflight hook forbids inference.
+    if { [ -e "$proof" ] || [ -L "$proof" ]; } && { [ ! -f "$proof" ] || [ -L "$proof" ] || { [ -s "$proof" ] && [ "$(cat "$proof")" != '{"event":"setup"}' ]; }; }; then
+        printf '%s\n' 'native-guard-setup evidence-invalid' >&2
+        break
+    fi
+    if [ "$preflight_attempt" -ge "$PIPELINE_NATIVE_PREFLIGHT_ATTEMPTS" ]; then break; fi
+    # Only empty/setup-only metadata evidence is removed. The next process
+    # must load the same trusted guard and produce a fresh exclusive setup event.
+    rm -f "$proof" /tmp/r107-ecc-events.jsonl || break
+    sleep "$PIPELINE_NATIVE_PREFLIGHT_RETRY_DELAY"
+done
+rm -f "$preflight_log"
+if [ "$preflight_ok" = 1 ] &&
+    printf '%s' "$preflight_attempt" > /tmp/r1221-preflight-attempt &&
+    rm -f /tmp/r1221-native-http.jsonl /tmp/r107-ecc-events.jsonl; then
     (umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")
     rc=$?
+else
+    rc=70
 fi''')
 READ_STORE = r'''set -eu
 mkdir -p /home/agent/data /home/agent/state
@@ -386,6 +421,10 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                     if native_evidence is None:
                         raise ValueError('native-guard-evidence')
                     native_evidence.update(collect_native(require_success=True))
+                    attempts = docker.command('exec', name, 'cat', '/tmp/r1221-preflight-attempt', limit=16, timeout=5)
+                    if not re.fullmatch(rb'[1-5]', attempts):
+                        raise ValueError('native-guard-evidence')
+                    native_evidence['preflight_attempts'] = int(attempts)
                 except Exception:
                     exc = AgentExit('native-guard-evidence', 0)
                     exc.gateway_diagnostic = collect_native()

@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import re
-import urllib.request
+import ssl
+import sys
 import time
 import urllib.error
-import http.client
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -116,6 +118,8 @@ def download(
             reason = f'HTTP-{exc.code}'
 
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise ValueError('npm-tls-verification-failed') from None
             reason = type(exc.reason).__name__
 
         except (
@@ -129,6 +133,7 @@ def download(
             f'V2 | npm download | '
             f'attempt={attempt}/{attempts} | '
             f'reason={reason}',
+            file=sys.stderr,
             flush=True,
         )
 

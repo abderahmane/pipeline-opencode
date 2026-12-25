@@ -63,6 +63,34 @@ shell ou ligne make uniquement.
 | `V2_CONTROLLER_BUILD_NETWORK` | réseau Docker par défaut |
 | `V2_CONTROLLER_REPORT` | `v2-live-report-issue-<n>.json` à la racine |
 
+## Reprises techniques bornées (LIVE)
+
+Le préflight natif relance uniquement la commande de métadonnées sans
+inférence, si le processus a échoué sans refus ni preuve invalide du garde.
+Chaque tentative doit produire sa propre preuve de chargement. Une erreur
+de configuration identifiée ou un refus du garde reste bloquant.
+La tâche IA elle-même n'est pas rejouée automatiquement. Les lectures GitLab
+peuvent être reprises ; les écritures (POST/PUT) ne sont jamais rejouées.
+Les téléchargements npm restent soumis à la vérification SHA-512, sans
+redirection, sans proxy implicite et sans désactivation de TLS.
+
+Réglages numériques via `OPENCODE_LIMITS_JSON` dans .env (fusionner avec les
+réglages déjà présents ; voir `config/c15-limits.example.json`) :
+
+| Clé | Défaut |
+| --- | --- |
+| `v2_native_provider.preflight_attempts` | 3 |
+| `v2_native_provider.preflight_retry_delay` | 2 s |
+| `v2_real_publish.http_attempts` (GET uniquement) | 3 |
+| `v2_real_publish.retry_delay` | 5 s (progressif) |
+| `v2_real_publish.retry_after_max_sec` | 60 s (au-delà, arrêt) |
+| `v2_actions_node_deps.download_attempts` | 3 |
+
+Une valeur de 1 pour le nombre de tentatives désactive la reprise concernée.
+Les échecs techniques de la conception sont distingués d'une vraie demande de
+décision et enregistrés avec des diagnostics bornés, sans sortie brute ni secret.
+Une revue indisponible ne vaut jamais une validation.
+
 ## Prérequis et limites
 
 - Les images de `config/v2-direct/registry-r1221.json` doivent être accessibles

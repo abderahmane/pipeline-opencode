@@ -11,7 +11,8 @@ export function free(model) {
     zero(t?.input) && zero(t?.output) && t.cache && typeof t.cache === 'object' &&
     Object.values(t.cache).every(zero));
 }
-export async function install(ctx, report, options) {
+export async function install(ctx, report, options, phase = () => {}) {
+  phase("options");
   const {provider, id, calls, seconds, key, root = '/work', preflight = false} = options;
   if (!Object.hasOwn(routes,provider) || !id || !Number.isSafeInteger(calls) || calls < 1 ||
       !Number.isSafeInteger(seconds) || seconds < 1 || !key) throw Error('native-guard-setup');
@@ -21,6 +22,7 @@ export async function install(ctx, report, options) {
   // Remove all alternative models, including any paid title/summary fallback.
   // Keep the selected native definition, not a synthetic zero-price override.
   let admitted = false;
+  phase("model");
   await ctx.model.transform(editor => {
     admitted = false;
     for (const model of editor.list()) {
@@ -33,6 +35,7 @@ export async function install(ctx, report, options) {
   const identity = event => {
     if (event.model?.providerID !== provider || event.model?.id !== id) deny('native-model-mismatch');
   };
+  phase("session-hooks");
   await ctx.session.hook('http.request', async event => {
     if (preflight) deny('native-request-refused');
     identity(event);
@@ -64,6 +67,7 @@ export async function install(ctx, report, options) {
   const within = (p, base) => p === base || p.startsWith(base + '/');
   const readable = [root, '/usr/share/doc', '/opt/opencode-v2'];
   const secret = /^(?:\.git|\.ssh|\.env(?:\..*)?|\.npmrc|\.netrc|\.aws|\.gnupg|\.kube|\.docker|\.git-credentials|\.pypirc|\.pgpass|\.vault-token|\.terraform|\.gcloud|id_rsa.*|id_ed25519.*|id_ecdsa.*|\.opencode|opencode\.jsonc?|\.mcp\.json|.*\.(?:pem|key|p12|pfx)|credentials.*\.json|secrets\.json)$/i;
+  phase("tool-hook");
   await ctx.tool.hook('execute.before', event => {
     const tool = event.tool;
     if (!['read','edit','write','glob','grep'].includes(tool)) deny('native-tool-protected');
@@ -94,10 +98,18 @@ export async function install(ctx, report, options) {
       }
     }
   });
+  phase("report");
   report({event:'setup'});
 }
 export default {id:'pipeline.r1221.native-guard',async setup(ctx) {
-  const fd = fs.openSync(log,'wx',0o600); fs.closeSync(fd);
+  // Do not reuse or overwrite an existing evidence file.
+  try {
+    const fd = fs.openSync(log,'wx',0o600); fs.closeSync(fd);
+  } catch {
+    console.error('native-guard-log-open');
+    process.exit(70);
+  }
+  let current = 'options';
   const report = row => fs.appendFileSync(log,JSON.stringify(row)+'\n',{mode:0o600});
   const full = process.env.PIPELINE_NATIVE_MODEL || '';
   const split = full.indexOf('/');
@@ -105,11 +117,11 @@ export default {id:'pipeline.r1221.native-guard',async setup(ctx) {
   try {
     await install(ctx,report,{provider,id,calls:Number(process.env.PIPELINE_NATIVE_CALLS),
       seconds:Number(process.env.PIPELINE_NATIVE_SECONDS),key:routes[provider] ? process.env[routes[provider].env] : undefined,
-      preflight:process.env.PIPELINE_NATIVE_PREFLIGHT==='1'});
+      preflight:process.env.PIPELINE_NATIVE_PREFLIGHT==='1'}, step => { current = step; });
   } catch {
     // Native client must not proceed on a partially installed cost guard.
-    report({event:'denied',reason:'native-guard-setup'});
-    console.error('native-guard-setup');
+    try { report({event:'denied',reason:'native-guard-setup'}); } catch { /* still fail closed */ }
+    console.error('native-guard-setup', 'native-guard-' + current);
     process.exit(70);
   }
 }};
