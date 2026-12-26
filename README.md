@@ -47,6 +47,8 @@ make run-agent ISSUE=123 DRY_RUN=false PUBLISH=true    # MR brouillon
 Hôtes pris en charge et modèle de confiance : [LIVE Docker](docs/v2/LIVE-DOCKER.md).
 Configuration, VM facultative, IPC et tests : [guide opérateur V2](docs/v2/OPERATEUR-V2.md).
 
+[Workflow complet V2/V3 — Phases, agents et configuration](docs/v2/PIPELINE-WORKFLOW.md)
+
 ## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.

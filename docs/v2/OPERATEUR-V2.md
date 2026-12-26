@@ -1,6 +1,8 @@
 # Guide opérateur V2 / V3
 
-Sections détaillées déplacées depuis le [README](../../README.md).
+Sections détaillées déplacées depuis le [README](../../README.md). Phases, agents,
+modèles et paramètres : [workflow complet V2/V3](PIPELINE-WORKFLOW.md), qui fait
+référence.
 
 ### Issue GitLab réelle : lancement local V2 (V3 intégrée)
 
@@ -69,7 +71,9 @@ le proxy. Ne jamais fournir ces identifiants au service `agent`.
 
 ## Candidat V3 — extensions facultatives V3.8 à V3.29 C5
 
-Le socle V3.0–V3.7 reste distinct de V1/V2. Les extensions sont disponibles dans les modules Python V3 du répertoire `scripts/` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.
+V3 est intégrée dans V2 : il n'y a pas de second moteur opérationnel. Les modules
+ci-dessous sont des extensions candidates, non raccordées au parcours d'une issue
+(seul le contrôle facultatif du modèle actif l'est). Les extensions sont disponibles dans les modules Python V3 du répertoire `scripts/` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.
 
 Les lots V3.8–V3.14 sont une [reconstruction locale sur notes fonctionnelles](../../V3_08_14_RECONSTRUCTION.md), non les sources historiques originales.
 
