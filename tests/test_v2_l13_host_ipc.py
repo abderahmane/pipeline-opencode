@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from opencode_pipeline import host_ipc, opencode_runner
+from opencode_pipeline import opencode_runner
+from opencode_pipeline import v3_host_ipc as host_ipc
 from opencode_pipeline.host_slots import Gate, bound
 from opencode_pipeline.parallel_slots import (
     Attempt,
@@ -247,7 +248,7 @@ def test_real_two_worker_processes_and_noninherited_fd(tmp_path):
     # subprocess does not inherit it; this is not UID/proc sandbox proof.
     code = '''
 import os, socket, subprocess, sys, time
-from opencode_pipeline.host_ipc import RemoteSlots
+from opencode_pipeline.v3_host_ipc import RemoteSlots
 from opencode_pipeline.parallel_slots import Attempt, Lease
 fd = int(sys.argv[1]); run = sys.argv[2]; repo = sys.argv[3]; iid = int(sys.argv[4])
 proxy = RemoteSlots(socket.socket(fileno=fd), Lease(run, repo, iid))
@@ -293,8 +294,8 @@ proxy.close()
 @pytest.mark.parametrize('transport', ['auto', 'stream'])
 @pytest.mark.parametrize('fault', [None, 'crash', 'proof', 'stop', 'partial'])
 def test_ipc_controller_real_worker_lifecycle(tmp_path, fault, transport):
-    from opencode_pipeline.host_controller import IpcController
     from opencode_pipeline.multi_repo import Coordinator
+    from opencode_pipeline.v3_host_controller import IpcController
     from tests.test_v2_l12_admission import pa_issue
     from tests.test_v2_l13_option_a import POLICY, layout, make_context
     from tests.test_v2_l13_option_a import A as lease
@@ -307,7 +308,7 @@ def test_ipc_controller_real_worker_lifecycle(tmp_path, fault, transport):
     coordinator = Coordinator(slots, layout(tmp_path, slots), context)
     code = '''
 import os, sys, time
-from opencode_pipeline.host_ipc import worker_gate
+from opencode_pipeline.v3_host_ipc import worker_gate
 from opencode_pipeline.parallel_slots import Lease
 class Boundary:
     def invoke(self, call, deadline): return call()

@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from opencode_pipeline import agent_runner, cgroups
-from opencode_pipeline.host_ipc import HostSession, RemoteSlots, _valid_id
 from opencode_pipeline.host_slots import T
 from opencode_pipeline.parallel_slots import Attempt, SlotError
 from opencode_pipeline.runtime_guard import require_v1
+from opencode_pipeline.v3_host_ipc import HostSession, RemoteSlots, _valid_id
 
 REPOS = ('fixture-backend', 'fixture-frontend')
 LIMIT = 1024 * 1024
