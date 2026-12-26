@@ -11,6 +11,7 @@ import shlex
 from collections import Counter
 from typing import Any
 
+from .operational_limits import setting
 from .v2_failure_detail import CommandOutcomeError, agent_output_diagnostic
 from .v2_ledger import digest
 from .v2_session_audit import active_empty, terminal_succeeded
@@ -18,6 +19,26 @@ from .v2_session_audit import active_empty, terminal_succeeded
 RESULT = '/tmp/r1221-command-messages.json'
 SAMPLE = '/tmp/r1221-command-sample'
 MAX_FIXTURE_SAMPLES = 60
+CONTROLLER_TASK = 'pipeline-task'
+
+
+def register_task(cfg: str, agent: str) -> str:
+    """Pass a plain task through the same native session API as ECC.
+
+    This is controller-local, not an ECC catalogue command. Preserve the
+    selected agent, model, permissions and guard; no new tools or policies.
+    """
+    row = json.loads(cfg)
+    if row.get('default_agent') != agent or agent not in row['agents']:
+        raise ValueError('native-task-agent-profile')
+    if row.get('commands', {}) != {}:
+        raise ValueError('native-task-command-conflict')
+    row['commands'] = {CONTROLLER_TASK: {
+        'description': 'Controller task',
+        'template': '$ARGUMENTS',
+        'agent': agent,
+    }}
+    return json.dumps(row, sort_keys=True)
 
 
 def _root_ledger_matches(rows: list[dict[str, Any]], ledger: list[dict[str, Any]]) -> bool:
@@ -109,7 +130,56 @@ def fixture_command_ready(raw: bytes, active: bytes, expected: str) -> bool:
     return fixture_command_observation(raw, active, expected)[0]
 
 
-def launcher(prompt: str, agent: str, model: str, command: str, *, settle_fixture: bool = False) -> str:
+def _native_readiness(seconds: int) -> str:
+    # GET only, with the server's guard initially disarmed. Never expose
+    # raw OpenCode logs: they may contain credentials or repository data.
+    return r'''proof=/tmp/r1221-native-http.jsonl
+boot_end=$(($(date +%s)+READY_SECONDS))
+ready=0
+while [ "$(date +%s)" -lt "$boot_end" ]; do
+    kill -0 "$pid" 2>/dev/null || break
+    if { [ -e "$proof" ] || [ -L "$proof" ]; } &&
+       { [ ! -f "$proof" ] || [ -L "$proof" ] ||
+         { [ -s "$proof" ] && [ "$(cat "$proof")" != '{"event":"setup"}' ]; }; }; then
+        echo native-command-guard-proof >&2
+        exit 70
+    fi
+    # Bounded metadata request against this very server (no standalone).
+    if timeout 10 /usr/local/bin/opencode api --server http://127.0.0.1:49374 GET /api/model >/tmp/r1221-command-ready.log 2>&1; then
+        if [ -f "$proof" ] && [ ! -L "$proof" ] &&
+           [ "$(cat "$proof")" = '{"event":"setup"}' ] && kill -0 "$pid" 2>/dev/null; then
+            ready=1
+            break
+        fi
+        # A successful API with missing guard evidence is not admission.
+        echo native-command-guard-proof >&2
+        exit 70
+    fi
+    sleep 1
+done
+if [ "$ready" != 1 ]; then
+    echo native-command-server-startup >&2
+    # Fixed categories only. No log contents or values are transmitted.
+    for category in native-guard-log-open native-guard-options native-guard-model native-guard-session-hooks native-guard-tool-hook native-guard-report; do
+        if grep -Fq "$category" /tmp/r1221-command-server.log /tmp/r1221-command-ready.log 2>/dev/null; then
+            printf '%s\n' "$category" >&2
+        fi
+    done
+    if grep -Eiq 'models\.opencode\.ai|models\.dev|catalog' /tmp/r1221-command-server.log /tmp/r1221-command-ready.log 2>/dev/null; then echo native-preflight-catalog >&2; fi
+    if grep -Eiq 'ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|network error|timeout' /tmp/r1221-command-server.log /tmp/r1221-command-ready.log 2>/dev/null; then echo native-preflight-network >&2; fi
+    if grep -Eiq 'unauthorized|authentication failed|HTTP.?401|HTTP.?403|invalid api key' /tmp/r1221-command-server.log /tmp/r1221-command-ready.log 2>/dev/null; then echo native-preflight-auth >&2; fi
+    if grep -Eiq 'configinvaliderror|configvalidationerror|EACCES|EROFS|permission denied|certificate verify|SQLITE|ENOSPC' /tmp/r1221-command-server.log /tmp/r1221-command-ready.log 2>/dev/null; then echo native-preflight-config >&2; fi
+    exit 70
+fi
+# Recheck proof immediately before arming. No preflight file is deleted;
+# evidence and budget belong to the same live server process.
+[ -f "$proof" ] && [ ! -L "$proof" ] && [ "$(cat "$proof")" = '{"event":"setup"}' ] &&
+    kill -0 "$pid" 2>/dev/null || { echo native-command-guard-proof >&2; exit 70; }
+(umask 077; set -C; printf '%s' 1 > /tmp/r1221-preflight-attempt; printf '%s' ready > /tmp/r1221-native-armed)
+'''.replace('READY_SECONDS', str(seconds))
+
+
+def launcher(prompt: str, agent: str, model: str, command: str, *, settle_fixture: bool = False, native_guard_gate: bool = False) -> str:
     provider, _, identifier = model.partition('/')
     def arg(value: dict[str, object]) -> str:
         return shlex.quote(json.dumps(value, ensure_ascii=False))
@@ -138,6 +208,23 @@ api session.switchModel --param "sessionID=$sid" --data ''' + arg({'model': {'pr
 api session.command --param "sessionID=$sid" --data ''' + arg({'name': command, 'text': prompt}) + r''' >/dev/null
 api POST "/api/experimental/session/$sid/wait" --data '{}' >/dev/null
 '''
+    if command == CONTROLLER_TASK:
+        script = script.replace('ECC native command', 'Controller task', 1)
+    if native_guard_gate:
+        if settle_fixture or provider not in ('opencode', 'openrouter'):
+            raise ValueError('native-command-gate-profile')
+        # One server, one guard proof, one session. Never start a separate
+        # standalone runtime, and never allow inference before the proof.
+        script = script.replace(
+            '/usr/local/bin/opencode serve',
+            'export PIPELINE_NATIVE_REQUIRE_ARM=1\n'
+            '[ ! -e /tmp/r1221-native-armed ] && [ ! -L /tmp/r1221-native-armed ] && '
+            '[ ! -e /tmp/r1221-native-http.jsonl ] && [ ! -L /tmp/r1221-native-http.jsonl ] '
+            '|| { echo native-command-guard-proof >&2; exit 70; }\n'
+            '/usr/local/bin/opencode serve', 1)
+        old = script[script.index('ready=0\n'):script.index('api session.create')]
+        gate = _native_readiness(setting('v2_native_provider.command_ready_seconds', 60))
+        script = script.replace(old, gate, 1)
     if not settle_fixture:
         return script + r'''api GET "/api/session/$sid/message?limit=20" >''' + RESULT + '\n)'
     return script + r'''

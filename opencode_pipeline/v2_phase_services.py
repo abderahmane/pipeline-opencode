@@ -7,14 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from . import acceptance, design_review, ecc
+from . import acceptance, design_review, ecc, v2_design_review
 from . import v2_semantic_scope as scope
 from .v2_failure_detail import failure_detail
 from .v2_progress import ProgressCallback, emit
@@ -237,45 +236,112 @@ class Services:
             elif status != 'PLAN_READY':
                 self.invalid_preplan('design-plan')
             return ('\nECC plan (untrusted advisory data):\n'+text[:12000]) if text else ''
+        v2_design_review.validate_options(self.options, self.model)
         emit(self.progress,'DESIGN_PLAN')
         name = self.issue['project']
         chosen = self.options.get('design_model') or self.model
-        text = self.call(raw,'design_plan',PLAN_PROTOCOL+'\n'+design_review.build_design_prompt(name,task),command='plan',model=chosen)
-        if re.search(r'(?im)^\s*(?:\*\*)?DECISION_REQUIRED(?:\*\*)?\s*(?::.*)?$',text):
+        roles = v2_design_review.reviewers(self.options)
+        cycles = v2_design_review.correction_cycles(self.options)
+        design_mode = v2_design_review.mode(self.options.get('design_mode', 'strict'))
+        # The same host recognizer used at final acceptance identifies process
+        # criteria; no model gets to classify these as already satisfied.
+        host_ids = [c.cid for c in self.criteria if controller_criterion(c, {}, []) is not None]
+        contract = v2_design_review.controller_contract(self.options, host_ids)
+        planner_rules = PLAN_PROTOCOL + v2_design_review.PLAN_RULES + contract
+        prompt = planner_rules+'\n'+design_review.build_design_prompt(name,task)
+        if len(prompt.encode()) > v2_design_review.PROMPT_BUDGET:
+            self.block_preplan('design-evidence-budget')
+            return ''
+        text = self.call(raw,'design_plan',prompt,command='plan',model=chosen)
+        if plan_status(text) == 'DECISION_REQUIRED':
             self.block_preplan('design-decision-required')
             return ''
-        plan = design_review.parse_plan(text)
+        plan = v2_design_review.complete_plan(text)
         if not plan:
             self.invalid_preplan('design-plan')
             return ''
-        for cycle in range(1+max(0,int(self.options.get('design_cycles',1)))):
-            findings: list[tuple[str, design_review.Finding]] = []
+        ledger = v2_design_review.Ledger()
+        retry_left = v2_design_review.format_retry_enabled(self.options)
+        for cycle in range(1+cycles):
             emit(self.progress,'DESIGN_REVIEW')
-            for reviewer in ('design','requirements','security'):
+            digest = hashlib.sha256(plan.encode()).hexdigest()
+            for reviewer in roles:
                 command = 'security' if reviewer=='security' else 'code-review'
-                text = self.call(raw,'design_review',design_review.build_review_prompt(reviewer,name,task,plan),command=command,
-                    model=self.options.get('design_'+reviewer+'_model') or chosen)
-                result = design_review.parse_review(text,reviewer,cycle)
-                if result is None:
+                emit(self.progress,'DESIGN_REVIEW_'+reviewer.upper())
+                review_prompt = (v2_design_review.functional_prompt(name,task,plan) if reviewer=='functional'
+                                 else design_review.build_review_prompt(reviewer,name,task,plan))
+                prompt = (review_prompt + v2_design_review.REVIEW_RULES + contract
+                          + ledger.review_prompt(reviewer))
+                if len(prompt.encode()) > v2_design_review.PROMPT_BUDGET:
+                    self.block_preplan('design-evidence-budget')
+                    return ''
+                model_role = 'design' if reviewer=='functional' else reviewer
+                reviewer_model = self.options.get('design_'+model_role+'_model') or chosen
+                meta = dict(reviewer=reviewer, design_cycle=cycle+1, design_mode=design_mode, plan_sha256=digest)
+                row = self.call_row(raw,'design_review',prompt,command=command,model=reviewer_model)
+                row.update(meta)
+                self.rows.append(row)
+                text = row.get('text','') if row.get('status')=='COMPLETED' else ''
+                valid = ledger.review(text,reviewer,plan,contract)
+                if (not valid and retry_left and row.get('status')=='COMPLETED'
+                        and v2_design_review.retry_missing_review_format(text)):
+                    # Re-evaluate only this read-only role and the exact same
+                    # plan. Earlier verified roles and ledger remain intact.
+                    retry_left = False
+                    row.update(verdict='UNVERIFIABLE',reason=ledger.last_error)
+                    retry_prompt = prompt+'\nFORMAT RETRY: independently review the same plan and return the exact JSON contract. Preserve all blockers and prior IDs.'
+                    if len(retry_prompt.encode()) > v2_design_review.PROMPT_BUDGET:
+                        self.block_preplan('design-evidence-budget')
+                        return ''
+                    row['kind'] = 'design_review_format_retry'
+                    row = self.call_row(raw,'design_review',retry_prompt,command=command,model=reviewer_model)
+                    row.update(meta)
+                    self.rows.append(row)
+                    text = row.get('text','') if row.get('status')=='COMPLETED' else ''
+                    valid = ledger.review(text,reviewer,plan,contract)
+                if not valid:
+                    if row.get('status')=='COMPLETED':
+                        row.update(verdict='UNVERIFIABLE',reason=ledger.last_error)
                     self.invalid_preplan('design-review')
                     return ''
-                if result:
-                    findings.extend((reviewer,f) for f in result.blocking)
-            if not findings:
-                break
-            if cycle>=int(self.options.get('design_cycles',1)):
+                row['verdict'] = 'FAIL' if any(c.status=='open' for c in ledger.prior(reviewer)) else 'PASS'
+            pending = ledger.outstanding()
+            self.rows.append({'kind':'design_ledger','status':'COMPLETED','verdict':'FAIL' if pending else 'PASS',
+                              'design_cycle':cycle+1,'design_mode':design_mode,'plan_sha256':digest,
+                              'blocking_open':len(pending),'advisory_count':len(ledger.advisories),
+                              'text':ledger.record(pretty=True) + '\nConstats consultatifs : '
+                                     + json.dumps(ledger.advisories,ensure_ascii=False,indent=2)})
+            if not pending:
+                context = design_review.plan_block(plan) + contract + ledger.implementation_context()
+                if len((task+context).encode()) > v2_design_review.PROMPT_BUDGET:
+                    self.block_preplan('design-evidence-budget')
+                    return ''
+                return context
+            if cycle >= cycles:
                 self.block_preplan('design-findings-unresolved')
                 return ''
-            text = self.call(raw,'design_plan',design_review.build_revise_prompt(name,task,plan,findings),command='plan',model=chosen)
+            emit(self.progress,'DESIGN_PLAN')
+            # All old blockers (including closed ones) and useful advisories
+            # remain visible. Only the independent reviewer can close/reopen.
+            prompt = (planner_rules + '\n'+design_review.build_design_prompt(name,task)
+                      + '\nPlan actuel :\n'+plan
+                      + '\nRegistre cumulatif à traiter et préserver :\n'+ledger.record()
+                      + ledger.implementation_context()
+                      + '\nRéviser le bloc canonique COMPLET ; corriger ou réfuter chaque finding '
+                        'par une indication précise dans le bloc, sans perdre les corrections déjà validées.')
+            if len(prompt.encode()) > v2_design_review.PROMPT_BUDGET:
+                self.block_preplan('design-evidence-budget')
+                return ''
+            text = self.call(raw,'design_plan',prompt,command='plan',model=chosen)
             if plan_status(text) == 'DECISION_REQUIRED':
                 self.block_preplan('design-decision-required')
                 return ''
-            revised = design_review.parse_plan(text)
+            revised = v2_design_review.complete_plan(text)
             if not revised:
                 self.invalid_preplan('design-plan')
                 return ''
             plan = revised
-        return design_review.plan_block(plan)
+        raise AssertionError('design-cycle-exhausted')
 
     def after_tests(self, repo: Path, raw: bytes, report: dict[str, Any],
                     generate: Callable[[bytes, str], Path]) -> dict[str, Any]:

@@ -170,6 +170,8 @@
   "v2_real_publish.retry_delay": 5,
   "v2_actions_node_deps.download_attempts": 3,
   "v2_actions_node_deps.retry_delay": 5,
+  "v2_native_provider.command_startup_mode": 2,
+  "v2_native_provider.command_ready_seconds": 60,
   "v2_native_provider.preflight_attempts": 3,
   "v2_native_provider.preflight_retry_delay": 2,
   "v2_real_publish.retry_after_max_sec": 60

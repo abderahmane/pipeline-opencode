@@ -123,6 +123,10 @@ make agent-up-v1 OMNIROUTE=1
 
 Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DESIGN_REVIEW_MODEL*` sont décrites dans [`.env.example`](.env.example). Les modèles `opencode/*` et ceux d’OmniRoute correspondent à des fournisseurs distincts : utiliser des identifiants effectivement accessibles dans le conteneur, avec les autorisations adaptées.
 
+| Paramètre V2 | Valeur par défaut | Usage |
+| --- | --- | --- |
+| `DESIGN_REVIEW_MODE` | `strict` | `fast` fusionne les revues design/exigences, conserve la revue sécurité et limite les révisions à une. Voir [LIVE Docker](docs/v2/LIVE-DOCKER.md). |
+
 Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualification images et modèle central V3) sont détaillés dans [C16 — corrections et limites](V3_29_C16_CONSOLIDATION.md).
 
 ## Candidat V3 — extensions facultatives V3.8 à V3.29 C5

@@ -113,7 +113,7 @@ def stage(model: str, calls: int, seconds: int) -> str:
               'export PIPELINE_NATIVE_PREFLIGHT_ATTEMPTS=' + str(setting('v2_native_provider.preflight_attempts', 3)),
               'export PIPELINE_NATIVE_PREFLIGHT_RETRY_DELAY=' + str(setting('v2_native_provider.preflight_retry_delay', 2)),
               'export HTTPS_PROXY=' + PROXY_URL + ' HTTP_PROXY=' + PROXY_URL + ' ALL_PROXY=' + PROXY_URL,
-              'export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" all_proxy="$ALL_PROXY" NO_PROXY= no_proxy=']
+              'export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" all_proxy="$ALL_PROXY" NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost']
     return '\n'.join(lines) + '\n'
 
 

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 from urllib.parse import urlencode
 
+from .operational_limits import setting
 from .v2_docker import DockerError, WorkVolume
 from .v2_failure_detail import (
     AgentExit,
@@ -84,6 +85,8 @@ while [ "$preflight_attempt" -lt "$PIPELINE_NATIVE_PREFLIGHT_ATTEMPTS" ]; do
         printf '%s\n' native-preflight-config >&2
         break
     fi
+    if grep -Eiq 'models\.opencode\.ai|models\.dev|catalog' "$preflight_log"; then printf '%s\n' native-preflight-catalog >&2; fi
+    if grep -Eiq 'unauthorized|authentication failed|HTTP.?401|HTTP.?403|invalid api key' "$preflight_log"; then printf '%s\n' native-preflight-auth >&2; fi
     # Never replay a denied guard, inference or malformed evidence.
     # The API metadata operation ran without a task; the preflight hook forbids inference.
     if { [ -e "$proof" ] || [ -L "$proof" ]; } && { [ ! -f "$proof" ] || [ -L "$proof" ] || { [ -s "$proof" ] && [ "$(cat "$proof")" != '{"event":"setup"}' ]; }; }; then
@@ -319,26 +322,36 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
             raise ValueError('ecc-hook-agent-profile')
         cfg = configure(cfg, **({'native': True} if native else {}))
         launcher = 'set -eu\n' + stage() + launcher
+    shared_command_server = False
+    session_command = native_command
     if native_calls is not None:
         import shlex
 
         from . import v2_native_provider as provider
         # Register ECC first, then the native guard; keep both trusted packages.
         cfg = provider.configure(cfg)
-        launcher = 'set -eu\n' + (stage() + ('export ECC_HOOK_PROFILE='+ecc_profile+'\n' if ecc_profile in ('minimal','standard','strict') else '') + 'export ECC_DISABLED_HOOKS='+shlex.quote(ecc_disabled_hooks)+'\n' if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + NATIVE_WAIT
+        shared_command_server = setting('v2_native_provider.command_startup_mode', 2) == 2
+        if shared_command_server and native_command is None:
+            from .v2_command_api import CONTROLLER_TASK, register_task
+            cfg = register_task(cfg, agent)
+            session_command = CONTROLLER_TASK
+        launcher = 'set -eu\n' + (stage() + ('export ECC_HOOK_PROFILE='+ecc_profile+'\n' if ecc_profile in ('minimal','standard','strict') else '') + 'export ECC_DISABLED_HOOKS='+shlex.quote(ecc_disabled_hooks)+'\n' if ecc_observation is not None else '') + provider.stage(model, native_calls, timeout) + 'export OPENCODE_CONFIG_CONTENT="$1"\n' + (WAIT if shared_command_server else NATIVE_WAIT)
     if native_command is not None:
         if native_command not in names() or native_command not in json.loads(cfg).get('commands', {}):
             raise ValueError('ecc-native-command-not-registered')
+    # Plain native tasks and ECC commands share the same guard/server lifecycle.
+    # Only the original, explicitly requested ECC command is catalogue-checked.
+    if session_command is not None:
         from .v2_command_api import launcher as command_launcher
         entry = '(umask 022; /usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2")'
-        if external_command_fixture or external_live_command:
+        if external_command_fixture or external_live_command or shared_command_server:
             entry = '/usr/local/bin/opencode run --standalone --agent "$3" --model "$4" --format json -- "$2"'
         if launcher.count(entry) != 1:
             raise ValueError('ecc-native-command-launcher-mismatch')
-        launcher = launcher.replace(entry, command_launcher(prompt, agent, model, native_command,
-                                                             settle_fixture=external_command_fixture), 1)
+        launcher = launcher.replace(entry, command_launcher(prompt, agent, model, session_command,
+                                                             settle_fixture=external_command_fixture, native_guard_gate=shared_command_server), 1)
     create_options: _NativeCreate = {'native_ip': parallel_slot or True} if native else {}
-    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([native_command] if native_command else [])], stdin=True, **create_options)
+    volume.create(name, image, role, network, '/bin/sh', ['-c', launcher, 'r10-agent', cfg, prompt, agent, model, *([session_command] if session_command else [])], stdin=True, **create_options)
     docker = volume.docker
     deadline = time.monotonic() + timeout
     def collect_native(require_success: bool = False) -> dict[str, Any]:
@@ -454,7 +467,7 @@ def agent_snapshot(volume: WorkVolume, image: str, network: str, cfg: str, promp
                         raise ValueError('ecc-hook-evidence-mutated')
                     ecc_observation.update(observe(one))
             command_output = None
-            if native_command is not None:
+            if session_command is not None:
                 from .v2_command_api import RESULT, text_events
                 messages = docker.command('exec', name, 'cat', RESULT, limit=8*1024**2, timeout=10)
                 if any(v and v in messages for v in forbidden):

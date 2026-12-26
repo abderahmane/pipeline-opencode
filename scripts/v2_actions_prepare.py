@@ -480,11 +480,11 @@ def prepare(out: Path, profile: str, provider_name: str, provider_url: str, stag
     if primary_host is None:
         raise ValueError('provider-host-missing')
     hosts = [primary_host]
-    # The native client obtains its public model definitions from models.dev.
-    # Only its official catalogue is added; the proxy still denies all other hosts.
+    # OpenCode 2.x fetches the public catalogue via models.opencode.ai.
+    # Retain the older catalogue hostname for compatibility; never allow a wildcard.
     if native:
         from opencode_pipeline.v2_native_provider import ROUTES
-        hosts.append('models.dev')
+        hosts.extend(('models.dev', 'models.opencode.ai'))
         for provider_name in native_providers:
             if provider_name in ROUTES:
                 native_host = urlsplit(ROUTES[provider_name][0]).hostname

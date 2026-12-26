@@ -91,6 +91,86 @@ Les échecs techniques de la conception sont distingués d'une vraie demande de
 décision et enregistrés avec des diagnostics bornés, sans sortie brute ni secret.
 Une revue indisponible ne vaut jamais une validation.
 
+## Démarrage de toutes les opérations natives
+
+En mode natif, toutes les opérations utilisent par défaut un seul serveur OpenCode
+privé sur loopback : le garde est installé dans ce serveur, la commande de
+métadonnées doit terminer et une preuve exacte doit être présente avant
+l'armement du garde. Aucune session ni inférence n'est demandée avant cette
+admission. Les requêtes IA restent filtrées par modèle, prix nul, URL et budget ;
+la preuve du même serveur est contrôlée après exécution. Un défaut de preuve,
+de démarrage ou de catalogue ne vaut jamais autorisation. Aucun repli de modèle
+ou replay de commande IA n'est ajouté.
+
+Le proxy autorise les hôtes de catalogue publics exacts `models.dev` et
+`models.opencode.ai` (OpenCode 2.x), en plus des hôtes de fournisseur déjà
+configurés. Pas de wildcard ni de désactivation TLS. Seul loopback est exclu
+du proxy, pas les hôtes externes.
+
+Réglages via `OPENCODE_LIMITS_JSON` (fusionner avec les réglages existants) :
+
+| Clé | Défaut | Valeurs |
+| --- | --- | --- |
+| `v2_native_provider.command_startup_mode` | 2 | 2 = serveur partagé, 1 = préflight historique séparé |
+| `v2_native_provider.command_ready_seconds` | 60 | 1 à 120 secondes, dans le budget total de la session |
+
+Le développement, les corrections, le refactoring et les revues sans commande
+ECC explicite utilisent la commande locale du contrôleur `pipeline-task` dans
+le même protocole de session. Ce n'est pas une commande du catalogue ECC et
+elle ne change ni l'agent, ni ses permissions, ni les hooks, ni le modèle.
+Seules les lectures de métadonnées avant armement sont répétées, dans le délai
+prévu, jamais la commande IA. Le mode 1 rétablit le comportement historique
+pour les opérations natives. V1 et le transport gateway restent inchangés.
+Les erreurs de démarrage du serveur sont classées sans divulguer le contenu
+des journaux ni les identifiants. Un échec définitif reste bloquant ; cette
+reprise de métadonnées dans une session n'est pas une reprise d'une exécution
+LIVE terminée (son espace temporaire privé est nettoyé).
+
+## Convergence de la conception V2
+
+`DESIGN_REVIEW_MODE=strict` (défaut) conserve les trois rôles indépendants et
+respecte `DESIGN_REVIEW_MAX_CYCLES`. `fast` fusionne design/exigences dans
+une seule session et garde une session sécurité indépendante. Le mode rapide
+exige TDD, ECC code/sécurité, AgentShield, échec fermé des revues et acceptation
+actifs ; il applique au plus une révision (0 si MAX_CYCLES=0). Les modèles
+effectifs configurés pour design et requirements doivent être identiques en
+mode rapide. Aucun changement à V1.
+
+Budget nominal : 4 sessions de conception par cycle en strict (plan + 3
+revues), 3 en fast (plan + fonctionnel + sécurité), donc au maximum 6 sessions
+en fast avec une révision. Un seul réessai de format est autorisé par run
+si `DESIGN_REVIEW_FORMAT_RETRY=true` (défaut), soit jusqu'à 7 sessions en fast :
+uniquement sur un `VERDICT: PASS` générique isolé, sans JSON ou findings.
+Le même reviewer relit le même plan ; les autres reviews et le registre
+restent acquis. Aucun réessai d'un JSON invalide, verdict négatif, finding
+ou résolution manquante. Mettre la variable à `false` pour le désactiver.
+Ce n'est pas une garantie de durée : chaque session
+conserve les budgets `V2_REVIEW_CALLS` et `V2_REVIEW_SECONDS`.
+
+Tous les rôles lisent le même bloc canonique complet et le contrat des étapes
+**futures** du contrôleur : RED/GREEN/REFACTOR, suite de tests, revues, AgentShield,
+preuves d'acceptation et résumé. Le plan n'est pas une preuve d'exécution.
+Les anciens blockers sont conservés sous des IDs stables et réexaminés par
+leur reviewer à chaque révision, y compris ceux précédemment résolus. Une
+résolution requiert une citation effectivement présente dans le plan courant
+ou le contrat ; la pertinence sémantique reste jugée par le reviewer.
+Le champ canonique est `resolutions`. L'alias observé en LIVE
+`prior_findings_resolutions` est accepté seul, avec les mêmes contrôles
+d'IDs, de statut et de preuve ; deux champs simultanés ou des clés inconnues
+sont refusés. Aucune réinterprétation des constats ni nouvelle inférence pour
+cet alias. Les erreurs de JSON, de champ, de finding ou de résolution sont
+distinguées dans les rapports contrôleur.
+Absence/erreur de verdict, ID omis, finding critique/élevé restant ou décision
+opérateur non résolue bloquent le développement. Les remarques moyennes/faibles
+restent des données consultatives, non une autorisation d'élargir le périmètre.
+Toutes les gates après développement restent inchangées.
+
+Les phases `DESIGN_REVIEW_FUNCTIONAL`, `DESIGN_REVIEW_DESIGN`,
+`DESIGN_REVIEW_REQUIREMENTS` et `DESIGN_REVIEW_SECURITY` identifient le rôle
+en cours. Les rapports enregistrent le cycle, l'empreinte du plan, le registre
+et le nombre de blockers ouverts. Le mode rapide n'est pas un mode de
+publication forcée.
+
 ## Prérequis et limites
 
 - Les images de `config/v2-direct/registry-r1221.json` doivent être accessibles

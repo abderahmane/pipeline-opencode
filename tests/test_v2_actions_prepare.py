@@ -262,7 +262,7 @@ def test_runtime_preparation_does_not_qualify_or_generate_proof(monkeypatch, tmp
     result = prep.prepare(out, 'node', 'opencode', 'https://opencode.ai/inference/openai/v1', phases.append, qualification=False)
     assert result['qualification'] == 'NOT_PERFORMED'
     assert phases == ['restore-pinned-images', 'extract-pinned-scanner-and-ecc', 'native-opencode-client', 'build-node-test-toolchain', 'build-proxy', 'runtime-resources-prepared']
-    assert (out/'build-contexts/proxy/allowlist.txt').read_text() == 'opencode.ai\nmodels.dev\n'
+    assert (out/'build-contexts/proxy/allowlist.txt').read_text() == 'opencode.ai\nmodels.dev\nmodels.opencode.ai\n'
     assert not (out/'ecc-joint-evidence.zip').exists()
     assert not (out/'test-image.json').exists()
     monkeypatch.setattr('opencode_pipeline.v2_image_lock.scanner_identity', lambda *_: None)

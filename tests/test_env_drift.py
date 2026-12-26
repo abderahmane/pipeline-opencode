@@ -19,6 +19,8 @@ _INDIRECT_CONSUMED = {
     "PIPELINE_CGROUP_VERSION": "v2_platform_policy.VERSION_ENV (cgroup du démon V2 LIVE)",
     "V2_ALLOW_AMD64_EMULATION": "v2_platform_policy.EMULATION_ENV (émulation amd64 explicite)",
     "V2_PREFLIGHT_LIVE_CONFIG": "trusted v2_actions dry-run validation settings mapping",
+    "DESIGN_REVIEW_FORMAT_RETRY": "trusted scripts/v2_actions.review_options (V2 only)",
+    "DESIGN_REVIEW_MODE": "trusted scripts/v2_actions.review_options and v2_design_review.validate_options (V2 only)",
     "V3_V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v3_v2_live_policy.preflight",
     "V2_REQUIRE_QUALIFIED_IMAGES": "trusted GitHub/local settings mapping in v2_actions",
 

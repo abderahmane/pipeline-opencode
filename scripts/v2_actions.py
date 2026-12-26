@@ -420,7 +420,7 @@ def review_options(env: dict, model: str) -> dict:
     from opencode_pipeline.v2_commit_policy import identity
 
     git_identity = identity(env.get('GIT_AUTHOR_NAME'), env.get('GIT_AUTHOR_EMAIL'))
-    return {'git_author_name':git_identity[0] if git_identity else None,
+    options = {'git_author_name':git_identity[0] if git_identity else None,
             'git_author_email':git_identity[1] if git_identity else None,
             'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
             'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
@@ -446,12 +446,17 @@ def review_options(env: dict, model: str) -> dict:
             'design_requirements_model':env.get('DESIGN_REVIEW_MODEL_REQUIREMENTS') or '',
             'design_security_model':env.get('DESIGN_REVIEW_MODEL_SECURITY') or '',
             'design_cycles':env.get('DESIGN_REVIEW_MAX_CYCLES') or '1',
+            'design_mode':env.get('DESIGN_REVIEW_MODE') or 'strict',
+            'design_format_retry':flag(env.get('DESIGN_REVIEW_FORMAT_RETRY') or 'true'),
             'review': enabled and env.get('ECC_CODE_REVIEW_ENABLED', 'true') != 'false',
             'security': enabled and env.get('ECC_SECURITY_REVIEW_ENABLED', 'true') != 'false',
             'shield': enabled and env.get('ECC_AGENTSHIELD_ENABLED', 'true') != 'false',
             'review_model': env.get('ECC_MODEL_REVIEW') or env.get('ECC_MODEL') or model,
             'security_model': env.get('ECC_MODEL_SECURITY') or env.get('ECC_MODEL') or model,
             'calls': env.get('V2_REVIEW_CALLS') or '20', 'seconds': env.get('V2_REVIEW_SECONDS') or '180'}
+    from opencode_pipeline.v2_design_review import validate_options
+    validate_options(options, model)
+    return options
 
 
 def run_with_progress(args: list, monitor: Path, timeout: int) -> subprocess.CompletedProcess[bytes]:
@@ -540,7 +545,7 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','preflight_attempts','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','preflight_attempts','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256','reviewer','design_cycle','design_mode','plan_sha256','blocking_open','advisory_count') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
@@ -551,6 +556,13 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         for key in ('requests', 'successful', 'preflight_attempts'):
             if type(item.get(key)) is int and 0 <= item[key] <= 100000:
                 summary[key] = item[key]
+        for field in ('design_cycle', 'blocking_open', 'advisory_count'):
+            if type(item.get(field)) is int and 0 <= item[field] <= 100000:
+                summary[field] = item[field]
+        if item.get('reviewer') in ('design','requirements','functional','security'):
+            summary['reviewer'] = item['reviewer']
+        if item.get('design_mode') in ('strict','fast'):
+            summary['design_mode'] = item['design_mode']
         rows.append(summary)
         # Use plain indented text so model-generated Markdown cannot create
         # GitLab quick actions, mentions or a fabricated status heading.
@@ -604,6 +616,9 @@ def preflight_limits(env: dict[str, str]) -> tuple[int, int, int, int]:
     for name in ('V2_NPM_METADATA_QUARANTINE', 'V2_PUBLIC_FINGERPRINT_REVIEW'):
         flag(env.get(name, 'true'))
     validate_limits()
+    from opencode_pipeline.v2_design_review import mode
+    mode(env.get('DESIGN_REVIEW_MODE') or 'strict')
+    flag(env.get('DESIGN_REVIEW_FORMAT_RETRY') or 'true')
     try:
         timeout = int(env.get('V2_TEST_TIMEOUT', '120'))
     except ValueError:
@@ -976,7 +991,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             print('INFO V2 | Revues consultatives : ' + json.dumps({k:review[k] for k in ('review','security','shield')}), flush=True)
         try:
             review_rounds = 1+max(0,int(review['review_fixes']))+max(0,int(review['acceptance_fixes']))
-            design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
+            from opencode_pipeline.v2_design_review import session_budget
+            design_rounds = session_budget(review)
             from opencode_pipeline.v2_issue_criteria import criteria
             acceptance_batches = (len(criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
             # At most one extra baseline session for generic AGENTS compliance.

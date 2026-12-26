@@ -192,7 +192,8 @@ def controller_criterion(criterion: acceptance.Criterion, report: dict, rows: li
         tests = [r for r in report.get('test_reports',[]) if r.get('kind')=='tests']
         ok = report.get('test_exit')==0 and bool(tests) and tests[-1].get('exit')==0
         proof = 'Contrôleur : dernière suite complète, code de sortie '+str(tests[-1].get('exit') if tests else 'absent')
-    elif text in ('revues ecc et agentshield executes','revues ecc et agentshield executees','revues ecc et agentshield avant publication'):
+    elif text in ('revues ecc et agentshield executes','revues ecc et agentshield executees','revues ecc et agentshield avant publication',
+                  'executer les revues ecc et agentshield','executer les revues ecc et agentshield avant publication'):
         latest = {r['kind']:r for r in rows if r.get('kind') in ('review','security','shield')}
         ok = all(latest.get(k,{}).get('status')=='COMPLETED' for k in ('review','security','shield'))
         proof = 'Contrôleur : '+', '.join(k+'='+str(latest.get(k,{}).get('status','ABSENT')) for k in ('review','security','shield'))

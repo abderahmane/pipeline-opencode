@@ -29,7 +29,7 @@ from .v2_worktree_guard import pack_tree
 
 TITLES = {'review_format_retry':'Relecture ECC — réponse non structurée', 'security_format_retry':'Sécurité ECC — réponse non structurée', 'scope_segment':'Périmètre — segment', 'scope_synthesis':'Périmètre — synthèse', 'scope_format_retry':'Périmètre — réponse non structurée', 'scope_review':'Contrôle différentiel du périmètre fonctionnel', 'review': 'Relecture ECC', 'security': 'Revue de sécurité ECC',
           'shield': 'AgentShield', 'ecc_command':'Commande ECC', 'tdd_refactor':'TDD - REFACTOR', 'tdd_baseline':'TDD - baseline', 'tdd_red':'TDD - RED', 'characterization_tests':'Tests de caractérisation', 'tests': 'Tests', 'prior_tests': 'Tests de non-régression',
-          'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC',
+          'design_plan':'Plan de conception ECC', 'design_review':'Revue de conception ECC', 'design_review_format_retry':'Conception ECC — réponse non structurée', 'design_ledger':'Registre cumulatif de conception',
           'acceptance_baseline':'Conformité AGENTS.md — référence', 'summary_fr':'Résumé des résultats en français', 'acceptance':'Critères d’acceptation', 'acceptance_controller':'Validation des critères par le contrôleur', 'review_fix':'Correction après revue', 'commit_message':'Message de commit ECC', 'commit_message_validation':'Validation du message de commit'}
 AGENTS = {'review': ('code-review', 'code-reviewer'), 'security': ('security', 'security-reviewer')}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -108,7 +108,10 @@ def review_one(raw: bytes, prompt: str, out: Path, images: dict, seccomp: Path,
     # Native ECC templates often request a general code-review conclusion.
     # A task-specific machine protocol must also be present at the trusted
     # system/command layer, not only at the end of a long user prompt.
+    from .v2_design_review import REVIEW_RESPONSE_SCHEMA
     stage_protocol = {
+        'design_plan': 'When the controller requests a canonical plan block, write only one complete PLAN_DEBUT / PLAN_FIN block with every necessary detail inside it. Follow the controller contract; no fictitious completed process evidence. End with PLAN_READY or DECISION_REQUIRED.',
+        'design_review': 'Review the supplied canonical plan and controller contract. Do not require future host evidence to exist before coding. Retain every real blocker. No generic VERDICT. '+REVIEW_RESPONSE_SCHEMA,
         'commit_message': 'Return exactly one plain Conventional Commits subject of at most 72 characters. No review, markdown, Git commands, explanation or body. The controller alone commits.',
         'scope_segment': 'This is a functional differential packet review, not a generic code review. The controller requires exactly one final SCOPE_RESULT: JSON object with the exact evidence SHA256 and per-path source quotes and proof. Never replace it with a generic APPROVE or VERDICT. Preserve FAIL or UNVERIFIABLE when warranted.',
         'scope_synthesis': 'This is the global functional scope synthesis. Follow the exact SCOPE_RESULT JSON protocol and packet identity supplied by the controller. Never substitute a general code-review verdict. Preserve FAIL or UNVERIFIABLE when warranted.',
