@@ -32,14 +32,42 @@ jobs:
     container:
       image: python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
     steps:
+      # Git doit être disponible AVANT checkout : sans git, checkout peut
+      # télécharger une archive sans métadonnées Git. Les tests V2 utilisent
+      # aussi make (sans lancer d'image ni de fournisseur IA).
+      - name: Installer Git et Make avant checkout
+        run: |
+          apt-get update -qq && apt-get install -y -qq git make > /dev/null
+          git --version
+          make --version
       - name: Checkout
         uses: actions/checkout@v4
-      - name: git (tests git réels, pas de mock)
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Configurer le dépôt de test
         run: |
-          apt-get update -qq && apt-get install -y -qq git > /dev/null
+          # Le workspace du conteneur éphémère peut appartenir à l'UID du runner.
+          # V2 ignore les configurations Git globales : safe.directory seul
+          # ne suffit donc pas. Corriger le propriétaire du checkout CI,
+          # sans relâcher la politique Git du moteur.
+          chown -hR "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
           git config --global user.email "ci@example.com"
           git config --global user.name "CI"
+          git config --global commit.gpgsign false
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Vérifier le checkout Git isolé
+        run: |
+          set -eu
+          git_isolated() {
+            env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+              git -C "$GITHUB_WORKSPACE" -c core.hooksPath=/dev/null "$@"
+          }
+          actual=$(git_isolated rev-parse --verify HEAD)
+          test "$actual" = "$GITHUB_SHA"
+          git_isolated rev-parse --verify 'HEAD^{tree}'
+          dirty=$(git_isolated status --porcelain --untracked-files=no)
+          test -z "$dirty"
       - name: Dépendances verrouillées (--require-hashes)
         run: "pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Compile tout le code
@@ -122,6 +150,9 @@ jobs:
         run: |
           echo "=== df -h / (le classique « no space left on device » se lit ici) ==="
           df -h / || true
+          echo "=== Mémoire du runner et éventuels SIGKILL OOM ==="
+          free -h || true
+          sudo dmesg --ctime 2>/dev/null | grep -Ei 'out of memory|oom-kill|killed process' | tail -30 || true
           echo "=== docker system df (images / conteneurs / volumes / cache) ==="
           docker system df || true
           echo "=== docker buildx ls (builders et drivers) ==="
