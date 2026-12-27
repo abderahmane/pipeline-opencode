@@ -130,11 +130,11 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
     commit_title = (issue or {}).get('title', '')
     if not isinstance(commit_title, str):
         commit_title = ''
-    if opt.get('v3_model_pin') is not None:
-        from scripts.v3_v2_live_policy import verify_roles
+    if opt.get('v2_model_pin') is not None:
+        from scripts.v2_ext_central_model_policy import verify_roles
         if not native_transport or not ecc_source or not issue:
-            raise ValueError('v3-v2-model-policy-native-only')
-        verify_roles(full_model,opt,opt['v3_model_pin'])
+            raise ValueError('v2-model-policy-native-only')
+        verify_roles(full_model,opt,opt['v2_model_pin'])
     if commit_required and not (native_transport and ecc_source and issue):
         raise ValueError('ecc-commit-message-native-review-required')
     if opt.get('scope_review') and not (native_transport and ecc_source and issue):
@@ -242,8 +242,8 @@ def run(source: Path, commit: str, out: Path, task: str, allowed: tuple[str, ...
         if native_transport and command_recipe:
             from .v2_ecc_commands import model_for
             chosen = model_for(opt, command_recipe, chosen or full_model)
-        if opt.get('v3_model_pin') is not None and (chosen or full_model) != opt['v3_model_pin']:
-            raise ValueError('v3-v2-model-policy-mismatch')
+        if opt.get('v2_model_pin') is not None and (chosen or full_model) != opt['v2_model_pin']:
+            raise ValueError('v2-model-policy-mismatch')
         selected_direct, selected_key, identifier = direct,key,model_id(chosen) if chosen and not native_transport else model
         if native_transport and chosen:
             if direct is None:

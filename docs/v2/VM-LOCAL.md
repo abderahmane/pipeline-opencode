@@ -1,4 +1,4 @@
-# V2 intégrée — exploitation locale dans une VM Linux amd64
+# V2 — exploitation locale dans une VM Linux amd64
 
 ## Périmètre
 

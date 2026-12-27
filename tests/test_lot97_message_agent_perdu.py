@@ -200,7 +200,7 @@ def test_readiness_kill_false_explique_le_refus():
 # --- 3. Contrat /health v3 + précontrôles -------------------------------------------
 
 
-def test_health_contrat_v3_expose_le_cgroup(http_agent, monkeypatch):
+def test_health_contrat_v2_expose_le_cgroup(http_agent, monkeypatch):
     httpd, root = http_agent
     # Sonde déterministe (la propagation handler→contrat est testée ici ; le
     # geste réel de readiness() l'est avec un `environ` explicite, ci-dessus).

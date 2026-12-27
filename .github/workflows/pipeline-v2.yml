@@ -119,7 +119,10 @@ jobs:
           V2_PREFLIGHT_LIVE_CONFIG: ${{ vars.V2_PREFLIGHT_LIVE_CONFIG || 'false' }}
           V2_REQUIRE_QUALIFIED_IMAGES: ${{ vars.V2_REQUIRE_QUALIFIED_IMAGES || 'false' }}
           V2_NPM_METADATA_QUARANTINE: ${{ vars.V2_NPM_METADATA_QUARANTINE || 'true' }}
+          V2_CENTRAL_CONFIG_JSON: ${{ vars.V2_CENTRAL_CONFIG_JSON }}
+          # Ancien nom transmis pour ne jamais l'ignorer : voir PIPELINE-WORKFLOW.md §10.
           V3_V2_CENTRAL_CONFIG_JSON: ${{ vars.V3_V2_CENTRAL_CONFIG_JSON }}
+          V2_LEGACY_CONFIG: ${{ vars.V2_LEGACY_CONFIG || 'accept' }}
           V2_PUBLIC_FINGERPRINT_REVIEW: ${{ vars.V2_PUBLIC_FINGERPRINT_REVIEW || 'true' }}
           V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}

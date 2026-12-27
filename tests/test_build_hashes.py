@@ -109,5 +109,5 @@ def test_runtime_packaging_lock_and_smoke_gate():
     assert rows[0].split()[0] in entries('requirements.txt')
     pipeline = (ROOT / '.github/workflows/pipeline-v2.yml').read_text()
     assert pipeline.index('-r requirements.lock') < pipeline.index('scripts.v2_runtime_smoke') < pipeline.index('python -m scripts.v2_actions\n')
-    qualification = (ROOT / '.github/workflows/qualification-v3.yml').read_text()
+    qualification = (ROOT / '.github/workflows/qualification-v2-extensions.yml').read_text()
     assert qualification.index('python -m venv "$runtime"') < qualification.index('-r requirements.lock') < qualification.index('scripts.v2_runtime_smoke') < qualification.index('-r requirements-dev.lock')

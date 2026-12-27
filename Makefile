@@ -451,7 +451,7 @@ pipeline-monitor:
 ecc-local-check:
 	$(PYTHON) -m scripts.v2_ecc_local_check
 
-# Integrated V2 (including V3): collect the entire regression suite.
+# Integrated V2 (including V2): collect the entire regression suite.
 PYTHON ?= python3
 PYTEST_ARGS ?= -q
 .PHONY: test-v1 test-v2 test-all

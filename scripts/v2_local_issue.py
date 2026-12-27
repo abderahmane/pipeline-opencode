@@ -16,11 +16,12 @@ from typing import Any
 from dotenv import dotenv_values
 
 from opencode_pipeline.gitlab_url import valid_web_url
+from opencode_pipeline.v2_legacy_names import LEGACY_PREFIX
 from opencode_pipeline.v2_platform_policy import require_daemon
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PREFIXES = (
-    'GITLAB_', 'V2_', 'V3_', 'ECC_', 'ACCEPTANCE_', 'DESIGN_REVIEW_',
+    'GITLAB_', 'V2_', LEGACY_PREFIX, 'ECC_', 'ACCEPTANCE_', 'DESIGN_REVIEW_',
     'MODEL_', 'STATUS_LABEL_', 'TASK_RATE_LIMIT_', 'OPENCODE_',
 )
 CONFIG_KEYS = frozenset({

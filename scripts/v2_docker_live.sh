@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lance une issue V2/V3 dans un contrôleur Linux amd64 jetable (Docker seul).
+# Lance une issue V2 dans un contrôleur Linux amd64 jetable (Docker seul).
 # Le socket Docker monté donne au contrôleur les droits du démon : c'est la même
 # autorité que le moteur natif Linux, qui pilote déjà Docker directement.
 set -eu

@@ -1,17 +1,18 @@
-# Workflow complet V2/V3 — phases, agents et configuration
+# Workflow complet V2 — phases, agents et configuration
 
 Référence du moteur qui traite une issue GitLab. Chaque règle décrite ici vient du
 code (`scripts/v2_actions.py`, `opencode_pipeline/v2_*.py`).
 
-**V3 est intégrée dans V2 : il n'y a qu'un seul moteur opérationnel.** La seule
-capacité V3 branchée sur ce parcours est un contrôle facultatif du modèle actif
-(voir [§5](#5-modèles-ia)). V1 reste un parcours distinct et conservé (`RUNTIME=v1`).
+**Il n'y a qu'un seul moteur opérationnel : OpenCode V2.** Des modules d'extension
+candidats existent sous `scripts/v2_ext_*.py` ; le seul branché sur ce parcours est
+un contrôle facultatif du modèle actif (voir [§5](#5-modèles-ia)). V1 reste un
+parcours distinct et conservé (`RUNTIME=v1`).
 
 Sommaire : [1. Vue d'ensemble](#1-vue-densemble) · [2. Lancer](#2-lancer-et-préparer-une-issue) ·
 [3. Phases](#3-phases) · [4. ECC](#4-commandes-et-agents-ecc) · [5. Modèles](#5-modèles-ia) ·
 [6. Tests](#6-profils-de-tests) · [7. Publication](#7-branche-commit-bundle-et-merge-request) ·
 [8. Résilience](#8-correction-reprise-résilience-et-confinement) · [9. Budgets](#9-budgets-délais-et-limites) ·
-[10. V1 et V2](#10-réglages-v1-et-v2v3) · [11. Profils](#11-profils-de-configuration) ·
+[10. V1 et V2](#10-réglages-v1-et-v2) · [11. Profils](#11-profils-de-configuration) ·
 [12. Hôtes](#12-backends-hôtes-et-cgroup) · [13. Cas réel](#13-cas-réel--issue-159) ·
 [14. Erreurs](#14-erreurs-fréquentes)
 
@@ -140,9 +141,10 @@ En cgroup v1, une sonde hors ligne lit ensuite les limites mémoire, swap, PID e
 CPU dans le noyau. Si elles ne sont pas appliquées : `cgroup-v1-enforcement-unproven`.
 Avec `PUBLISH=true`, l'issue passe alors à `status::in_progress`.
 
-### 3.3 `ISSUE_ADMISSION` et `ADMISSION`
+### 3.3 `STARTING`, `ISSUE_ADMISSION` et `ADMISSION`
 
-Relecture de l'issue (inchangée depuis la sélection), de la branche cible, des
+`STARTING` est la première phase journalisée du parcours LIVE ; aucun agent.
+Puis : relecture de l'issue (inchangée depuis la sélection), de la branche cible, des
 images et de la clé, puis création du checkout candidat et de l'archive de
 référence. Aucun agent. Une tâche de plus de `v2_real_flow.max_task_bytes`
 (32 000 octets) est refusée.
@@ -158,6 +160,8 @@ référence. Aucun agent. Une tâche de plus de `v2_real_flow.max_task_bytes`
 ### 3.5 Revue de conception
 
 - **Activation :** `DESIGN_REVIEW_ENABLED=true` (défaut `false`) **et** soit `DESIGN_REVIEW_REQUIRED=true`, soit le label `DESIGN_REVIEW_LABEL` (`design::required`).
+- **Phases journalisées :** `DESIGN_PLAN`, puis `DESIGN_REVIEW` à chaque cycle, puis une phase par relecteur : `DESIGN_REVIEW_DESIGN`, `DESIGN_REVIEW_REQUIREMENTS` et `DESIGN_REVIEW_SECURITY` en `strict` ; `DESIGN_REVIEW_FUNCTIONAL` et `DESIGN_REVIEW_SECURITY` en `fast`.
+- **Plan :** la commande `/plan` est toujours exécutée ici, quelle que soit la valeur de `ECC_USE_PLAN_SKILL`.
 - **Modes (`DESIGN_REVIEW_MODE`) :**
 
 | Mode | Relecteurs | Révisions du plan |
@@ -342,7 +346,7 @@ Contraintes :
 - Les passerelles externes sont refusées sur ce parcours (`external-gateway-not-qualified`).
 - **Aucun repli automatique de modèle en V2** (`MODEL_FALLBACK_*` est V1).
 - Clés : `OPENCODE_API_KEY`, `OPENROUTER_API_KEY`, ou `OPENCODE_AUTH_JSON` (entrée de type `api`).
-- V3 : `V3_V2_CENTRAL_CONFIG_JSON` non vide impose un modèle actif unique à tous les rôles. Il n'active aucun autre module V3.
+- V2 : `V2_CENTRAL_CONFIG_JSON` non vide impose un modèle actif unique à tous les rôles. Il n'active aucun autre module V2.
 
 ## 6. Profils de tests
 
@@ -522,9 +526,9 @@ Clés du moteur V2 (générées depuis `opencode_pipeline/operational_limits.py`
 
 Les clés `design_review.*` et `acceptance.*` s'appliquent aussi à V1.
 
-## 10. Réglages V1 et V2/V3
+## 10. Réglages V1 et V2
 
-| Sujet | V1 | V2/V3 |
+| Sujet | V1 | V2 |
 | --- | --- | --- |
 | Lancement | `RUNTIME=v1`, Compose | `make run-agent ISSUE=n` |
 | AgentShield dans `.env.example` | `false` | le défaut du code est `true`, mais la ligne copiée s'applique |
@@ -541,6 +545,66 @@ Les clés `design_review.*` et `acceptance.*` s'appliquent aussi à V1.
 défauts V2, notamment `DESIGN_REVIEW_ENABLED=true`, `DESIGN_REVIEW_REQUIRED=true`,
 `ACCEPTANCE_STRICT=true` et `ECC_AGENTSHIELD_ENABLED=false`. Priorité des
 sources : ligne `make` / environnement, puis fichier `.env`, puis défaut du code.
+
+### Migration depuis les anciens noms (V3)
+
+V3 a été consolidée dans V2. Un ancien réglage est appliqué avec un avertissement
+ou refusé, jamais ignoré. Aucun fichier, journal ni preuve n'est réécrit.
+
+| Ancien réglage | Nouveau | Emplacements lus |
+| --- | --- | --- |
+| `V3_V2_CENTRAL_CONFIG_JSON` | `V2_CENTRAL_CONFIG_JSON` | `.env`, shell, variables GitHub Actions |
+| `V3_GITHUB_READ_TOKEN` | `V2_GITHUB_READ_TOKEN` | environnement du module d'admission publique |
+| `V3_TELEGRAM_TOKEN` | `V2_TELEGRAM_TOKEN` | environnement du superviseur (retiré après lecture) |
+| `V3_TEST_TYPESCRIPT` | `V2_TEST_TYPESCRIPT` | tests |
+| `V3_ECC_STATE_CANDIDATE`, `V3_ECC_STATE_CONFIG` | `V2_ECC_STATE_CANDIDATE`, `V2_ECC_STATE_CONFIG` | plugin d'état candidat |
+| clés `v3_<module>.<limite>` | `v2_ext_<module>.<limite>` | `OPENCODE_LIMITS_JSON` |
+
+- `V2_LEGACY_CONFIG=accept` (défaut) ou `reject`. En CI : variable de dépôt du même nom.
+- Ancien et nouveau nom identiques : admis. Différents : `legacy-setting-conflict`, quel que soit le mode. Une valeur vide compte comme absente.
+- Les valeurs invalides restent refusées avec les mêmes motifs qu'avant.
+- **Migrer :** copier la valeur sous le nouveau nom, vérifier avec `V2_LEGACY_CONFIG=reject`, puis retirer l'ancien.
+- **Revenir en arrière :** remettre l'ancien nom et revenir à la version précédente ; les données sont inchangées.
+
+**Variables GitHub Actions de qualification à migrer manuellement.**
+Le workflow `qualification-v2-extensions.yml` utilise directement les nouveaux
+noms pour ses délais et la rétention des artefacts ; ils ne passent pas par
+`V2_LEGACY_CONFIG`. Un ancien nom seul n'est donc pas lu par ce workflow.
+
+| Ancienne variable de dépôt | Nouvelle variable de dépôt | Défaut si absente ou vide |
+| --- | --- | --- |
+| `QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | `QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | 30 min |
+| `QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES` | `QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES` | 240 min |
+| `QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | `QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | 10 min |
+| `QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS` | `QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS` | 7 jours |
+
+Dans le dépôt GitHub : **Settings → Secrets and variables → Actions → Variables**.
+Pour chaque ancien réglage existant, noter sa valeur, créer le nouveau nom avec
+cette même valeur (si les deux existent et diffèrent, résoudre l'écart avant
+de continuer). Vérifier les nouveaux noms et leurs valeurs dans les réglages,
+puis vérifier les expressions `timeout-minutes` et `retention-days` du workflow
+V2 et contrôler son exécution de qualification hors LIVE. Retirer les anciens
+noms uniquement après validation et si aucun autre workflow ne les utilise.
+Ne créer aucune variable si aucun réglage spécifique n'était défini : les
+valeurs par défaut restent applicables. Il s’agit de variables non secrètes ;
+ne pas déplacer les secrets vers cet onglet. Aucun alias de qualification
+supplémentaire n'est nécessaire dans le code.
+
+**Formats de données conservés.** Les identifiants `v3-…/1` des schémas JSON
+(configuration centrale, journaux, sauvegardes, reçus, checkpoints), les domaines
+de signature, les noms de preuves de campagne (`v3-ruff.txt`,
+`v3-offline-evidence.json`, etc.), l'état `v3-candidate` et le verrou
+`v3-gitlab-pilot.lock` désignent des **formats**, comme le contrat `/health` v3
+ou le lockfile npm v3. Ils ne changent pas : anciens fichiers, signatures et
+empreintes restent valides sans conversion.
+
+**Changements visibles, qui échouent explicitement avec l'ancien nom :**
+`python -m scripts.v3_<module>` devient `scripts.v2_ext_<module>`
+(`v3_v2_live_policy` devient `v2_ext_central_model_policy`) ; les guides `V3_*.md`
+et exemples `v3-*.example.json` deviennent `V2_*` et `v2-*` ; `docker/v3` devient
+`docker/v2-extensions` ; le workflow s'appelle `qualification-v2-extensions`
+(mettre à jour une protection de branche qui exigerait l'ancien). Les codes de
+motif `v3-…` émis par ces modules deviennent `v2-…`.
 
 ## 11. Profils de configuration
 
@@ -573,13 +637,15 @@ MODEL_DEV=opencode/big-pickle
 DESIGN_REVIEW_ENABLED=true
 DESIGN_REVIEW_REQUIRED=true
 DESIGN_REVIEW_MODE=fast
+ECC_USE_PLAN_SKILL=true
 ECC_AGENTSHIELD_ENABLED=true
 ACCEPTANCE_ENABLED=true
-ACCEPTANCE_STRICT=false
+ACCEPTANCE_STRICT=true
 ECC_COMMIT_MESSAGE_ENABLED=true
 ```
 
-Compromis : une relecture fonctionnelle unique remplace conception et exigences.
+Compromis : une relecture fonctionnelle unique remplace conception et exigences ;
+l'acceptation stricte bloque aussi les critères non vérifiables.
 
 ### Renforcé : conception `strict`
 

@@ -31,7 +31,7 @@ from opencode_pipeline.parallel_slots import (
     SlotPolicy,
     Slots,
 )
-from opencode_pipeline.v3_host_controller import HostController
+from opencode_pipeline.v2_host_controller import HostController
 
 _REPOS = ('fixture-backend', 'fixture-frontend')
 _TRACKER = 'fixture-only'

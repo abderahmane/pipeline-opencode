@@ -1,4 +1,4 @@
-"""Operator-selected Docker host policy for the V2/V3 LIVE controller.
+"""Operator-selected Docker host policy for the V2 LIVE controller.
 
 cgroup v2 is the default. cgroup v1 is an explicit operator choice
 (``PIPELINE_CGROUP_VERSION=1``) and is admitted only when the daemon can enforce

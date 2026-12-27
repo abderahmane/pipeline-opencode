@@ -1,10 +1,10 @@
-# Guide opérateur V2 / V3
+# Guide opérateur V2
 
 Sections détaillées déplacées depuis le [README](../../README.md). Phases, agents,
-modèles et paramètres : [workflow complet V2/V3](PIPELINE-WORKFLOW.md), qui fait
+modèles et paramètres : [workflow complet V2](PIPELINE-WORKFLOW.md), qui fait
 référence.
 
-### Issue GitLab réelle : lancement local V2 (V3 intégrée)
+### Issue GitLab réelle : lancement local V2
 
 Renseigner dans le fichier opérateur `.env` les mêmes variables GitLab et
 modèles que dans le workflow `pipeline-v2` (ne jamais committer les secrets).
@@ -69,19 +69,24 @@ Le domaine SMTP n'est pas ouvert : e-mail via `api.resend.com` et Slack via
 `docker/egress-proxy/allowlist.txt`. Après modification de la liste, redémarrer
 le proxy. Ne jamais fournir ces identifiants au service `agent`.
 
-## Candidat V3 — extensions facultatives V3.8 à V3.29 C5
+## Candidat V2 — extensions facultatives V2.8 à V2.29 C5
 
-V3 est intégrée dans V2 : il n'y a pas de second moteur opérationnel. Les modules
-ci-dessous sont des extensions candidates, non raccordées au parcours d'une issue
-(seul le contrôle facultatif du modèle actif l'est). Les extensions sont disponibles dans les modules Python V3 du répertoire `scripts/` et leurs guides `V3_*.md`. Les exemples `v3-central-config.example.json`, `v3-orchestrator.example.json`, `v3-transaction-journal.example.json` et `v3-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut. Le runner historique n'est pas automatiquement raccordé à ces interfaces ; aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par leur seule configuration.
+Ces modules sont des extensions candidates du moteur V2, non un second moteur. Ils
+ne sont pas raccordés au parcours d'une issue (seul le contrôle facultatif du modèle
+actif l'est). Leurs guides sont les fichiers `V2_*.md` et leurs modules
+`scripts/v2_ext_*.py`. Les exemples `v2-central-config.example.json`,
+`v2-orchestrator.example.json`, `v2-transaction-journal.example.json` et
+`v2-audit-handoff.example.json` désactivent les nouvelles interfaces par défaut ;
+aucun lancement, basculement, publication ou appel fournisseur n'est autorisé par
+leur seule configuration.
 
-Les lots V3.8–V3.14 sont une [reconstruction locale sur notes fonctionnelles](../../V3_08_14_RECONSTRUCTION.md), non les sources historiques originales.
+Les lots V2.8–V2.14 sont une [reconstruction locale sur notes fonctionnelles](../../V2_08_14_RECONSTRUCTION.md), non les sources historiques originales.
 
-Voir [l'état de consolidation V3](../../V3_INTEGRATION_STATUS.md), [la configuration centrale C2](../../V3_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](../../V3_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément dans le sous-répertoire `v3_qualification_tools` de `scripts/`. Ne pas confondre réussite hors ligne et qualification de production. Le [runner opérationnel C9/C10](../../V3_29_OPERATIONAL_RUNNER.md) propose six inspections locales facultatives et une interface de maintenance distincte (tableau de bord historique, mémoire, sauvegarde de contrôle, audit signé et dépendances publiques), désactivées par défaut, sans autoriser l’inférence ni la publication.
+Voir [l'état de consolidation V2](../../V2_INTEGRATION_STATUS.md), [la configuration centrale C2](../../V2_29_C2_CENTRAL_CONFIG.md) et [l'orchestrateur C3](../../V2_29_C3_ORCHESTRATOR.md). Les tests Ed25519 utilisent `cryptography` verrouillé dans les dépendances de développement ; le compilateur TypeScript de qualification est verrouillé séparément dans le sous-répertoire `v2_qualification_tools` de `scripts/`. Ne pas confondre réussite hors ligne et qualification de production. Le [runner opérationnel C9/C10](../../V2_29_OPERATIONAL_RUNNER.md) propose six inspections locales facultatives et une interface de maintenance distincte (tableau de bord historique, mémoire, sauvegarde de contrôle, audit signé et dépendances publiques), désactivées par défaut, sans autoriser l’inférence ni la publication.
 
 ### IPC local V2 intégré : transport candidat
 
-Le contrôleur portable `opencode_pipeline.v3_host_controller` accepte
+Le contrôleur portable `opencode_pipeline.v2_host_controller` accepte
 `IpcController(..., transport="auto")` (valeur par défaut), `"seqpacket"` (pas de repli) ou `"stream"` (trames
 bornées, canal Unix privé hérité). Le mode auto conserve SEQPACKET lorsque
 pris en charge et ne se replie que sur une erreur de capacité du noyau.
@@ -94,7 +99,7 @@ restent stricts. Windows sans recvmsg reste refusé.
 Les modules V1 `host_ipc` et `host_controller` restent identiques à leur version
 historique (SEQPACKET Linux uniquement).
 
-### Tests de V2 (V3 intégrée) sur un poste opérateur
+### Tests de V2 sur un poste opérateur
 
 Utiliser un environnement virtuel **extérieur au dépôt** : la qualification
 inspecte réellement le contenu de l'arbre et refuse les liens symboliques.

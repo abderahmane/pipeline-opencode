@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from functools import lru_cache
 from typing import TypeVar
 
 ENV = "OPENCODE_LIMITS_JSON"
 N = TypeVar("N", int, float)
+_WARNED: set[str] = set()
 DEFAULTS: dict[str, int | float] = {
     'acceptance.max_diff_chars': 40000,
     'acceptance.max_evidence_chars': 400,
@@ -160,34 +162,34 @@ DEFAULTS: dict[str, int | float] = {
     'v2_test_sandbox.max_test_timeout': 300,
     'v2_worktree_guard.max_depth': 64,
     'v2_worktree_guard.max_entries': 200000,
-    'v3_architecture.default_max_files': 20000,
-    'v3_architecture.default_max_source_bytes': 1048576,
-    'v3_architecture.max_entries': 200000,
-    'v3_architecture.max_total_source_bytes': 67108864,
-    'v3_central_config.architecture_timeout_ceiling': 120,
-    'v3_dependencies.max_entries': 100000,
-    'v3_dependencies.max_file': 16777216,
-    'v3_dependencies.max_files': 2000,
-    'v3_dependencies.max_rows': 100000,
-    'v3_dependencies.max_total': 67108864,
-    'v3_direct.max_calls': 12,
-    'v3_direct.max_seconds': 600,
-    'v3_direct.max_task_bytes': 32000,
-    'v3_gitlab_live.max_task_bytes': 8000,
-    'v3_gitlab_live.min_calls': 4,
-    'v3_issue_intake.max_packet': 262144,
-    'v3_issue_intake.max_response': 524288,
-    'v3_issue_intake.timeout_ceiling': 60,
-    'v3_operational_runner.max_requests_ceiling': 4096,
-    'v3_operational_runner.max_state': 1048576,
-    'v3_operational_runner.poll_cycles_ceiling': 1000,
-    'v3_performance.max_bytes': 8388608,
-    'v3_performance.max_events': 20000,
-    'v3_performance.min_sample': 20,
-    'v3_routing.max_input': 65536,
-    'v3_routing.max_quote_age': 300,
-    'v3_runner_resume.max_attempts': 256,
-    'v3_runner_resume.max_bytes': 4194304,
+    'v2_ext_architecture.default_max_files': 20000,
+    'v2_ext_architecture.default_max_source_bytes': 1048576,
+    'v2_ext_architecture.max_entries': 200000,
+    'v2_ext_architecture.max_total_source_bytes': 67108864,
+    'v2_ext_central_config.architecture_timeout_ceiling': 120,
+    'v2_ext_dependencies.max_entries': 100000,
+    'v2_ext_dependencies.max_file': 16777216,
+    'v2_ext_dependencies.max_files': 2000,
+    'v2_ext_dependencies.max_rows': 100000,
+    'v2_ext_dependencies.max_total': 67108864,
+    'v2_ext_direct.max_calls': 12,
+    'v2_ext_direct.max_seconds': 600,
+    'v2_ext_direct.max_task_bytes': 32000,
+    'v2_ext_gitlab_live.max_task_bytes': 8000,
+    'v2_ext_gitlab_live.min_calls': 4,
+    'v2_ext_issue_intake.max_packet': 262144,
+    'v2_ext_issue_intake.max_response': 524288,
+    'v2_ext_issue_intake.timeout_ceiling': 60,
+    'v2_ext_operational_runner.max_requests_ceiling': 4096,
+    'v2_ext_operational_runner.max_state': 1048576,
+    'v2_ext_operational_runner.poll_cycles_ceiling': 1000,
+    'v2_ext_performance.max_bytes': 8388608,
+    'v2_ext_performance.max_events': 20000,
+    'v2_ext_performance.min_sample': 20,
+    'v2_ext_routing.max_input': 65536,
+    'v2_ext_routing.max_quote_age': 300,
+    'v2_ext_runner_resume.max_attempts': 256,
+    'v2_ext_runner_resume.max_bytes': 4194304,
     'v2_real_publish.http_attempts': 3,
     'v2_real_publish.retry_delay': 5,
 }
@@ -235,12 +237,54 @@ def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-@lru_cache(maxsize=8)
+def _legacy_policy() -> str:
+    return (os.environ.get("V2_LEGACY_CONFIG") or "accept").strip()
+
+
+def migrate_legacy_keys(row: dict, *, policy: str | None = None) -> dict:
+    """Translate former ``v3_*`` keys; the operator's source is never rewritten.
+
+    Kept here, without imports, because agent images copy this file alone.
+    Same rule as ``v2_legacy_names``: accept with a warning (default), reject
+    with ``V2_LEGACY_CONFIG=reject``, always refuse two different values.
+    """
+    if policy is None:
+        policy = _legacy_policy()
+    result = {key: value for key, value in row.items() if not key.startswith("v3_")}
+    for key, value in row.items():
+        if not key.startswith("v3_"):
+            continue
+        current = "v2_ext_" + key[len("v3_"):]
+        if current in result:
+            if type(result[current]) is not type(value) or result[current] != value:
+                raise ValueError("legacy-setting-conflict")
+            continue
+        if policy not in ("accept", "reject"):
+            raise ValueError("invalid-v2-legacy-config")
+        if policy == "reject":
+            raise ValueError("legacy-setting-rejected")
+        if key not in _WARNED:
+            _WARNED.add(key)
+            print(f"V2 | limite ancienne lue : {key} ; renommez-la en {current}",
+                  file=sys.stderr, flush=True)
+        result[current] = value
+    return result
+
+
 def parse(raw: str) -> dict[str, int | float]:
+    # An identical JSON string must be revalidated when the operator changes
+    # the migration policy, even within the same long-lived process.
+    return _parse(raw, _legacy_policy())
+
+
+@lru_cache(maxsize=8)
+def _parse(raw: str, policy: str) -> dict[str, int | float]:
     try:
         row = json.loads(raw or "{}", object_pairs_hook=_object)
     except (ValueError, TypeError):
         raise ValueError("invalid-operational-limits-json") from None
+    if isinstance(row, dict):
+        row = migrate_legacy_keys(row, policy=policy)
     if not isinstance(row, dict) or set(row) - DEFAULTS.keys():
         raise ValueError("unknown-operational-limit")
     for key, value in row.items():

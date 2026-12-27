@@ -123,7 +123,7 @@ les preuves historiques, restaure les images exactes, extrait Gitleaks et les
 53 fichiers ECC vérifiés de l'image ECC, reconstruit la Gateway avec les sources
 courantes et prépare un proxy dédié. Les rôles agent/helper inchangés sont
 réutilisés par identité. Pour Node.js, le rôle test reçoit node/npm ; les
-dépendances publiques npm épinglées par un package-lock v2/v3 sont téléchargées
+dépendances publiques npm épinglées par un package-lock v2 sont téléchargées
 et vérifiées SHA512, puis installées hors réseau sans scripts de cycle de vie.
 Les projets privés, workspaces, scripts postinstall nécessaires et les autres
 SDK ne sont pas automatiquement provisionnés par cette version.

@@ -1,4 +1,4 @@
-# Issues V2/V3 avec Docker seul (cgroup v2 par défaut, v1 au choix)
+# Issues V2 avec Docker seul (cgroup v2 par défaut, v1 au choix)
 
 OpenCode 2 est le moteur par défaut. V1 reste accessible avec `RUNTIME=v1`.
 

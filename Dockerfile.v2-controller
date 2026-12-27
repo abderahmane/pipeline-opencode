@@ -1,4 +1,4 @@
-# Contrôleur LIVE V2/V3 pour les hôtes qui ne sont pas Linux amd64 (macOS,
+# Contrôleur LIVE V2 pour les hôtes qui ne sont pas Linux amd64 (macOS,
 # Windows, arm64). Il exécute le même moteur scripts.v2_actions que Linux.
 # Base musl volontaire : un glibc récent ne sait pas créer de threads sous le
 # seccomp de Docker 20.10.6 (clone3 refusé avec EPERM).

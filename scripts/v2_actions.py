@@ -32,6 +32,8 @@ from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
+from opencode_pipeline.v2_legacy_names import POLICY_ENV as LEGACY_POLICY_ENV
+from opencode_pipeline.v2_legacy_names import resolve as resolve_legacy
 from opencode_pipeline.v2_new_files import validate_new_paths
 from opencode_pipeline.v2_platform_policy import (
     EMULATION_ENV,
@@ -185,7 +187,8 @@ def private_write(path: Path, text: str) -> None:
 
 def clean_env() -> dict[str, str]:
     return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME', LIMITS_ENV,
-                                     VERSION_ENV, EMULATION_ENV) if k in os.environ}
+                                     VERSION_ENV, EMULATION_ENV, LEGACY_POLICY_ENV)
+            if k in os.environ}
 
 
 def command(args: list[str], *, timeout: int, env: dict | None = None, capture: bool = False) -> str:
@@ -407,6 +410,7 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
 
 
 def review_options(env: dict, model: str) -> dict:
+    resolve_legacy('V2_CENTRAL_CONFIG_JSON', env)
     # Reuse V1 variable names and their precedence. Explicit disable remains valid.
     enabled = env.get('ECC_ENABLED', 'true') != 'false'
     from opencode_pipeline.v2_ecc_commands import agent_models, names
@@ -765,10 +769,10 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         if strict_dry and not recovering:
             model = env.get('MODEL_DEV') or 'opencode/big-pickle'
             review = review_options(env, model)
-            from scripts.v3_v2_live_policy import preflight
-            policy = preflight(env.get('V3_V2_CENTRAL_CONFIG_JSON',''), model, review)
+            from scripts.v2_ext_central_model_policy import preflight
+            policy = preflight(resolve_legacy('V2_CENTRAL_CONFIG_JSON', env), model, review)
             if policy is not None:
-                report['v3_model_policy'] = policy
+                report['v2_model_policy'] = policy
             from opencode_pipeline.v2_external_gateway import external_model
             from opencode_pipeline.v2_native_provider import ROUTES
             strict_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str) and v),
@@ -789,11 +793,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
     review = review_options(env, model)
-    from scripts.v3_v2_live_policy import preflight
-    policy = preflight(env.get('V3_V2_CENTRAL_CONFIG_JSON',''), model, review)
+    from scripts.v2_ext_central_model_policy import preflight
+    policy = preflight(resolve_legacy('V2_CENTRAL_CONFIG_JSON', env), model, review)
     if policy is not None:
-        report['v3_model_policy'] = policy
-        review['v3_model_pin'] = policy['active_model']
+        report['v2_model_policy'] = policy
+        review['v2_model_pin'] = policy['active_model']
     from opencode_pipeline.v2_external_gateway import external_model
     from opencode_pipeline.v2_native_provider import ROUTES
     chosen_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str)),
@@ -826,7 +830,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     unqualified = automatic and not qualification_only
     if not qualification_only and not recovering:
         if policy is not None:
-            require(unqualified and model.partition('/')[0] in ROUTES, 'v3-v2-model-policy-native-only')
+            require(unqualified and model.partition('/')[0] in ROUTES, 'v2-model-policy-native-only')
         if review['commit_message'] or review['git_author_name']:
             require(unqualified, 'v2-commit-policy-native-only')
     if review['agent_models'] and not (qualification_only or recovering):

@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # Réglages du moteur V2 lus sous scripts/, hors des dossiers balayés. Chaque nom
 # est revérifié dans le fichier cité : la liste ne peut pas masquer un fantôme.
 _V2_SCRIPT_SETTINGS = {
+    "V2_TELEGRAM_TOKEN": "scripts/v2_ext_operational_runner.py",
+    "V2_GITHUB_READ_TOKEN": "scripts/v2_ext_issue_intake.py",
     "ECC_AGENT_MODELS": "scripts/v2_actions.py",
     "ECC_DISABLED_HOOKS": "scripts/v2_actions.py",
     "ECC_MODEL_COMMAND": "scripts/v2_actions.py",
@@ -58,7 +60,7 @@ _INDIRECT_CONSUMED = {
     "V2_PREFLIGHT_LIVE_CONFIG": "trusted v2_actions dry-run validation settings mapping",
     "DESIGN_REVIEW_FORMAT_RETRY": "trusted scripts/v2_actions.review_options (V2 only)",
     "DESIGN_REVIEW_MODE": "trusted scripts/v2_actions.review_options and v2_design_review.validate_options (V2 only)",
-    "V3_V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v3_v2_live_policy.preflight",
+    "V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v2_ext_central_model_policy.preflight",
     "V2_REQUIRE_QUALIFIED_IMAGES": "trusted GitHub/local settings mapping in v2_actions",
 
     "AGENT_RUNNER_URL": "agent_runner.URL_ENV (lot 16)",

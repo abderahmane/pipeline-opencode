@@ -47,7 +47,7 @@ make run-agent ISSUE=123 DRY_RUN=false PUBLISH=true    # MR brouillon
 Hôtes pris en charge et modèle de confiance : [LIVE Docker](docs/v2/LIVE-DOCKER.md).
 Configuration, VM facultative, IPC et tests : [guide opérateur V2](docs/v2/OPERATEUR-V2.md).
 
-[Workflow complet V2/V3 — Phases, agents et configuration](docs/v2/PIPELINE-WORKFLOW.md)
+[Workflow complet V2 — Phases, agents et configuration](docs/v2/PIPELINE-WORKFLOW.md)
 
 ## Démarrage rapide V1 (historique)
 
@@ -89,7 +89,7 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 | --- | --- | --- |
 | `DESIGN_REVIEW_MODE` | `strict` | `fast` fusionne les revues design/exigences, conserve la revue sécurité et limite les révisions à une. Voir [LIVE Docker](docs/v2/LIVE-DOCKER.md). |
 
-Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualification images et modèle central V3) sont détaillés dans [C16 — corrections et limites](V3_29_C16_CONSOLIDATION.md).
+Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualification images et modèle central V2) sont détaillés dans [C16 — corrections et limites](V2_29_C16_CONSOLIDATION.md).
 
 ## Documentation
 
@@ -104,7 +104,7 @@ Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualifica
 | Modèle de menace et tests adversariaux | [SECURITE_ADVERSARIALE.md](SECURITE_ADVERSARIALE.md) |
 | Instructions pour les agents | [AGENTS.md](AGENTS.md) |
 | Modes de revue `strict` (défaut) et `fast` (`DESIGN_REVIEW_MODE`), reprises LIVE | [LIVE Docker](docs/v2/LIVE-DOCKER.md) |
-| Candidat V3, notifications, exploitation V2 | [Guide opérateur V2](docs/v2/OPERATEUR-V2.md) |
+| Candidat V2, notifications, exploitation V2 | [Guide opérateur V2](docs/v2/OPERATEUR-V2.md) |
 | PHP, .NET, Go, Rust, Ruby et prérequis de leurs SDK | [Guide frameworks](FRAMEWORKS.md) |
 
 ## Vérifications

@@ -80,8 +80,8 @@ class Services:
                 recipe = guidance(self.source, command)
             from .v2_ecc_commands import model_for
             chosen = model_for(self.options, recipe, chosen)
-            if self.options.get('v3_model_pin') is not None and chosen != self.options['v3_model_pin']:
-                raise ValueError('v3-v2-model-policy-mismatch')
+            if self.options.get('v2_model_pin') is not None and chosen != self.options['v2_model_pin']:
+                raise ValueError('v2-model-policy-mismatch')
             direct,key,_=route(chosen,self.direct,self.key,self.options.get('native_key_files',{}))
             row = review_one(raw,prompt,self.out,self.images,self.seccomp,self.scanner,self.scanner_sha,
                 direct,self.egress,kind=kind,model=chosen,recipe=recipe,key=key,

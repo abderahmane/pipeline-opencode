@@ -13,7 +13,7 @@ import pytest
 
 from benchmarks.parity import dual_v1, dual_v1_agent, dual_v1_wire, smoke_recipe
 from opencode_pipeline import opencode_runner
-from opencode_pipeline import v3_host_ipc as host_ipc
+from opencode_pipeline import v2_host_ipc as host_ipc
 from opencode_pipeline.host_slots import Gate, bound
 from opencode_pipeline.parallel_slots import (
     Attempt,

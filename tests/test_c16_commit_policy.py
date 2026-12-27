@@ -109,20 +109,20 @@ def test_local_commit_guard(tmp_path, monkeypatch, message, blocked, scan_ok, ex
 
 
 
-def test_v3_optional_central_model_policy():
+def test_v2_ext_optional_central_model_policy():
     import json
 
-    from scripts.v3_v2_live_policy import preflight
+    from scripts.v2_ext_central_model_policy import preflight
 
     model='opencode/big-pickle'
     raw=json.dumps({'enabled': True, 'models':[model], 'active_model':model})
     assert preflight('',model,{'review_model':'other'}) is None
     assert preflight(raw,model,{'review_model':model})['active_model']==model
-    with pytest.raises(ValueError,match='v3-v2-model-policy-mismatch'):
+    with pytest.raises(ValueError,match='v2-model-policy-mismatch'):
         preflight(raw,model,{'agent_models':{'code-reviewer':'other'}})
-    with pytest.raises(ValueError,match='v3-v2-central-config-disabled'):
+    with pytest.raises(ValueError,match='v2-central-config-disabled'):
         preflight('{}',model,{})
-    with pytest.raises(ValueError,match='v3-v2-central-modules-not-integrated'):
+    with pytest.raises(ValueError,match='v2-central-modules-not-integrated'):
         preflight(json.dumps({'enabled':True,'models':[model],'active_model':model,
                               'modules':{'architecture':{'enabled':True}}}),model,{})
 
@@ -153,7 +153,7 @@ def test_pinned_catalogue_uses_local_commit_prompt(tmp_path, monkeypatch):
     assert row['status']=='COMPLETED' and row['command']=='commit-message' and row['command_origin']=='controller-local'
 
 
-def test_disabled_central_policy_does_not_import_v3_graph():
+def test_disabled_central_policy_does_not_import_v2_graph():
     import subprocess
     import sys
 
@@ -162,15 +162,15 @@ import importlib.abc
 import sys
 class MissingCentral(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == 'scripts.v3_central_config':
+        if fullname == 'scripts.v2_ext_central_config':
             raise ModuleNotFoundError('fixture central missing', name=fullname)
 sys.meta_path.insert(0, MissingCentral())
-from scripts.v3_v2_live_policy import preflight
+from scripts.v2_ext_central_model_policy import preflight
 assert preflight('', 'fixture/model', {}) is None
 try:
     preflight('{}', 'fixture/model', {})
 except ValueError as exc:
-    assert str(exc) == 'v3-central-runtime-dependency-unavailable'
+    assert str(exc) == 'v2-central-runtime-dependency-unavailable'
 else:
     raise AssertionError('enabled policy silently skipped')
 """

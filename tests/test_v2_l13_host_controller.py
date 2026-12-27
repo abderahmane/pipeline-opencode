@@ -16,7 +16,7 @@ from opencode_pipeline.host_slots import Gate, bound, current
 from opencode_pipeline.model_fallback import FallbackPolicy
 from opencode_pipeline.multi_repo import Coordinator
 from opencode_pipeline.parallel_slots import Attempt, SlotError, SlotPolicy, Slots
-from opencode_pipeline.v3_host_controller import HostController
+from opencode_pipeline.v2_host_controller import HostController
 from tests.test_ecc_parallel_supervisor import Backend as AuditBackend
 from tests.test_ecc_parallel_supervisor import setup_pair as setup_pair
 from tests.test_origin_budget import ROOT, Reader
