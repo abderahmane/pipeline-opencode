@@ -10,10 +10,46 @@ concurrency:
   group: v2-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  offline-regression:
+  # timeout-minutes est évalué avant toute étape : les variables (anciennes et
+  # nouvelles) sont validées ici. Ce job d'amorçage garde un délai fixe.
+  settings:
     if: github.ref_name == 'opencode-v2'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES || '30') }}
+    timeout-minutes: 5
+    outputs:
+      offline_timeout_minutes: ${{ steps.resolve.outputs.offline_timeout_minutes }}
+      native_timeout_minutes: ${{ steps.resolve.outputs.native_timeout_minutes }}
+      consolidated_timeout_minutes: ${{ steps.resolve.outputs.consolidated_timeout_minutes }}
+      retention_days: ${{ steps.resolve.outputs.retention_days }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Résoudre les variables de qualification
+        id: resolve
+        env:
+          V2_LEGACY_CONFIG: ${{ vars.V2_LEGACY_CONFIG || 'accept' }}
+          QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES }}
+          DEFAULT_OFFLINE_REGRESSION_TIMEOUT_MINUTES: '30'
+          QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES }}
+          DEFAULT_NATIVE_ECC_TIMEOUT_MINUTES: '240'
+          QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES }}
+          DEFAULT_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: '10'
+          QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS: ${{ vars.QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS }}
+          QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS: ${{ vars.QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS }}
+          DEFAULT_ARTIFACT_RETENTION_DAYS: '7'
+        run: python -m scripts.v2_workflow_settings
+  offline-regression:
+    needs: settings
+    if: github.ref_name == 'opencode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.offline_timeout_minutes) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -97,13 +133,13 @@ jobs:
             ${{ runner.temp }}/v3-ecc-inventory.json
             ${{ runner.temp }}/v3-native-direct-profile.json
           if-no-files-found: warn
-          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS || '7') }}
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}
   native-ecc:
     # One V2 campaign: run only after the complete static/offline regression.
-    needs: offline-regression
+    needs: [settings, offline-regression]
     if: github.ref_name == 'opencode-v2'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES || '240') }}
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.native_timeout_minutes) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -146,13 +182,13 @@ jobs:
             ${{ runner.temp }}/v2-native-final/native/*.log
             ${{ runner.temp }}/v2-native-final/image-build.log
           if-no-files-found: warn
-          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS || '7') }}
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}
 
   consolidated-evidence:
-    needs: [offline-regression, native-ecc]
+    needs: [settings, offline-regression, native-ecc]
     if: github.ref_name == 'opencode-v2'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES || '10') }}
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.consolidated_timeout_minutes) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -178,4 +214,4 @@ jobs:
           name: v2-consolidated-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v2-campaign.json
           if-no-files-found: error
-          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS || '7') }}
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}

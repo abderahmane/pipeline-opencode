@@ -38,8 +38,11 @@ def _admit(env: Mapping[str, str], old: str, new: str) -> None:
 
 def resolve(name: str, env: Mapping[str, str] | None = None) -> str:
     """Value of ``name``, falling back to its former name."""
-    env = os.environ if env is None else env
-    legacy = ENV_NAMES[name]
+    return resolve_pair(name, ENV_NAMES[name], os.environ if env is None else env)
+
+
+def resolve_pair(name: str, legacy: str, env: Mapping[str, str]) -> str:
+    """Same rule for any current/former couple (workflow variables too)."""
     value, former = env.get(name, ''), env.get(legacy, '')
     if value.strip() and former.strip() and value != former:
         raise ValueError('legacy-setting-conflict')

@@ -566,29 +566,19 @@ ou refusé, jamais ignoré. Aucun fichier, journal ni preuve n'est réécrit.
 - **Migrer :** copier la valeur sous le nouveau nom, vérifier avec `V2_LEGACY_CONFIG=reject`, puis retirer l'ancien.
 - **Revenir en arrière :** remettre l'ancien nom et revenir à la version précédente ; les données sont inchangées.
 
-**Variables GitHub Actions de qualification à migrer manuellement.**
-Le workflow `qualification-v2-extensions.yml` utilise directement les nouveaux
-noms pour ses délais et la rétention des artefacts ; ils ne passent pas par
-`V2_LEGACY_CONFIG`. Un ancien nom seul n'est donc pas lu par ce workflow.
+**Variables de qualification GitHub Actions.** Le job `settings` du workflow
+`qualification-v2-extensions` les résout avant le calcul des délais, avec la même
+règle `V2_LEGACY_CONFIG`. Un refus arrête le workflow ; un ancien nom admis produit
+une annotation d'avertissement.
 
-| Ancienne variable de dépôt | Nouvelle variable de dépôt | Défaut si absente ou vide |
-| --- | --- | --- |
-| `QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | `QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | 30 min |
-| `QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES` | `QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES` | 240 min |
-| `QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | `QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | 10 min |
-| `QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS` | `QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS` | 7 jours |
+| Ancienne variable | Nouvelle variable | Défaut | Bornes |
+| --- | --- | --- | --- |
+| `QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | `QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES` | 30 | 1 à 360 |
+| `QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES` | `QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES` | 240 | 1 à 360 |
+| `QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | `QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES` | 10 | 1 à 360 |
+| `QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS` | `QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS` | 7 | 1 à 400 |
 
-Dans le dépôt GitHub : **Settings → Secrets and variables → Actions → Variables**.
-Pour chaque ancien réglage existant, noter sa valeur, créer le nouveau nom avec
-cette même valeur (si les deux existent et diffèrent, résoudre l'écart avant
-de continuer). Vérifier les nouveaux noms et leurs valeurs dans les réglages,
-puis vérifier les expressions `timeout-minutes` et `retention-days` du workflow
-V2 et contrôler son exécution de qualification hors LIVE. Retirer les anciens
-noms uniquement après validation et si aucun autre workflow ne les utilise.
-Ne créer aucune variable si aucun réglage spécifique n'était défini : les
-valeurs par défaut restent applicables. Il s’agit de variables non secrètes ;
-ne pas déplacer les secrets vers cet onglet. Aucun alias de qualification
-supplémentaire n'est nécessaire dans le code.
+Les valeurs sont des entiers. Une variable vide compte comme absente.
 
 **Formats de données conservés.** Les identifiants `v3-…/1` des schémas JSON
 (configuration centrale, journaux, sauvegardes, reçus, checkpoints), les domaines
