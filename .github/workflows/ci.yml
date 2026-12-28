@@ -68,11 +68,20 @@ jobs:
           git_isolated rev-parse --verify 'HEAD^{tree}'
           dirty=$(git_isolated status --porcelain --untracked-files=no)
           test -z "$dirty"
+      # Le checkout Actions peut contenir .git/config.worktree. Le contrôleur
+      # safe_git le refuse à dessein. Utiliser le même clone indépendant que
+      # la qualification V2, sans copier les métadonnées du runner ni modifier
+      # les protections Git. Conserver les véritables tags de release V1.
+      - name: Clone exact avec tags historiques
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/ci-reviewed" "$GITHUB_SHA" --release-tags
       - name: Dépendances verrouillées (--require-hashes)
+        working-directory: ${{ runner.temp }}/ci-reviewed
         run: "pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
       - name: Compile tout le code
+        working-directory: ${{ runner.temp }}/ci-reviewed
         run: python -m py_compile opencode_pipeline/*.py main.py debug_task.py watchdog.py smoke_test.py
       - name: pytest
+        working-directory: ${{ runner.temp }}/ci-reviewed
         run: pytest --tb=short -v
 
   smoke:
