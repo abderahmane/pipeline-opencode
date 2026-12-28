@@ -2152,14 +2152,15 @@ TOUTES les cibles par `make -n` (les livrables zip/git étaient déjà tabulés 
 le patch n'ajoute au Makefile livré que les recettes `version`/`version-check`).
 
 **Source unique de version (PKG-01)** : `pyproject.toml` porte
-`[project].version` (actuellement `1.0.0`) et rien d'autre de fonctionnel
+`[project].version` (actuellement `1.1.0`) et rien d'autre de fonctionnel
 — pas d'installation pip (le déploiement est l'image Docker), aucune section
 `[tool.*]` (pytest.ini, ruff.toml et mypy.ini restent prioritaires et le test
-lot 85 le garantit). `CHANGELOG.md` suit Keep a Changelog : entrées
-`[1.0.0]` puis `[1.0.0-rc.1]` en tête, résumé condensé de l'historique 0.x.
+lot 85 le garantit). `CHANGELOG.md` suit Keep a Changelog : entrées historiques
+`[1.0.0]` puis `[1.0.0-rc.1]` conservées sous la version courante, résumé
+condensé de l'historique 0.x.
 Recettes
 `make version` (affiche la version) et `make version-check` (cohérence
-pyproject ↔ CHANGELOG, échoue sinon). Les tags annotés `v1.0.0-rc.1` puis
+pyproject ↔ CHANGELOG, échoue sinon). Les tags historiques `v1.0.0-rc.1` puis
 `v1.0.0` sont posés sur leurs commits de publication (promotion lot 99) ;
 `GUIDE_EXPLOITATION.md` § « Publier une version »
 décrit le geste. `LOTS.md` reste le journal lot par lot.

@@ -10,14 +10,12 @@ trois causes historiques corrigées (lots 91-93) mais son re-run n'était
 documenté nulle part.
 
 Gardes tenues ici :
-  - la promotion suit GUIDE § 8 à la lettre : pyproject (source unique) =
-    1.0.0, entrée [1.0.0] en tête de CHANGELOG (l'entrée [1.0.0-rc.1] reste
-    derrière : l'historique est append-only), fichier VERSION dérivé,
-    make version-check vert ;
+  - la version courante suit GUIDE § 8 : pyproject, tête du CHANGELOG,
+    fichier VERSION dérivé, make version-check vert ; les entrées historiques
+    [1.0.0] puis [1.0.0-rc.1] restent présentes dans leur ordre d'origine ;
   - l'intro du CHANGELOG ne cite plus un compte de lots qui vieillit
     (« 86 lignes ») ;
-  - la garde du lot 85 suit la version courante (VERSION = "1.0.0", note
-    lot 99 dans son docstring) — adaptation assumée, garde effective ;
+  - la garde du lot 85 lit la version courante depuis pyproject ;
   - GUIDE § 7 décrit le re-run du job Actions smoke : causes corrigées,
     vérifications locales préalables sans docker, commandes gh exactes,
     rappel « un re-run ne répare rien » ;
@@ -31,8 +29,10 @@ test, sauté sinon).
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -46,25 +46,29 @@ GARDE85 = (RACINE / "tests" / "test_lot85_publication_1_0_0_rc1.py").read_text(
     encoding="utf-8"
 )
 
-VERSION = "1.0.0"
+VERSION = tomllib.loads(PYPROJECT)["project"]["version"]
 
 
 # ------------------------------------------------------------ source de version
 
 
-def test_pyproject_porte_1_0_0() -> None:
-    """pyproject.toml (source unique) porte 1.0.0 — plus aucun 1.0.0-rc.1."""
+def test_pyproject_porte_version_stable_courante() -> None:
+    """Source unique de version stable, sans revenir à la RC historique."""
     ligne = [x for x in PYPROJECT.splitlines() if x.startswith("version = ")]
-    assert ligne == ["version = \"1.0.0\""], ligne
+    assert ligne == [f'version = "{VERSION}"'], ligne
+    assert re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", VERSION)
+    assert tuple(map(int, VERSION.split("."))) >= (1, 0, 0)
     assert "1.0.0-rc.1" not in PYPROJECT
 
 
-def test_changelog_1_0_0_en_tete_et_rc_conservee() -> None:
-    """L'entrée [1.0.0] est en tête, l'entrée [1.0.0-rc.1] reste derrière :
-    l'historique du CHANGELOG est append-only."""
+def test_changelog_version_courante_et_historique_conserve() -> None:
+    """Version courante en tête ; ancien historique conservé dans l'ordre."""
     entrees = [x.strip() for x in CHANGELOG.splitlines() if x.startswith("## [")]
-    assert entrees[0].startswith("## [1.0.0] - 2026-11-14"), entrees[0]
-    assert entrees[1].startswith("## [1.0.0-rc.1] - 2026-10-19"), entrees[1]
+    assert entrees[0].startswith(f"## [{VERSION}]"), entrees[0]
+    historique = [i for i, ligne in enumerate(entrees) if ligne == "## [1.0.0] - 2026-11-14"]
+    rc = [i for i, ligne in enumerate(entrees) if ligne == "## [1.0.0-rc.1] - 2026-10-19"]
+    assert len(historique) == len(rc) == 1
+    assert historique[0] < rc[0]
     # la promotion dit la condition de publication et renvoie au journal
     bloc = CHANGELOG.split("## [1.0.0] - 2026-11-14", 1)[1].split("## [1.0.0-rc.1]", 1)[0]
     assert "tests/commit/push/MR" in bloc
@@ -75,13 +79,13 @@ def test_changelog_1_0_0_en_tete_et_rc_conservee() -> None:
 
 def test_changelog_intro_generique() -> None:
     """L'intro ne cite plus un compte de lignes périmé (« 86 lignes »)."""
-    intro = CHANGELOG.split("## [1.0.0]", 1)[0]
+    intro = CHANGELOG.split("## [", 1)[0]
     assert "86 lignes" not in intro
     assert "verdicts et preuves" in intro
 
 
-def test_version_fichier_derive_1_0_0() -> None:
-    """Le fichier VERSION (dérivé, jamais édité à la main) porte 1.0.0."""
+def test_version_fichier_derive_courante() -> None:
+    """Le fichier VERSION (dérivé) porte la version courante."""
     assert (RACINE / "VERSION").read_text("utf-8").strip() == VERSION
 
 
@@ -101,9 +105,9 @@ def test_make_version_et_version_check_verts() -> None:
 
 
 def test_garde_lot85_suit_la_version_courante() -> None:
-    """La garde du lot 85 est pointée sur 1.0.0 (adaptation assumée lot 99,
-    note dans son docstring — le nom du fichier reste celui du lot 85)."""
-    assert 'VERSION = "1.0.0"' in GARDE85
+    """La garde historique ne contient plus un numéro de release figé."""
+    assert 'VERSION = tomllib.loads((RACINE / "pyproject.toml")' in GARDE85
+    assert 'VERSION = "1.0.0"' not in GARDE85
     assert 'VERSION = "1.0.0-rc.1"' not in GARDE85
     assert "Lot 99" in GARDE85
 
@@ -142,10 +146,10 @@ def test_guide_procedure_tag_generique() -> None:
 
 def test_readme_section_lot99_et_mecanique_a_jour() -> None:
     """Le README documente la promotion (section dédiée) et sa mécanique de
-    version cite 1.0.0, les deux entrées CHANGELOG et les deux tags."""
+    version cite la version courante et conserve les deux tags historiques."""
     assert "## Publication 1.0.0 : la rc est promue après validation de bout en bout (lot 99)" in README
-    assert "(actuellement `1.0.0`)" in README
-    assert "entrées\n`[1.0.0]` puis `[1.0.0-rc.1]` en tête" in README
+    assert f"(actuellement `{VERSION}`)" in README
+    assert "entrées historiques\n`[1.0.0]` puis `[1.0.0-rc.1]`" in README
     assert "`v1.0.0-rc.1` puis\n`v1.0.0` sont posés sur leurs commits de publication" in README
     assert "scripts/repro_lot99_publication_1_0_0.py" in README
 
