@@ -58,6 +58,13 @@ def restore_warm_home() -> str | None:
     return str(warm)
 
 
+def report_warm_home(restored: str | None) -> None:
+    if restored:
+        print(f"ℹ️  échauffement de opencode restauré depuis {restored} "
+              "(le conteneur durci monte /home/node en tmpfs, vide au démarrage)",
+              flush=True)
+
+
 def run_warmup(raw_timeout: str) -> int:
     """Échauffement sans verdict de permissions, avec diagnostic borné."""
     if (not raw_timeout.isascii() or not raw_timeout.isdecimal()
@@ -102,10 +109,7 @@ def run_permission_probe(strict: bool = True) -> bool:
 
     # Lot 94 : réchauffer opencode avant les sondes (cf. restore_warm_home) —
     # sans ça, make smoke (tmpfs /home/node, jetable) part froid à CHAQUE run.
-    restored = restore_warm_home()
-    if restored:
-        print(f"ℹ️  échauffement de opencode restauré depuis {restored} "
-              "(le conteneur durci monte /home/node en tmpfs, vide au démarrage)")
+    report_warm_home(restore_warm_home())
 
     ok = True
     for label, result, detail in verify_with_opencode():
@@ -149,6 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         i = args.index("--mode") if "--mode" in args else -1
         mode = args[i + 1] if 0 <= i < len(args) - 1 else "strict"
         return 0 if run_permission_probe(strict=mode != "warn") else 1
+    # Restaurer dès l'entrée du smoke complet : même `opencode --version`
+    # peut créer .local/share/opencode et empêcher ensuite la restauration.
+    # Ne jamais écraser un HOME préexistant ; conserver la sonde strict.
+    restored = restore_warm_home()
+    report_warm_home(restored)
+    if restored is None:
+        reason = "HOME déjà initialisé" if warm_home().is_dir() else "archive absente"
+        print(f"ℹ️  Échauffement OpenCode non restauré : {reason}", flush=True)
     ok = True
 
     # --- Outils externes attendus dans l'image ---

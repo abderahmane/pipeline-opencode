@@ -2702,7 +2702,11 @@ n'était relu que sur timeout, ce que opencode avait écrit avant de mourir
    pas masqué par le tmpfs : l'archive reste dans l'image au runtime.
 2. **Le smoke test se réchauffe** : `smoke_test.py` restaure l'archive quand
    le dossier de données manque (`~/.local/share/opencode` absent = HOME
-   tmpfs vide). No-op au build (déjà chaud) et dans un HOME persisté (volumes
+   tmpfs vide). Dans le smoke complet, la restauration intervient dès
+   l'entrée, avant tout lancement d'OpenCode, même `--version` : une création
+   prématurée du dossier de données rendrait la restauration tardive inopérante.
+   Le log distingue restauration, HOME déjà initialisé et archive absente.
+   No-op au build (déjà chaud) et dans un HOME persisté (volumes
    du run durci de production) ; surcharge possible par
    `OPENCODE_WARM_HOME` (tests/repro). Aucun contournement : on restitue un
    état déjà produit au build — les sondes strict restent l'autorité

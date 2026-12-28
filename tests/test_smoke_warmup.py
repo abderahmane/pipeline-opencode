@@ -75,6 +75,64 @@ class TestSmokeWarmup(unittest.TestCase):
             self.assertIn("TIMEOUT", output)
             self.assertNotIn("SECRET", output)
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("git"), "POSIX et git requis")
+    def test_full_smoke_restores_before_any_tool_initialization(self) -> None:
+        # Un --version qui initialise le dossier de données peut rendre la
+        # restauration tardive inopérante, même sans préchauffage complet.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            warm = root / "warm"
+            data = warm / ".local/share/opencode"
+            data.mkdir(parents=True)
+            (data / "initialise").write_text("chaud", encoding="utf-8")
+            fake = root / "opencode"
+            fake.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "from pathlib import Path\n"
+                "data = Path.home() / '.local/share/opencode'\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                "    data.mkdir(parents=True, exist_ok=True)\n"
+                "    print('fake version')\n"
+                "    sys.exit(0)\n"
+                "if not (data / 'initialise').is_file():\n"
+                "    sys.exit(1)\n"
+                "print(os.environ['OPENCODE_CONFIG_CONTENT'])\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o700)
+            settings = {
+                "HOME": str(root / "cold"),
+                "OPENCODE_WARM_HOME": str(warm),
+                "PATH": directory + os.pathsep + os.environ["PATH"],
+                "OPENCODE_RUNTIME": "v1",
+                "OPENCODE_CONFIG_CONTENT": "{}",
+                "AGENT_PERMISSIONS_ENABLED": "true",
+                "AGENT_ALLOW_GIT_WRITE": "false",
+            }
+            with patch.dict(os.environ, settings):
+                # Reproduire l'ancien ordre : --version, puis restauration.
+                subprocess.run([str(fake), "--version"], check=True, capture_output=True)
+                self.assertIsNone(smoke_test.restore_warm_home())
+                self.assertFalse(smoke_test.run_permission_probe(strict=True))
+
+                # Nouveau HOME jetable : l'entrée réelle de main([]) doit
+                # restaurer avant même de chercher le premier outil.
+                os.environ["HOME"] = str(root / "fresh")
+                class StopBeforeTools(Exception):
+                    pass
+
+                with patch("smoke_test.shutil.which", side_effect=StopBeforeTools):
+                    with self.assertRaises(StopBeforeTools):
+                        smoke_test.main([])
+                marker = Path(os.environ["HOME"]) / ".local/share/opencode/initialise"
+                self.assertEqual(marker.read_text(encoding="utf-8"), "chaud")
+
+                # Même binaire et deux vraies sondes de permissions, désormais
+                # avec l'archive restaurée. Aucun fournisseur ni réseau.
+                subprocess.run([str(fake), "--version"], check=True, capture_output=True)
+                self.assertTrue(smoke_test.run_permission_probe(strict=True))
+
     def test_strict_permissions_failure_still_fails(self) -> None:
         with patch("smoke_test.run_permission_probe", return_value=False) as probe:
             self.assertEqual(smoke_test.main(["--permissions", "--mode", "strict"]), 1)
