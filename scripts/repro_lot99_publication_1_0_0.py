@@ -63,15 +63,18 @@ def _defauts(racine: Path) -> list[str]:
 
     # 1. SOURCE — la source unique de version porte la publication ?
     m = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
-    if m is None or m.group(1) != VERSION:
+    current = m.group(1) if m else ""
+    stable = bool(re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", current))
+    if not stable or tuple(map(int, current.split("."))) < (1, 0, 0):
         constats.append(
-            f"SOURCE — pyproject porte {m.group(1) if m else '?'} au lieu de {VERSION}"
+            f"SOURCE — pyproject porte {current or '?'} au lieu d’une version stable >= {VERSION}"
         )
 
     # 2. CHANGELOG — entrée [1.0.0] en tête + intro sans compte périmé
     entete = _premiere_entree(changelog)
     problemes = []
-    if not entete.startswith(f"## [{VERSION}]"):
+    if (not entete.startswith(f"## [{current}]")
+            or not any(line.startswith(f"## [{VERSION}]") for line in changelog.splitlines())):
         problemes.append(
             f"première entrée « {entete} » : les douze lots 87-98 ne sont "
             "portés par aucune version"
@@ -82,7 +85,7 @@ def _defauts(racine: Path) -> list[str]:
         constats.append("CHANGELOG — " + " ; ".join(problemes))
 
     # 3. VERSION — le fichier dérivé suit la source unique ?
-    if version != VERSION:
+    if version != current:
         constats.append(
             f"VERSION — le fichier dérivé reste {version} (régénérez : make version)"
         )
@@ -119,7 +122,7 @@ def main() -> int:
         for c in constats:
             print(f"  - {c}")
         return 1
-    print(f"0/5 défauts sur {racine} : publication {VERSION} complète "
+    print(f"0/5 défauts sur {racine} : garde historique {VERSION} cohérente "
           "(SOURCE, CHANGELOG, VERSION, GARDE, RERUN)")
     return 0
 

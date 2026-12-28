@@ -9,6 +9,43 @@ La source unique du numéro de version est `pyproject.toml` (lue par
 posé sur le commit de publication. Le détail lot par lot (verdicts et preuves)
 vit dans `LOTS.md` ; cet historique n'est pas répété ici.
 
+## [1.1.0] - 2026-12-28
+
+Intégration et stabilisation du moteur OpenCode V2 dans le pipeline 1.x.
+V1 reste disponible ; les extensions précédemment nommées V3 sont intégrées
+à V2, et ne constituent pas un troisième runtime.
+
+### Ajouté
+
+- Exécution V2 avec préparation d'images et de dépendances verrouillées,
+  contrôles de design, cycle TDD, revues ECC et AgentShield, acceptation,
+  contrôle de périmètre et publication de merge request en brouillon.
+- Extensions V2 de configuration, supervision, maintenance, observabilité
+  et qualification ; réglages et valeurs par défaut documentés.
+- Support explicite du démon Docker cgroup v1 pour le parcours LIVE V2
+  compatible, cgroup v2 restant le choix par défaut.
+- Documentation du workflow : [PIPELINE-WORKFLOW](docs/v2/PIPELINE-WORKFLOW.md).
+
+### Corrigé
+
+- Compatibilité des préparations Docker, gestion des incidents transitoires
+  npm/GitLab et diagnostics du client natif.
+- Qualification CI et clone Git isolé, sans relâcher les contrôles de sécurité.
+- Smoke V1 : échauffement borné et restauration du HOME avant le premier
+  lancement d'OpenCode, y compris la demande de version.
+
+### Qualification et limites
+
+- Sur le commit de fusion `d076e4e` : CI #93, maintenance V2 #103 et
+  qualification finale Docker/ECC #44 réussies d'après les résultats
+  opérateur ; qualification des extensions #5 verte avant fusion.
+- LIVE historique Node.js #159 : MR !39 créée en brouillon (DRAFT_PASS).
+  Ce test n'a pas été rejoué sur le commit de publication.
+- Qualification LIVE multi-projets et autres technologies reportée.
+  Qualification de production générale non acquise
+  (`production_ready=false`). Aucun changement d'admission ou de politique
+  de publication dans cette mise à jour de version.
+
 ## [1.0.0] - 2026-11-14
 
 Première version stable. La promotion suit la règle posée à la rc : le tag

@@ -2,18 +2,18 @@
 lot 84 ne relevait aucun défaut bloquant de code, mais trois manques de mise en
 publication, corrigés ici et reproduits par scripts/repro_lot85_publication.py).
 
-Lot 99 : la constante VERSION suit la version courante (promotion 1.0.0) — la
-garde reste celle du lot 85, pointée sur la version à publier (comme la garde
-sha256 du lot 15 suit la release officielle) ; le nom du fichier reste celui
-du lot qui a écrit la garde.
+Lot 99 : garde adaptée à la promotion 1.0.0. Depuis 1.1.0, la version
+courante provient de pyproject.toml ; le CHANGELOG et VERSION doivent rester
+cohérents. Le nom du fichier reste celui du lot qui a écrit la garde.
 
 1. PKG-01 — source unique de version : pyproject.toml ([project].version),
    CHANGELOG.md cohérent (première entrée = version), recettes make version /
    version-check exécutables (garde make -n : chaque recette reste parseable —
    l'atelier de travail s'était retrouvé indenté par espaces, make refusait
    toute recette ; les livrables étaient déjà tabulés), tag
-   git annoté v<version> présent dans le dépôt de développement (test sauté
-   sur un arbre appliqué sans .git — le tag est une propriété du dépôt).
+   git historique annoté conservé ; le nouveau tag, s'il existe déjà, doit
+   être annoté et contenir les métadonnées cohérentes de la publication.
+   Le commit candidat est vérifié avant création du nouveau tag.
 2. PKG-02 — tout script cité par la documentation existe : les repros
    lot 81/82/84 restés hors dépôt sont commités, et une garde balise
    README.md, LOTS.md, AGENTS.md, GUIDE_EXPLOITATION.md et
@@ -27,6 +27,7 @@ du lot qui a écrit la garde.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -36,17 +37,17 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-VERSION = "1.0.0"  # lot 99 : suit la version courante (garde lot 85, promotion)
+VERSION = tomllib.loads((RACINE / "pyproject.toml").read_text("utf-8"))["project"]["version"]
 
 # --------------------------------------------------------------------- PKG-01
 
 
 def test_pyproject_source_unique_de_version() -> None:
-    """pyproject.toml déclare la version rc.1 (source unique, lue par make)."""
+    """pyproject.toml déclare une version stable SemVer (source unique)."""
     assert (RACINE / "pyproject.toml").is_file()
     donnees = tomllib.loads((RACINE / "pyproject.toml").read_text("utf-8"))
     projet = donnees["project"]
-    assert projet["version"] == VERSION
+    assert re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", projet["version"])
     assert projet["name"] == "opencode-pipeline"
     assert projet["requires-python"] == ">=3.11"
     # Pas d'installation pip volontaire : le déploiement est l'image Docker.
@@ -90,16 +91,70 @@ def test_recettes_make_exécutables() -> None:
 
 
 def test_tag_git_version_present() -> None:
-    """Le tag annoté v<version> existe dans le dépôt de développement. Sauté
-    sur un arbre livré sans .git (zip décompressé, état appliqué)."""
+    """Garder le tag historique ; contrôler le nouveau dès sa publication."""
     if not (RACINE / ".git").exists():
-        pytest.skip("arbre sans .git (état appliqué / zip) : le tag vit dans le dépôt de développement")
-    proc = subprocess.run(["git", "tag", "-l", f"v{VERSION}"], cwd=RACINE, capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == f"v{VERSION}"
-    # annoté, pas léger
-    detail = subprocess.run(["git", "cat-file", "-t", f"v{VERSION}"], cwd=RACINE, capture_output=True, text=True)
+        pytest.skip("arbre sans .git : les tags vivent dans le dépôt de développement")
+
+    historique = _run(["git", "cat-file", "-t", "refs/tags/v1.0.0"], RACINE)
+    assert historique.returncode == 0, historique.stderr
+    assert historique.stdout.strip() == "tag"
+
+    _check_current_release_tag(RACINE, VERSION)
+
+
+def _check_current_release_tag(repo: Path, current: str) -> bool:
+    """Sans tag : candidat. Avec tag : métadonnées exactes et objet annoté."""
+    ref = f"refs/tags/v{current}"
+    present = _run(["git", "tag", "-l", f"v{current}"], repo)
+    assert present.returncode == 0, present.stderr
+    if not present.stdout.strip():
+        return False
+
+    detail = _run(["git", "cat-file", "-t", ref], repo)
+    assert detail.returncode == 0, detail.stderr
     assert detail.stdout.strip() == "tag"
+    version = _run(["git", "show", f"{ref}^{{commit}}:VERSION"], repo)
+    assert version.returncode == 0, version.stderr
+    assert version.stdout.strip() == current
+    config = _run(["git", "show", f"{ref}^{{commit}}:pyproject.toml"], repo)
+    assert config.returncode == 0, config.stderr
+    assert tomllib.loads(config.stdout)["project"]["version"] == current
+    changelog = _run(["git", "show", f"{ref}^{{commit}}:CHANGELOG.md"], repo)
+    assert changelog.returncode == 0, changelog.stderr
+    entries = [line for line in changelog.stdout.splitlines() if line.startswith("## [")]
+    assert entries and entries[0].startswith(f"## [{current}]")
+    return True
+
+
+def test_release_tag_candidate_and_published(tmp_path: Path) -> None:
+    """Dépôt jetable : candidat sans tag, tag léger refusé, tag annoté vérifié."""
+    current = "9.8.7"  # Donnée de test, indépendante du numéro de release réel.
+
+    def git(*args: str) -> None:
+        result = _run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                       "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false", *args], tmp_path)
+        assert result.returncode == 0, result.stderr
+
+    git("init", "-q")
+    (tmp_path / "VERSION").write_text(current + "\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{current}"\n', encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(f"## [{current}] - 2000-01-01\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "candidate")
+    assert not _check_current_release_tag(tmp_path, current)
+    git("tag", f"v{current}")
+    with pytest.raises(AssertionError):
+        _check_current_release_tag(tmp_path, current)
+    git("tag", "-d", f"v{current}")
+    git("tag", "-a", f"v{current}", "-m", "release")
+    assert _check_current_release_tag(tmp_path, current)
+    git("tag", "-d", f"v{current}")
+    (tmp_path / "VERSION").write_text("0.0.1\n", encoding="utf-8")
+    git("add", "VERSION")
+    git("commit", "-qm", "wrong metadata")
+    git("tag", "-a", f"v{current}", "-m", "bad release")
+    with pytest.raises(AssertionError):
+        _check_current_release_tag(tmp_path, current)
 
 
 # --------------------------------------------------------------------- PKG-02
@@ -141,8 +196,6 @@ def test_garde_tout_script_cite_existe() -> None:
     """Garde anti-récidive (PKG-02) : chaque `scripts/<fichier>` cité par la
     documentation existe réellement dans l'arbre. Placeholders (« scripts/... »)
     exclus ; la liste ne doit pas être vide (garde sur la garde)."""
-    import re
-
     motif = re.compile(r"scripts/[A-Za-z0-9_][A-Za-z0-9_.\-]*")
     cites: set[str] = set()
     for doc in (
