@@ -146,6 +146,8 @@ jobs:
         # ignore-error=true : un incident d'écriture du cache (quota, éviction)
         # ne doit pas rendre un build réussi rouge — l'image construite et le
         # smoke test restent l'autorité.
+        env:
+          OPENCODE_WARMUP_SECONDS: ${{ vars.CI_OPENCODE_WARMUP_SECONDS || '180' }}
         run: make smoke BUILD_COMMAND="docker buildx build --builder opencode-ci --load --progress=plain --cache-from type=gha --cache-to type=gha,mode=max,ignore-error=true"
       - name: Diagnostic final (toujours — nomme la cause d'un échec)
         # Lot 106 : un job smoke rouge ne disait RIEN de sa cause (espace

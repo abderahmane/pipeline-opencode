@@ -2524,12 +2524,17 @@ opencode sain mais froid était ainsi condamné comme « non vérifiable » —
 **Deux couches de correctif.**
 
 1. **Échauffement dans le Dockerfile** : une étape
-   `RUN opencode debug config >/dev/null 2>&1 || true` précède désormais la
-   sonde de permissions. Elle n'a AUCUN délai (une couche Docker ne timeout
-   pas) : l'initialisation prend le temps qu'il faut et son résultat reste
-   dans la couche d'image — la sonde qui suit part sur un opencode chaud.
-   `|| true` : cet appel ne décide RIEN, la sonde strict reste l'autorité
-   (un opencode défaillant y est toujours détecté, échec fermé du lot 81).
+   `RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"` précède la
+   sonde de permissions. Le délai est de 180 s (entier entre 1 et 600 s),
+   suivi du nettoyage borné des processus. Le résultat de l'initialisation
+   reste dans la couche d'image. Les logs affichent le statut, le code de
+   sortie éventuel et la durée, sans afficher le JSON de configuration.
+   L'échauffement est consultatif ; la sonde strict reste l'autorité
+   (échec fermé du lot 81). Une valeur de délai invalide échoue au build.
+   Réglage local : `make smoke OPENCODE_WARMUP_SECONDS=240` ; build direct :
+   `docker build --build-arg OPENCODE_WARMUP_SECONDS=240 .`.
+   Dans GitHub Actions, variable de dépôt facultative
+   `CI_OPENCODE_WARMUP_SECONDS` (défaut 180).
 2. **Réessai unique après timeout dans la sonde** (`agent_permissions._probe`)
    : un timeout du premier appel n'est plus un verdict — la sonde réessaie
    une fois (le premier appel sert d'échauffement, le second mesure vraiment).

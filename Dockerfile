@@ -219,11 +219,11 @@ ENV GIT_AUTHOR_NAME="OpenCode Pipeline" \
 # 90 s du délai de la sonde de permissions sur un runner GitHub Actions (« timed
 # out after 90 seconds », build échoué) alors que l'appel suivant, réchauffé par
 # le travail déjà écrit sur disque, passait en quelques secondes. Ici
-# l'initialisation prend le temps qu'il faut (aucun délai) et son résultat reste
-# dans la couche d'image. `|| true` : cet appel ne décide rien — la sonde strict
-# qui suit reste l'autorité (échec fermé, lot 81) ; la sonde a en outre son propre
-# réessai après timeout (lot 91) pour les premiers lancements encore plus lents.
-RUN opencode debug config >/dev/null 2>&1 || true
+# l'initialisation est bornée (180 s par défaut) ; son état reste dans la couche.
+# Un timeout ou un échec est signalé, sans afficher la config potentiellement
+# sensible. La sonde strict qui suit garde son verdict et ses propres réessais.
+ARG OPENCODE_WARMUP_SECONDS=180
+RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"
 
 # Lot 94 : archiver le HOME chauffé HORS de /home/node. Le conteneur durci
 # (make smoke, job CI smoke — variable HARDEN du Makefile) monte /home/node en

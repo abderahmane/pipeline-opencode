@@ -12,6 +12,11 @@ V2_CONFIG ?=
 PIPELINE_ARGS ?= --help
 V2_MONITOR_PORT ?= 8787
 
+ifneq ($(origin OPENCODE_WARMUP_SECONDS),undefined)
+override OPENCODE_WARMUP_SECONDS := $(value OPENCODE_WARMUP_SECONDS)
+export OPENCODE_WARMUP_SECONDS
+endif
+
 ifeq ($(RUNTIME),v1)
 # Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
 IMAGE ?= opencode-pipeline
@@ -29,7 +34,12 @@ HARDEN ?= --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-lim
 #   make build PERMISSIONS_PROBE=warn
 ECC_SHIELD_BUILD ?= strict
 PERMISSIONS_PROBE ?= strict
-BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE)
+# Le Dockerfile fixe le défaut. Si l'opérateur a fourni une valeur,
+# Docker la récupère via l'environnement, sans l'interpoler dans la commande.
+ifneq ($(origin OPENCODE_WARMUP_SECONDS),undefined)
+WARMUP_BUILD_ARG = --build-arg OPENCODE_WARMUP_SECONDS
+endif
+BUILD_ARGS = $(strip --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) $(WARMUP_BUILD_ARG) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE))
 
 .PHONY: build-agent-flutter build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent omniroute-up omniroute-logs npm-lock-check logs-up logs-down viewer-test version version-check
 

@@ -183,7 +183,7 @@ def test_dockerfile_archive_et_restauration_en_place():
     if not dockerfile.is_file():  # image de test : le Dockerfile n'y est pas copié
         return
     texte = dockerfile.read_text("utf-8")
-    echauffement = "RUN opencode debug config >/dev/null 2>&1 || true"
+    echauffement = 'RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"'
     archive = "RUN mkdir -p /opt/opencode-warm && cp -a /home/node/. /opt/opencode-warm/"
     sonde = texte.index("smoke_test.py --permissions")
     i_echauff, i_archive = texte.index(echauffement), texte.index(archive)

@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,38 @@ def restore_warm_home() -> str | None:
         return None
     shutil.copytree(warm, home, dirs_exist_ok=True, symlinks=True)
     return str(warm)
+
+
+def run_warmup(raw_timeout: str) -> int:
+    """Échauffement sans verdict de permissions, avec diagnostic borné."""
+    if (not raw_timeout.isascii() or not raw_timeout.isdecimal()
+            or len(raw_timeout) > 3 or not 1 <= int(raw_timeout) <= 600):
+        print("❌ OPENCODE_WARMUP_SECONDS : entier attendu entre 1 et 600", flush=True)
+        return 1
+
+    from opencode_pipeline.procgroup import run_in_process_group
+
+    timeout = int(raw_timeout)
+    started = time.monotonic()
+    print(f"ℹ️  OpenCode warmup: START timeout={timeout}s", flush=True)
+    # Ne jamais afficher le JSON de debug config, ni sa sortie d'erreur brute.
+    try:
+        result = run_in_process_group(
+            ["opencode", "debug", "config"], timeout=timeout,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        status = "TIMEOUT"
+    except OSError:
+        status = "LAUNCH_ERROR"
+    else:
+        status = "OK" if result.returncode == 0 else f"EXIT code={result.returncode}"
+
+    elapsed = time.monotonic() - started
+    print(f"ℹ️  OpenCode warmup: {status} elapsed={elapsed:.1f}s "
+          "(sonde stricte de permissions toujours requise)", flush=True)
+    # Ce préchauffage reste consultatif. Seule la sonde stricte décide.
+    return 0
 
 
 def run_permission_probe(strict: bool = True) -> bool:
@@ -110,6 +143,8 @@ def _outils_importent_plugin(tools_dir: str) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == "--warmup":
+        return run_warmup(args[1] if len(args) == 2 else "")
     if "--permissions" in args:
         i = args.index("--mode") if "--mode" in args else -1
         mode = args[i + 1] if 0 <= i < len(args) - 1 else "strict"

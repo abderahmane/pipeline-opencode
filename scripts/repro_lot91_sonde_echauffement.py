@@ -135,7 +135,7 @@ def repro_echauffement_dockerfile() -> None:
         constat("ECHAUFF-DF", True, f"{dockerfile} absent : pas d'échauffement possible")
         return
     texte = dockerfile.read_text("utf-8")
-    echauffement = "RUN opencode debug config >/dev/null 2>&1 || true"
+    echauffement = 'RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"'
     sonde = texte.find("smoke_test.py --permissions")
     position = texte.find(echauffement)
     if position == -1 or sonde == -1 or position > sonde:
@@ -150,8 +150,8 @@ def repro_echauffement_dockerfile() -> None:
         constat(
             "ECHAUFF-DF",
             False,
-            "étape d'échauffement sans délai (`|| true`) avant la sonde : "
-            "l'initialisation prend le temps qu'il faut et reste dans la couche",
+            "étape d'échauffement bornée avant la sonde : "
+            "l'état d'initialisation reste dans la couche",
         )
 
 

@@ -8,7 +8,7 @@ premier appel avait déjà écrit l'initialisation sur disque (dossier de donné
 de opencode, chargement du plugin ECC). Correctifs du lot : réessais après
 timeout dans _probe (le premier appel sert d'échauffement — deux tentatives
 au lot 91, étendues à quatre au lot 105 : chaque appel expiré échauffe le
-suivant, le dernier mesure) et étape d'échauffement sans délai dans le
+suivant, le dernier mesure) et étape d'échauffement bornée dans le
 Dockerfile avant la sonde strict.
 
 Les tests n'appellent JAMAIS le vrai opencode : un faux binaire exécutable
@@ -118,14 +118,15 @@ def test_stderr_du_blocage_present_dans_le_diagnostic(faux_opencode):
 
 
 def test_dockerfile_echauffe_opencode_avant_la_sonde():
-    """L'étape d'échauffement (sans délai, jamais bloquante) précède la sonde
+    """L'étape d'échauffement (bornée, consultative) précède la sonde
     strict, qui reste l'autorité du build."""
     dockerfile = Path(__file__).resolve().parent.parent / "Dockerfile"
     if not dockerfile.is_file():  # image de test : le Dockerfile n'y est pas copié
         return
     texte = dockerfile.read_text("utf-8")
-    echauffement = "RUN opencode debug config >/dev/null 2>&1 || true"
+    echauffement = 'RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"'
     assert echauffement in texte
+    assert "ARG OPENCODE_WARMUP_SECONDS=180" in texte
     assert texte.index(echauffement) < texte.index("smoke_test.py --permissions")
     assert "ARG PERMISSIONS_PROBE=strict" in texte  # la sonde reste l'autorité
 
