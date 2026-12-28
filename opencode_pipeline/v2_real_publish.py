@@ -1,21 +1,29 @@
 """Explicit GitLab issue admission and create-only draft MR publication.
 
 Host-only credentials; one pinned issue, project, target and verified commit.
-No automatic retries, merges, issue updates or native qualification claims.
+Bounded retries for GET only; no automatic replay of writes or qualification claims.
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
+import ssl
 import subprocess
+import sys
 import tempfile
+import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, overload
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from opencode_pipeline.operational_limits import setting
 
 from .gitlab_url import normalize_gitlab_url, valid_web_url
 from .v2_progress import ProgressCallback, emit
@@ -61,18 +69,73 @@ class GitLab:
                       data=None if body is None else json.dumps(body).encode(),
                       headers={'PRIVATE-TOKEN': self._token, 'Content-Type': 'application/json'},
                       method=method)
-        try:
-            with self._opener.open(req, timeout=25) as response:
-                raw = response.read(1024 * 1024 + 1)
-                if len(raw) > 1024 * 1024:
-                    raise ValueError('real-gitlab-response-size')
-                return json.loads(raw)
-        except HTTPError as exc:
-            if missing and exc.code == 404:
-                return None
-            raise ValueError('real-gitlab-http-' + str(exc.code)) from None
-        except (URLError, OSError):
-            raise ValueError('real-gitlab-transport') from None
+
+        attempts = (
+            setting('v2_real_publish.http_attempts', 3)
+            if method == 'GET' else 1
+        )
+        delay = setting('v2_real_publish.retry_delay', 5)
+
+        for attempt in range(1, attempts + 1):
+            wait: float = delay * attempt
+            try:
+                with self._opener.open(
+                    req,
+                    timeout=setting(
+                        'v2_real_publish.http_timeout', 25
+                    ),
+                ) as response:
+                    raw = response.read(1024 * 1024 + 1)
+                    if len(raw) > 1024 * 1024:
+                        raise ValueError(
+                            'real-gitlab-response-size'
+                        )
+                    return json.loads(raw)
+
+            except HTTPError as exc:
+                if missing and exc.code == 404:
+                    return None
+
+                if (
+                    exc.code not in (408, 429, 500, 502, 503, 504)
+                    or attempt == attempts
+                ):
+                    raise ValueError(
+                        'real-gitlab-http-' + str(exc.code)
+                    ) from None
+
+                reason = f'HTTP-{exc.code}'
+                retry_after = exc.headers.get('Retry-After') if exc.headers else None
+                if retry_after:
+                    try:
+                        asked = (int(retry_after) if retry_after.isdecimal()
+                                 else (parsedate_to_datetime(retry_after).astimezone(UTC) - datetime.now(UTC)).total_seconds())
+                    except (ValueError, TypeError, OverflowError, AttributeError):
+                        asked = 0
+                    if asked > setting('v2_real_publish.retry_after_max_sec', 60):
+                        # Fail rather than violate the server's minimum delay.
+                        raise ValueError('real-gitlab-http-' + str(exc.code)) from None
+                    wait = max(wait, asked)
+
+            except (URLError, OSError, http.client.IncompleteRead) as exc:
+                cause = exc.reason if isinstance(exc, URLError) else exc
+                if attempt == attempts or isinstance(cause, ssl.SSLCertVerificationError):
+                    raise ValueError(
+                        'real-gitlab-transport'
+                    ) from None
+
+                reason = type(exc).__name__
+
+            print(
+                f'V2 | GitLab retry | '
+                f'attempt={attempt}/{attempts} | '
+                f'reason={reason}',
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(wait)
+
+        raise RuntimeError('real-gitlab-retry-unreachable')
 
 
 def project_path(project: str) -> str:
@@ -120,7 +183,7 @@ def issue_snapshot(api: GitLab, project: str, iid: int, authors: tuple[str, ...]
         raise ValueError('real-issue-author')
     title, description, updated = row.get('title'), row.get('description') or '', row.get('updated_at')
     if (not isinstance(title, str) or not isinstance(description, str) or not isinstance(updated, str) or not title.strip()
-            or len(title.encode()) + len(description.encode()) > 24000):
+            or len(title.encode()) + len(description.encode()) > setting("v2_real_publish.max_issue_bytes", 24000)):
         raise ValueError('real-issue-content')
     return dict(project=project, iid=iid, author=author, title=title, description=description, updated_at=updated)
 

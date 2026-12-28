@@ -52,6 +52,7 @@ maillon 1 bis, annotations par maillon).
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
@@ -353,19 +354,24 @@ def test_readiness_ko_detail_porte_la_possession_constatee(tmp_path):
     assert "(uid autre que 1000 = chown perdu" in detail
 
 
-def test_warning_attach_porte_la_possession(tmp_path, caplog):
+def test_warning_attach_porte_la_possession(tmp_path, caplog, monkeypatch):
     """Le WARNING d'attach (lots 112/113) gagne la possession constatée (lot
     115) — visible dans les logs du RUN RÉEL (chemin CgroupRequiredError)."""
     import logging
 
     groupe = tmp_path / "opencode-pipeline.4242.115"
     groupe.mkdir()
-    groupe.chmod(0o555)
-    try:
-        with caplog.at_level(logging.WARNING, logger="opencode_pipeline.cgroups"):
-            ok = cgroups.RunCgroup(groupe).attach(4242)
-    finally:
-        groupe.chmod(0o755)
+    ecrire = Path.write_text
+
+    def refuser(self, *args, **kwargs):
+        # EACCES injecté : « chmod 555 » ne bloque pas root (job CI en conteneur).
+        if self == groupe / "cgroup.procs":
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return ecrire(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuser)
+    with caplog.at_level(logging.WARNING, logger="opencode_pipeline.cgroups"):
+        ok = cgroups.RunCgroup(groupe).attach(4242)
     assert ok is False
     assert any(
         r.levelno == logging.WARNING

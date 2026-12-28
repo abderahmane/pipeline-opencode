@@ -2,10 +2,27 @@
 name: qualification-v2-final
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: [opecode-v2]
+    branches: [opecode-v2, opencode-v2-qualification-r1271f]
     paths:
       - .github/workflows/qualification-v2-final.yml
+      - scripts/v2_release_qualification.py
+      - scripts/v2_github_live.py
+      - opencode_pipeline/v2_live_cycle.py
+      - tests/test_v2_github_live.py
+      - scripts/v2_qualified_runtime.py
+      - scripts/v2_live_cycle.py
+      - scripts/v2_external_live.py
+      - scripts/v2_gateway_sidecar.py
+      - scripts/v2_final_qualification.py
+      - tests/test_v2_qualified_runtime.py
+      - tests/test_v2_release_qualification.py
+      - scripts/v2_ci_checkout.sh
+      - scripts/v2_ci_regression.py
+      - tests/test_v2_ci_regression.py
+      - tests/test_v2_ci_checkout.py
+      - tests/test_lot99_publication_1_0_0.py
       - scripts/v2_image_scan.py
       - scripts/v2_actions_prepare.py
       - scripts/v2_actions.py
@@ -25,19 +42,69 @@ on:
       - tests/test_v2_issue_criteria.py
       - tests/test_v2_acceptance_resume.py
       - tests/test_v2_operator_progress.py
+      # External gateway/delegation evidence path: any source changing the
+      # native fixture accounting, WSGI finalization or failure diagnostics
+      # must trigger the full final qualification, not only review workflows.
+      - scripts/v2_external_delegation.py
+      - scripts/v2_external_cycle.py
+      - scripts/v2_external_ecc.py
+      - scripts/v2_r10_behavior.py
+      - scripts/v2_r10_native_fixture.py
+      - opencode_pipeline/v2_external_gateway.py
+      - opencode_pipeline/v2_external_live.py
+      - opencode_pipeline/v2_gateway.py
+      - opencode_pipeline/v2_gateway_run.py
+      - opencode_pipeline/v2_direct_sessions.py
+      - opencode_pipeline/v2_r13_issue_gateway.py
+      - opencode_pipeline/v2_real_provider.py
+      - scripts/v2_r13_issue_controller.py
+      - scripts/v2_r13_gitlab_candidate.py
+      - scripts/v2_r13_private_transport.py
+      - scripts/v2_r13_private_issue.py
+      - scripts/v2_r13_private_evidence.py
+      - tests/test_v2_r13_issue_gateway.py
+      - tests/test_v2_r13_issue_controller.py
+      - tests/test_v2_r13_gitlab_candidate.py
+      - tests/test_v2_r13_private_transport.py
+      - tests/test_v2_r13_private_issue.py
+      - tests/test_v2_r13_private_evidence.py
+      - opencode_pipeline/v2_session_audit.py
+      - opencode_pipeline/v2_command_api.py
+      - scripts/v2_ecc_pipeline_check.py
+      - tests/test_v2_ecc_pipeline_check.py
+      - tests/test_v2_final_qualification.py
+      - tests/test_v2_native_terminal_contract.py
+      - tests/test_v2_consolidation_blocks.py
+      - opencode_pipeline/v2_ledger.py
+      - opencode_pipeline/v2_budget.py
+      - tests/test_v2_external_delegation.py
+      - tests/test_v2_external_cycle.py
+      - tests/test_v2_external_ecc.py
+      - tests/test_v2_external_gateway.py
+      - tests/test_v2_external_live.py
+      - tests/test_v2_gateway.py
+      - tests/test_v2_r102_diagnostics.py
 permissions:
   contents: read
+# A new push supersedes only an older push on the same branch. Explicit
+# manual qualification retains its own group and is never cancelled by pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   local-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_LOCAL_REGRESSION_TIMEOUT_MINUTES || '25') }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0  # Genuine historical release refs for full regression.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -47,7 +114,12 @@ jobs:
           git config --global user.email 'ci@example.com'
           git config --global commit.gpgsign false
       - name: Clone Git autonome du commit exact
-        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
+        run: |
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' || "$GITHUB_REF_NAME" == 'opencode-v2-qualification-r1271f' ]]; then
+            bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA" --release-tags
+          else
+            bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
+          fi
       - name: Dépendances verrouillées
         working-directory: ${{ runner.temp }}/v2-reviewed
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
@@ -57,19 +129,33 @@ jobs:
           python -c 'import os; from pathlib import Path; from scripts.safe_git import read_git; assert read_git(Path.cwd(), "rev-parse", "--verify", "HEAD").strip() == os.environ["GITHUB_SHA"]; assert not read_git(Path.cwd(), "status", "--porcelain", "--untracked-files=all")'
       - name: Régression V2 et ECC
         working-directory: ${{ runner.temp }}/v2-reviewed
-        run: python -m pytest tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v2-regression.xml"
+        run: |
+          if [[ "$GITHUB_REF_NAME" == 'opencode-v2-freellmapi' || "$GITHUB_REF_NAME" == 'opencode-v2-qualification-r1271f' ]]; then
+            python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v2-regression-diagnostics" \
+              --timeout 1200 --shutdown-grace 45 -- \
+              tests scripts/ecc_v2_port/test_*.py --tb=short --durations=30 --junitxml="$RUNNER_TEMP/v2-regression.xml"
+          else
+            python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v2-regression-diagnostics" \
+              --timeout 1200 --shutdown-grace 45 -- \
+              tests/test_v2*.py tests/test_ecc*.py scripts/ecc_v2_port/test_*.py --tb=short --durations=30 --junitxml="$RUNNER_TEMP/v2-regression.xml"
+          fi
       - name: Rapport des tests
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: v2-regression-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/v2-regression.xml
+          path: |
+            ${{ runner.temp }}/v2-regression.xml
+            ${{ runner.temp }}/v2-regression-diagnostics/result.json
+            ${{ runner.temp }}/v2-regression-diagnostics/session-finished.json
+            ${{ runner.temp }}/v2-regression-diagnostics/threads.txt
+            ${{ runner.temp }}/v2-regression-diagnostics/pytest.log
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_ARTIFACT_RETENTION_DAYS || '7') }}
   docker-ecc:
-    needs: local-regression
+    # Independent synthetic checks; the workflow still requires every job.
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_DOCKER_ECC_TIMEOUT_MINUTES || '90') }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +167,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
       - name: Clone Git autonome du commit exact
         run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA"
       - name: Dépendances verrouillées
@@ -117,6 +205,6 @@ jobs:
             ${{ runner.temp }}/v2-final/resources/ecc-joint-evidence.zip
             ${{ runner.temp }}/v2-final/resources/ecc-source.zip
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.QUALIFICATION_V2_FINAL_ARTIFACT_RETENTION_DAYS || '7') }}
 
 # Relance qualification apres correctif safe-git

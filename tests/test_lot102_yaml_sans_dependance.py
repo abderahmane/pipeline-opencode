@@ -282,7 +282,7 @@ def test_lecteur_sur_le_vrai_workflow():
     assert len(job["env"]) >= 40
     assert job["steps"][0]["name"].startswith("Exige ALLOWED_AUTHORS")
     # Sous-ensemble : tout scalaire est un str, conversion explicite.
-    assert int(job["timeout-minutes"]) == 240
+    assert job["timeout-minutes"] == "${{ fromJSON(vars.V1_JOB_TIMEOUT_MINUTES || '240') }}"
 
 
 # --- 6. La documentation raconte l'incident -----------------------------------

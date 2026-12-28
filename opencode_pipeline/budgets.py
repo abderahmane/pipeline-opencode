@@ -52,6 +52,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from .config import Config
 
 logger = logging.getLogger(__name__)
@@ -210,7 +212,7 @@ class AiCall:
 
 # Au-delà, les entrées individuelles ne sont plus retenues (l'agrégat continue
 # de compter) : l'historique reste borné même sur un run pathologique.
-_MAX_LEDGER_CALLS = 400
+_MAX_LEDGER_CALLS = setting('budgets.max_ledger_calls', 400)
 
 # Code de sortie d'un appel tué par NOTRE délai local (opencode_runner) : un
 # timeout est identifiable dans le registre, donc corrélable côté viewer (lot 45).

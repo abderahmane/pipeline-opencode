@@ -4,7 +4,9 @@ Unknown sites or a changed V1 file fail the gate.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,23 @@ def inventory(root: Path = ROOT) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: (r['file'], r['line'], r['column'], r['name']))
 
 
+# Historical and C15 positional inventories remain individually pinned.
+HISTORICAL_SHA256 = '9c6bc06eda18889a57a119c937ed5c27880e86604690164f945399cd2188d529'
+C15_SHA256 = '415ffa7fab34c072cd7b3e688ac8162643ec4f81f79eae42a93156e0690930b1'
+
+
 def verify(root: Path = ROOT) -> bool:
-    expected = json.loads((root / 'docs/v2/r9-callpaths.json').read_text())
-    return bool(expected.get('schema') == 'r10-callpaths/1' and inventory(root) == expected.get('sites'))
+    try:
+        historic = (root / 'docs/v2/r9-callpaths.json').read_bytes()
+        updated = (root / 'docs/v2/c15-callpaths.json').read_bytes()
+        if hashlib.sha256(historic).hexdigest() != HISTORICAL_SHA256 or hashlib.sha256(updated).hexdigest() != C15_SHA256:
+            return False
+        before, after = json.loads(historic), json.loads(updated)
+        if before.get('schema') != 'r10-callpaths/1' or after.get('schema') != 'r10-callpaths/1':
+            return False
+        # No new/reclassified callsite: only position shifts from imports.
+        def signature(rows: list[dict[str, Any]]) -> Counter[tuple[str, str, str]]:
+            return Counter((r['file'], r['name'], r['status']) for r in rows)
+        return signature(before['sites']) == signature(after['sites']) and inventory(root) == after['sites']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False

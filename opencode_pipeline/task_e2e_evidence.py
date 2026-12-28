@@ -12,16 +12,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from opencode_pipeline.operational_limits import setting
+
 from .config import Config
 from .git_ops import CmdResult
 from .gitlab_client import GitLabClient
 from .local_delivery import LocalDelivery
 
 logger = logging.getLogger(__name__)
-MAX_IMAGES = 3
-MAX_BYTES = 2 * 1024 * 1024
-MAX_REPORT = 4 * 1024 * 1024
-MAX_ATTACHMENTS = 100
+MAX_IMAGES = setting('task_e2e_evidence.max_images', 3)
+MAX_BYTES = setting('task_e2e_evidence.max_bytes', 2 * 1024 * 1024)
+MAX_REPORT = setting('task_e2e_evidence.max_report', 4 * 1024 * 1024)
+MAX_ATTACHMENTS = setting('task_e2e_evidence.max_attachments', 100)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 

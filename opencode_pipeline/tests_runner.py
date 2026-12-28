@@ -11,6 +11,8 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import setting
+
 from . import agent_runner, devmode
 from .egress import gradle_proxy_args, maven_proxy_args
 from .git_ops import CmdResult, redact_text
@@ -68,7 +70,7 @@ def run(cmd: list[str], cwd: Path, timeout: float | None = None, may_fail: bool 
 # (le marqueur d'empreinte ne sert à rien s'il ignore un fichier pertinent).
 _DEPS_MANIFESTS = (".npmrc", "package.json", "package-lock.json", "npm-shrinkwrap.json")
 _DEPS_MARKER = "opencode-pipeline-npm-deps"
-_MAX_MANIFEST_BYTES = 50 * 1024 * 1024
+_MAX_MANIFEST_BYTES = setting('tests_runner.max_manifest_bytes', 50 * 1024 * 1024)
 
 
 def _npm_install_command(repo_dir: Path) -> list[str]:
@@ -241,7 +243,7 @@ _HEALED: set[str] = set()   # repos déjà réparés dans CE processus (un run) 
 
 
 _EXTRA_CHECK_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,39}")
-_EXTRA_CHECKS_MAX = 5
+_EXTRA_CHECKS_MAX = setting('tests_runner.extra_checks_max', 5)
 
 
 def node_extra_checks() -> list[str]:

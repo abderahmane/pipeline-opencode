@@ -1,0 +1,2 @@
+# Les empreintes du moteur portent sur les octets : pas de conversion CRLF.
+* text=auto eol=lf

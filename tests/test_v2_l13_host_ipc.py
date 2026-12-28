@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from opencode_pipeline import host_ipc, opencode_runner
+from opencode_pipeline import opencode_runner
+from opencode_pipeline import v2_host_ipc as host_ipc
 from opencode_pipeline.host_slots import Gate, bound
 from opencode_pipeline.parallel_slots import (
     Attempt,
@@ -69,10 +70,14 @@ def make_session(store, proof, lease=A, duration=5):
     return session, worker
 
 
+def wire(sock, raw):
+    return len(raw).to_bytes(4, 'big') + raw if host_ipc._stream(sock) else raw
+
+
 def packet(sock, **updates):
     message = {'v': 1, 'seq': 1, 'op': 'reserve', 'ids': ['x']}
     message.update(updates)
-    sock.send(json.dumps(message).encode())
+    sock.sendall(wire(sock, json.dumps(message).encode()))
 
 
 def test_gate_remote_store_and_real_runner_entrypoint(store, monkeypatch):
@@ -121,7 +126,7 @@ def test_invalid_raw_packet(store, raw):
     session, worker = make_session(store, Proof())
     with worker, ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(session.serve)
-        worker.send(raw)
+        worker.sendall(wire(worker, raw))
         assert worker.recv(4096) == b''
         assert not future.result(timeout=3)
     assert store.counts() == (2, 0, 0)
@@ -211,7 +216,7 @@ def test_sequence_replay_retains_slot(store):
     with worker, ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(session.serve)
         packet(worker)
-        assert json.loads(worker.recv(4096))['result'] == 'granted'
+        assert host_ipc._recv(worker)['result'] == 'granted'
         packet(worker)
         assert worker.recv(4096) == b''
         assert not future.result(timeout=3)
@@ -223,8 +228,8 @@ def test_client_rejects_wrong_response_sequence(store):
     proxy = host_ipc.RemoteSlots(worker, A)
     with host, ThreadPoolExecutor(max_workers=1) as pool:
         def fake():
-            host.recv(4096)
-            host.send(b'{"v":1,"seq":2,"result":"granted"}')
+            host_ipc._recv(host)
+            host_ipc._send(host, {'v': 1, 'seq': 2, 'result': 'granted'})
 
         future = pool.submit(fake)
         with pytest.raises(SlotError):
@@ -243,7 +248,7 @@ def test_real_two_worker_processes_and_noninherited_fd(tmp_path):
     # subprocess does not inherit it; this is not UID/proc sandbox proof.
     code = '''
 import os, socket, subprocess, sys, time
-from opencode_pipeline.host_ipc import RemoteSlots
+from opencode_pipeline.v2_host_ipc import RemoteSlots
 from opencode_pipeline.parallel_slots import Attempt, Lease
 fd = int(sys.argv[1]); run = sys.argv[2]; repo = sys.argv[3]; iid = int(sys.argv[4])
 proxy = RemoteSlots(socket.socket(fileno=fd), Lease(run, repo, iid))
@@ -286,10 +291,11 @@ proxy.close()
     assert all(len(session.proof.revoked) == 2 for session, _ in sessions)
 
 
+@pytest.mark.parametrize('transport', ['auto', 'stream'])
 @pytest.mark.parametrize('fault', [None, 'crash', 'proof', 'stop', 'partial'])
-def test_ipc_controller_real_worker_lifecycle(tmp_path, fault):
-    from opencode_pipeline.host_controller import IpcController
+def test_ipc_controller_real_worker_lifecycle(tmp_path, fault, transport):
     from opencode_pipeline.multi_repo import Coordinator
+    from opencode_pipeline.v2_host_controller import IpcController
     from tests.test_v2_l12_admission import pa_issue
     from tests.test_v2_l13_option_a import POLICY, layout, make_context
     from tests.test_v2_l13_option_a import A as lease
@@ -302,7 +308,7 @@ def test_ipc_controller_real_worker_lifecycle(tmp_path, fault):
     coordinator = Coordinator(slots, layout(tmp_path, slots), context)
     code = '''
 import os, sys, time
-from opencode_pipeline.host_ipc import worker_gate
+from opencode_pipeline.v2_host_ipc import worker_gate
 from opencode_pipeline.parallel_slots import Lease
 class Boundary:
     def invoke(self, call, deadline): return call()
@@ -344,7 +350,7 @@ with worker_gate(int(sys.argv[1]), lease, lambda _: Boundary(), deadline=time.mo
             assert claimed == lease and worker.repo == lease.repo
             return handle
 
-    controller = IpcController(coordinator, Backend())
+    controller = IpcController(coordinator, Backend(), transport=transport)
     if fault:
         with pytest.raises((SlotError, OSError)):
             controller.run(lease, time.monotonic()+8)
@@ -360,7 +366,7 @@ def test_descriptor_passing_refused(store):
     with worker, ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(session.serve)
         payload = b'{"v":1,"seq":1,"op":"reserve","ids":["x"]}'
-        worker.sendmsg([payload], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+        worker.sendmsg([wire(worker, payload)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
                                     array.array('i', [worker.fileno()]))])
         assert worker.recv(4096) == b''
         assert not future.result(timeout=3)
@@ -407,3 +413,62 @@ def test_deadline_refuses_new_reservation(store):
             proxy.request(Attempt(A.run_id, 'x'))
         assert not future.result(timeout=3)
     assert store.counts() == (2, 0, 0)
+
+
+@pytest.mark.parametrize('transport', ['seqpacket', 'stream'])
+def test_explicit_transport_roundtrip(store, transport):
+    try:
+        host, worker = host_ipc.channel(transport)
+    except OSError:
+        if transport == 'seqpacket' and sys.platform == 'darwin':
+            pytest.skip('SEQPACKET unavailable on this host; stream tested separately')
+        raise
+    session = host_ipc.HostSession(host, store, A, Proof(), time.monotonic() + 5)
+    proxy = host_ipc.RemoteSlots(worker, A)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(session.serve)
+        attempt = Attempt(A.run_id, 'portable')
+        assert proxy.request(attempt) == 'granted'
+        proxy.finish_attempt(attempt, lambda _: True)
+        proxy.close()
+        assert result.result(timeout=3)
+    assert store.counts() == (2, 0, 0)
+
+
+@pytest.mark.parametrize('raw', [b'\x00\x00\x10\x01', b'\x00\x00\x00\x04{}',
+                                 b'\x00\x00', b'\x00\x00\x00\x00'])
+def test_stream_rejects_incomplete_or_oversize(store, raw):
+    host, worker = host_ipc.channel('stream')
+    session = host_ipc.HostSession(host, store, A, Proof(), time.monotonic() + 5)
+    with worker, ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(session.serve)
+        worker.sendall(raw)
+        worker.shutdown(socket.SHUT_WR)
+        assert worker.recv(4096) == b''
+        assert not future.result(timeout=3)
+    assert store.counts() == (2, 0, 0)
+
+
+def test_stream_fragmented_and_coalesced_frames():
+    host, worker = host_ipc.channel('stream')
+    with host, worker:
+        payload = wire(worker, b'{"a":1}') + wire(worker, b'{"b":2}')
+        for byte in payload[:5]:
+            worker.sendall(bytes([byte]))
+        worker.sendall(payload[5:])
+        assert host_ipc._recv(host) == {'a': 1}
+        assert host_ipc._recv(host) == {'b': 2}
+
+
+def test_stream_rejects_descriptors():
+    host, worker = host_ipc.channel('stream')
+    with host, worker:
+        worker.sendmsg([wire(worker, b'{"a":1}')], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                                      array.array('i', [worker.fileno()]))])
+        with pytest.raises(SlotError):
+            host_ipc._recv(host)
+
+
+def test_explicit_invalid_transport():
+    with pytest.raises(SlotError):
+        host_ipc.channel('invalid')

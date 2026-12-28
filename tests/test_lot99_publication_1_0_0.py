@@ -22,7 +22,7 @@ Gardes tenues ici :
     vérifications locales préalables sans docker, commandes gh exactes,
     rappel « un re-run ne répare rien » ;
   - GUIDE § 8 généralise l'exemple de tag (v<version>) ;
-  - les tags annotés v1.0.0 ET v1.0.0-rc.1 sont présents (sauté sur un arbre
+  - les tags historiques v1.0.0 (annoté) et v1.0.0-rc.1 (léger) sont présents (sauté sur un arbre
     sans .git — le tag vit dans le dépôt de développement).
 
 Les tests n'appellent JAMAIS le réseau ni GitHub : tout est lu dans l'arbre
@@ -159,14 +159,17 @@ def _git(*args: str) -> str:
     return proc.stdout.strip()
 
 
-def test_tags_1_0_0_et_rc1_presents_annotes() -> None:
-    """Les deux tags annotés existent dans le dépôt de développement : le
-    nouveau v1.0.0 ET l'ancien v1.0.0-rc.1 (append-only). Sauté sur un arbre
-    livré sans .git (zip décompressé, état appliqué)."""
+def test_tags_1_0_0_et_rc1_preservent_les_objets_historiques() -> None:
+    """Préserver les objets historiques publiés, sans réécrire le tag RC léger.
+    Identités observées sur origin par l’opérateur le 12 décembre 2026.
+    Sauté sur un arbre livré sans .git (zip décompressé, état appliqué)."""
     if not (RACINE / ".git").exists():
         pytest.skip("arbre sans .git (état appliqué / zip) : les tags vivent dans le dépôt de développement")
     tags = _git("tag", "-l").split()
     assert "v1.0.0" in tags
     assert "v1.0.0-rc.1" in tags
     assert _git("cat-file", "-t", "v1.0.0") == "tag"  # annoté, pas léger
-    assert _git("cat-file", "-t", "v1.0.0-rc.1") == "tag"
+    assert _git("cat-file", "-t", "v1.0.0-rc.1") == "commit"
+    assert _git("rev-parse", "refs/tags/v1.0.0") == "89e39250d42ca3f2e677c1a5d9b9ec6c97319ace"
+    assert _git("rev-parse", "refs/tags/v1.0.0^{commit}") == "520470dbfea41364a46745562422d7f3032c7ed7"
+    assert _git("rev-parse", "refs/tags/v1.0.0-rc.1") == "fd812769761daff028a7fffbe3f076cd771d3c4d"

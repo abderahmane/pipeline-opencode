@@ -35,6 +35,20 @@ Le correctif de compatibilité Ollama R12.1 est intégré au runner local ; voir
 
 Pour une tâche V2 réelle, le profil doit fournir `seconds` explicitement. Les options historiques V1 ne sont pas acceptées sur les commandes V2 principales : utilisez `RUNTIME=v1` ou les alias `*-v1`. Voir [R12.2](docs/v2/R122-audit-fixes.md).
 
+## Traiter une issue GitLab (OpenCode 2)
+
+Docker suffit sur macOS, Windows et Linux ARM ; cgroup v2 par défaut, v1 avec `PIPELINE_CGROUP_VERSION=1`.
+
+```bash
+make run-agent ISSUE=123                               # dry-run, sans IA
+make run-agent ISSUE=123 DRY_RUN=false PUBLISH=true    # MR brouillon
+```
+
+Hôtes pris en charge et modèle de confiance : [LIVE Docker](docs/v2/LIVE-DOCKER.md).
+Configuration, VM facultative, IPC et tests : [guide opérateur V2](docs/v2/OPERATEUR-V2.md).
+
+[Workflow complet V2 — Phases, agents et configuration](docs/v2/PIPELINE-WORKFLOW.md)
+
 ## Démarrage rapide V1 (historique)
 
 Prérequis : Git, Docker et Docker Compose ; Python 3 pour le contrôle local de configuration. La première construction Docker peut télécharger des images volumineuses.
@@ -71,6 +85,12 @@ make agent-up-v1 OMNIROUTE=1
 
 Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DESIGN_REVIEW_MODEL*` sont décrites dans [`.env.example`](.env.example). Les modèles `opencode/*` et ceux d’OmniRoute correspondent à des fournisseurs distincts : utiliser des identifiants effectivement accessibles dans le conteneur, avec les autorisations adaptées.
 
+| Paramètre V2 | Valeur par défaut | Usage |
+| --- | --- | --- |
+| `DESIGN_REVIEW_MODE` | `strict` | `fast` fusionne les revues design/exigences, conserve la revue sécurité et limite les révisions à une. Voir [LIVE Docker](docs/v2/LIVE-DOCKER.md). |
+
+Les paramètres et limites du pilote V2 C16 (commit IA, identité Git, qualification images et modèle central V2) sont détaillés dans [C16 — corrections et limites](V2_29_C16_CONSOLIDATION.md).
+
 ## Documentation
 
 | Sujet | Référence |
@@ -83,6 +103,8 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 | Suivi des lots et changements techniques | [LOTS.md](LOTS.md) et [CHANGELOG.md](CHANGELOG.md) |
 | Modèle de menace et tests adversariaux | [SECURITE_ADVERSARIALE.md](SECURITE_ADVERSARIALE.md) |
 | Instructions pour les agents | [AGENTS.md](AGENTS.md) |
+| Modes de revue `strict` (défaut) et `fast` (`DESIGN_REVIEW_MODE`), reprises LIVE | [LIVE Docker](docs/v2/LIVE-DOCKER.md) |
+| Candidat V2, notifications, exploitation V2 | [Guide opérateur V2](docs/v2/OPERATEUR-V2.md) |
 | PHP, .NET, Go, Rust, Ruby et prérequis de leurs SDK | [Guide frameworks](FRAMEWORKS.md) |
 
 ## Vérifications
@@ -90,18 +112,3 @@ Les variables `MODEL_DEV`, `MODEL_FIX`, `ECC_MODEL*`, `ACCEPTANCE_MODEL` et `DES
 `make test` exécute les tests Python et JavaScript dans une image Docker de test. Pour une vérification légère sans construction Docker, utiliser `python3 scripts/check_env.py` après configuration du `.env`.
 
 Le dépôt ne doit contenir **aucun jeton, mot de passe, fichier `.env` rempli ni fichier d’authentification OpenCode**.
-
-## Notifications
-
-Telegram est conservé. Slack (webhook entrant) et l'e-mail (API HTTPS Resend)
-s'activent indépendamment avec `SLACK_WEBHOOK_URL`, `RESEND_API_KEY`,
-`EMAIL_FROM` et `EMAIL_TO` dans le `.env` local. Sans ces valeurs, rien ne
-change. Les messages de tâche, erreurs et récapitulatifs sont dupliqués vers
-les canaux activés ; `DRY_RUN=true` simule les envois internes (les alertes de statut GitHub Actions restent réelles, comme Telegram). Le plafond
-`TELEGRAM_MAX_MESSAGES_PER_RUN` s'applique également aux canaux supplémentaires,
-avec exception pour le récapitulatif final.
-
-Le domaine SMTP n'est pas ouvert : e-mail via `api.resend.com` et Slack via
-`hooks.slack.com` sont autorisés **uniquement pour le conteneur pipeline** dans
-`docker/egress-proxy/allowlist.txt`. Après modification de la liste, redémarrer
-le proxy. Ne jamais fournir ces identifiants au service `agent`.

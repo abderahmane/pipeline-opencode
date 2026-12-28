@@ -23,6 +23,8 @@ from typing import Any
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from . import statuses
 from .git_ops import redact_text
 
@@ -32,7 +34,7 @@ logger = logging.getLogger(__name__)
 _BOT_TOKEN_IN_URL_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
 
 # Lot 42 : plafond de la temporisation demandée par Telegram (parameters.retry_after).
-_RETRY_AFTER_MAX_SEC = 30.0
+_RETRY_AFTER_MAX_SEC = setting('telegram_client.retry_after_max_sec', 30.0)
 
 # Lot 75 : plafond de TAILLE d'un message Telegram (API Bot sendMessage) : au-delà
 # de 4096 caractères, l'API refuse le message en bloc (HTTP 400 « message is too

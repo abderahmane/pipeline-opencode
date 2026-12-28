@@ -56,6 +56,8 @@ COPY Dockerfile.agent-flutter docker-compose.flutter.yml ./
 COPY Dockerfile.opencode-v2 OPENCODE_V2.md ./
 # R10 : fichiers racine lus par les tests du pilote V2 (image de test uniquement).
 COPY Dockerfile.agent-v2 main_v2.py ./
+# Contrôleur LIVE Docker : lu par tests/test_v2_live_docker_cgroup.py.
+COPY Dockerfile.v2-controller Dockerfile.v2-controller.dockerignore ./
 # Service scanner (Semgrep/Trivy) : lu par tests/test_env_drift.py (clés de compose). Ligne dédiée, comme ci-dessus.
 COPY Dockerfile.scanner docker-compose.scanner.yml ./
 # Lot 66 : README.md est lu à la racine par test_lot66_readme_ecc_examples.py
@@ -96,7 +98,14 @@ COPY BITBUCKET.md ./
 COPY FORGES.md ./
 # Idem pour le guide des trackers de tâches.
 COPY TRACKERS.md ./
+# V2 : les deux exemples sont lus par pytest, les quatre guides par le
+# contrat des liens du README. Copie explicite dans l'image de TEST seulement.
+COPY v2-central-config.example.json v2-recovered.example.json ./
+COPY V2_08_14_RECONSTRUCTION.md V2_INTEGRATION_STATUS.md V2_29_C2_CENTRAL_CONFIG.md V2_29_C3_ORCHESTRATOR.md ./
 # Test des regles fail-closed du relais : copie dans /app uniquement pour pytest.
+COPY config/c15-limits.example.json ./config/c15-limits.example.json
+COPY config/v2-direct/public-content-review.json ./config/v2-direct/public-content-review.json
+COPY config/v2-direct/public-fingerprint-review.json ./config/v2-direct/public-fingerprint-review.json
 COPY config/relay/entrypoint.sh ./config/relay/entrypoint.sh
 COPY config/relay/healthcheck.sh ./config/relay/healthcheck.sh
 COPY config/relay/Dockerfile ./config/relay/Dockerfile

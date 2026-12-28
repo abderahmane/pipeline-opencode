@@ -4,8 +4,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-MAX_PAGES = 128
-MAX_ROWS = 4096
+from opencode_pipeline.operational_limits import setting
+
+MAX_PAGES = setting('v2_session_audit.max_pages', 128)
+MAX_ROWS = setting('v2_session_audit.max_rows', 4096)
 
 
 def collect_pages(fetch: Callable[[str | None], Any]) -> list[dict[str, Any]]:
@@ -54,6 +56,67 @@ def active_empty(value: Any) -> bool:
     return isinstance(value, dict) and set(value) == {"data"} and value["data"] == {}
 
 
+def _completed_subagent_note(row: Any) -> bool:
+    """A single completed subagent notification, without emitting its content."""
+    if not isinstance(row, dict) or row.get('type') != 'synthetic':
+        return False
+    metadata = row.get('metadata')
+    return (isinstance(metadata, dict)
+            and metadata.get('source') == 'subagent'
+            and metadata.get('state') == 'completed'
+            and isinstance(metadata.get('childID'), str)
+            and bool(metadata['childID']))
+
+
+def terminal_succeeded(rows: Any, *, allow_notification: bool = False) -> bool:
+    """Accept only a successful terminal idle in a well-formed native snapshot.
+
+    The native asynchronous API persists an initial successful idle, then a
+    completed-subagent notification on the orchestrator, then the terminal
+    successful idle. Both idle rows must be successful, there must be no error,
+    and a notification must be a single completed-subagent note before the
+    terminal idle. Callers still reconcile the notification child and ledger.
+    """
+    if (not isinstance(rows, list) or not rows
+            or any(not isinstance(row, dict) for row in rows)):
+        return False
+    if any(row.get('error') is not None or row.get('type') == 'error' for row in rows):
+        return False
+    idle = [index for index, row in enumerate(rows) if row.get('type') == 'idle']
+    if not idle or any(rows[index].get('outcome') != 'succeeded' for index in idle):
+        return False
+    notes = [index for index, row in enumerate(rows) if row.get('type') == 'synthetic']
+    if not allow_notification:
+        return len(idle) == 1 and not notes
+    if not notes:
+        return len(idle) == 1
+    # Exactly one completed-subagent notification, which may follow the idle
+    # (historical capture), precede it (async completion), or sit between the
+    # initial and terminal idle (genuine native snapshot). Only positions
+    # adjacent to a successful idle are admitted; never search past messages.
+    if len(notes) != 1 or not _completed_subagent_note(rows[notes[0]]):
+        return False
+    note = notes[0]
+    if len(idle) == 1:
+        # A single successful idle may lead the page (historical capture) or
+        # sit immediately after the completed notification (async completion).
+        return idle[0] == 0 or (idle[0] == 1 and note == 0)
+    if len(idle) == 2:
+        # Genuine native async snapshot: initial idle, notification, terminal
+        # idle. The notification must lie strictly between the two idle rows.
+        return idle[0] == 0 and idle[0] < note < idle[1]
+    return False
+
+
+_EVENT_TYPES = ('idle', 'assistant', 'user', 'synthetic', 'error', 'agent-switched', 'model-switched')
+_EVENT_OUTCOMES = ('succeeded', 'failed', 'cancelled', 'aborted', 'interrupted', 'pending', 'running')
+
+
+def _event_label(row: Any, field: str, allowed: tuple[str, ...]) -> str:
+    value = row.get(field) if isinstance(row, dict) else None
+    return value if isinstance(value, str) and value in allowed else 'other'
+
+
 def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str, Any]]],
               ledger: list[dict[str, Any]], active: Any, *, phase: str) -> dict[str, Any]:
     """Reconcile observed store records with a separately acquired gateway ledger.
@@ -86,14 +149,23 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     attributed_title = 0
     unattributed = 0
     title_checks: dict[str, Any] = {}
+    session_checks: dict[str, Any] = {}
     try:
         for session, alias in ((root, 'orchestrator'), (child, child_alias)):
             sid = session['id']
             rows = messages[sid]
             agent = 'pipeline-' + str(alias)
-            if (session['agent'] != agent or session['model']['id'] != alias
-                    or session['model']['providerID'] != 'pipeline-budget' or session['outcome'] != 'succeeded'
-                    or not rows or rows[0].get('type') != 'idle' or rows[0].get('outcome') != 'succeeded'):
+            identity_ok = (session['agent'] == agent and session['model']['id'] == alias
+                           and session['model']['providerID'] == 'pipeline-budget' and session['outcome'] == 'succeeded')
+            terminal_ok = terminal_succeeded(rows, allow_notification=session is root)
+            idle = [index for index, row in enumerate(rows) if isinstance(row, dict) and row.get('type') == 'idle']
+            session_checks['root' if session is root else 'child'] = {
+                'identity': identity_ok, 'terminal': terminal_ok, 'row_count': len(rows),
+                'row_types': [_event_label(row, 'type', _EVENT_TYPES) for row in rows[:32]],
+                'idle_indices': idle[:32],
+                'idle_outcomes': [_event_label(rows[index], 'outcome', _EVENT_OUTCOMES) for index in idle[:32]],
+            }
+            if not identity_ok or not terminal_ok:
                 errors.append('identity-or-terminal')
             ids = [row['id'] for row in rows]
             if len(set(ids)) != len(ids):
@@ -197,5 +269,6 @@ def reconcile(sessions: list[dict[str, Any]], messages: dict[str, list[dict[str,
     return {'consistent': not errors, 'reasons': sorted(set(errors)), 'auxiliary_candidates': auxiliary,
             'attributed_title_requests': attributed_title, 'unattributed_responses': unattributed,
             'title_checks': title_checks,
+            **({'session_checks': session_checks} if errors else {}),
             'delegation_witness': delegation_calls[0] if not errors and len(delegation_calls) == 1 else None,
             'audit_qualified': False, 'scope': 'supplied-pages-and-ledger-only'}

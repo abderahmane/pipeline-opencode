@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from . import agent_runner, budgets, ecc, origin_runtime, run_logs
 from .autocorrect import AutocorrectOutcome
 from .config import Config
@@ -41,9 +43,9 @@ logger = logging.getLogger(__name__)
 
 TOKEN_ENV = "SCANNER_RUNNER_TOKEN"
 MIN_TOKEN_LEN = 32
-_MAX_TARGETS = 300
-_MAX_FINDINGS_SHOWN = 15
-_MAX_MESSAGE = 240
+_MAX_TARGETS = setting('security_scan.max_targets', 300)
+_MAX_FINDINGS_SHOWN = setting('security_scan.max_findings_shown', 15)
+_MAX_MESSAGE = setting('security_scan.max_message', 240)
 _SEMGREP_SEVERITIES = ("ERROR", "WARNING", "INFO")
 _TRIVY_SEVERITIES = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 _TRIVY_SCANNERS = ("vuln", "misconfig")

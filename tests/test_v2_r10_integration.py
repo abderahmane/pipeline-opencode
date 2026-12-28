@@ -28,7 +28,7 @@ from opencode_pipeline.v2_runner import (
 )
 from opencode_pipeline.v2_worktree_guard import pack_tree
 from scripts.v2_r10_gateway import EditFixture
-from scripts.v2_validate import v1_unchanged
+from scripts.v2_validate import V1_C15_APPROVED, v1_baseline_status, v1_unchanged
 
 IMAGE = 'sha256:' + 'a' * 64
 DIFF = 'sha256:' + 'b' * 64
@@ -48,7 +48,16 @@ def tar_entry(name, data=b'value', mode=0o644, kind=tarfile.REGTYPE):
 
 
 def test_v1_and_callpaths():
-    assert v1_unchanged()
+    baseline = v1_baseline_status()
+    assert baseline['status'] == 'PASS'
+    assert baseline['checked'] == 85
+    assert {e['path']: (e['historical_sha256'], e['approved_sha256']) for e in baseline['approved_exceptions']} == {
+        'opencode_pipeline/parallel_slots.py': (
+            'c2e13efca08927af81519b970fce639148d142d304a676e721316c0c18c2f385',
+            '98cc2276a81d5ca2acb04993e62906e79a6395759e40fcc86f6e2407848bb03f'),
+        **V1_C15_APPROVED,
+    }
+    assert not v1_unchanged()
     assert verify()
 
 

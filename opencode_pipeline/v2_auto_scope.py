@@ -8,12 +8,14 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_confinement import classify_name
 from .v2_new_files import EXTENSIONS, is_test_addition, validate_new_paths
 from .v2_test_profiles import protected_edit, validate_profile_scope
 
 # Match the existing native edit policy size, never silently truncate a scope.
-MAX_SCOPE_BYTES = 16000
+MAX_SCOPE_BYTES = setting('v2_auto_scope.max_scope_bytes', 16000)
 SAFE_PART = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z')
 EXCLUDED = {'node_modules', 'vendor', 'build', 'dist', 'target', 'coverage', 'opencode.json',
             'opencode.jsonc', 'sitecustomize.py', 'usercustomize.py', 'pytest.py', 'unittest.py'}

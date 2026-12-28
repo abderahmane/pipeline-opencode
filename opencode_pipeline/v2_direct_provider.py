@@ -21,6 +21,7 @@ import requests
 from .v2_budget import valid_id
 from .v2_confinement import DIGEST
 from .v2_contract import parse_json
+from .v2_external_gateway import GATEWAYS
 from .v2_failure_detail import CatalogHTTPError
 
 PROXY_NAME = 'v2-provider-proxy'
@@ -35,6 +36,8 @@ def validate_config(row: Any) -> dict[str, str]:
             or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', row['provider'])
             or not DIGEST.fullmatch(row['proxy_image'])):
         raise ValueError('direct-provider-config')
+    if row['provider'].casefold() in GATEWAYS:
+        raise ValueError('external-gateway-not-qualified')
     url = row['base_url']
     u = urlsplit(url)
     # Only canonical, operator-approved HTTPS DNS endpoints, no credentials,

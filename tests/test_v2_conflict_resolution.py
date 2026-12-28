@@ -12,7 +12,8 @@ def resolution(tmp_path, *, extra=False, markers=False, stale=False, protected=F
     if protected:
         repo = tmp_path/'git'
         repo.mkdir()
-        real.git(repo, 'init', '-b', 'main')
+        real.git(repo, 'init')
+        real.git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/main')
         commit(repo, 'test_app.py', 'value = 1\n')
         real.git(repo, 'checkout', '-b', 'feature')
         head = commit(repo, 'test_app.py', 'value = 2\n')

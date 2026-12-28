@@ -14,6 +14,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import setting
+
 _ID = re.compile(r"[A-Za-z0-9_.:/-]{1,160}\Z")
 ROLES = ("orchestrator", "developer", "auditor")
 # Stable aliases, not actual model IDs. The external gateway maps these.
@@ -37,7 +39,7 @@ class Limits:
     def __post_init__(self) -> None:
         if any(type(x) is not int or x < 1 for x in (self.calls, self.seconds, self.concurrent)):
             raise ValueError("limites entières strictement positives requises")
-        if self.concurrent > self.calls or self.calls > 10000 or self.seconds > 86400:
+        if self.concurrent > self.calls or self.calls > setting("v2_budget.max_calls", 10000) or self.seconds > setting("v2_budget.max_seconds", 86400):
             raise ValueError("limites hors périmètre pilote")
 
 
@@ -141,7 +143,7 @@ class Routes:
     def __post_init__(self) -> None:
         for role in ROLES:
             chain = getattr(self, role)
-            if (not isinstance(chain, tuple) or not 1 <= len(chain) <= 5
+            if (not isinstance(chain, tuple) or not 1 <= len(chain) <= setting("v2_budget.max_fallback_models", 5)
                     or not all(valid_id(m) for m in chain) or len(set(chain)) != len(chain)):
                 raise ValueError(f"route invalide: {role}")
 

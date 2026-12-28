@@ -6,9 +6,11 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 from . import acceptance
 
-MAX_RESPONSE = 128 * 1024
+MAX_RESPONSE = setting('v2_response_protocol.max_response', 128 * 1024)
 
 
 def canonical_json(value: object) -> str:

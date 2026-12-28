@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from opencode_pipeline.operational_limits import setting
+
 from . import env_flags, hardening
 from .gitlab_url import DEFAULT_GITLAB_URL, api_url, normalize_gitlab_url
 from .run_logs import DEFAULT_LOG_BASE_URL, normalize_log_base_url
@@ -476,7 +478,7 @@ class Config:
     )
 
     # --- Sélection du lot de tâches ---
-    max_group_size: int = 5
+    max_group_size: int = setting("config.max_group_size", 5)
 
     # --- Mode test : n'effectue aucune action distante mutante (push, statut
     # GitLab, note, MR, Telegram) — logue ce qui AURAIT été fait. ---

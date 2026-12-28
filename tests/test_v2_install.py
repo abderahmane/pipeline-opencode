@@ -300,3 +300,133 @@ def test_historical_restore_never_admits_current_policy(monkeypatch, tmp_path):
     assert report['historical_lock_matches_current_policy'] is False
     assert report['pipeline_resources_present'] is False
     assert report['production_ready'] is False
+
+
+class HostDocker:
+    def __init__(self, os_type='linux', architecture='x86_64', cgroup=2):
+        self.info = {'OSType': os_type, 'Architecture': architecture, 'CgroupVersion': cgroup}
+
+    def command(self, *args, **kwargs):
+        assert args == ('info', '--format', '{{json .}}')
+        return json.dumps(self.info).encode()
+
+
+@pytest.mark.parametrize('host_platform,required,allowed', [
+    ('linux', None, True), ('linux', 'false', True),
+    ('darwin', None, False), ('darwin', '', False), ('darwin', 'true', False),
+    ('darwin', 'false', True), ('win32', 'false', False),
+])
+def test_host_cgroup_switch(monkeypatch, host_platform, required, allowed):
+    monkeypatch.setattr(install.sys, 'platform', host_platform)
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.delenv('PIPELINE_CGROUP_REQUIRED', raising=False)
+    if required is not None:
+        monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', required)
+    if not allowed:
+        with pytest.raises(ValueError, match='linux-amd64-python311-required'):
+            install.host(HostDocker())
+    else:
+        row = install.host(HostDocker())
+        assert row['docker_cgroup_version'] == 2
+        assert row['native_linux_host'] is (host_platform == 'linux')
+        assert row['host_cgroup_proven'] is False
+
+
+@pytest.mark.parametrize('os_type,architecture,cgroup', [
+    ('windows', 'x86_64', 2), ('linux', 'aarch64', 2), ('linux', 'x86_64', 1),
+    ('linux', 'x86_64', None),
+])
+def test_mac_switch_never_bypasses_daemon_cgroup(monkeypatch, os_type, architecture, cgroup):
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'strict')
+    monkeypatch.setattr(install.sys, 'platform', 'darwin')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    with pytest.raises(ValueError, match='local-linux-amd64-cgroup-v2'):
+        install.host(HostDocker(os_type, architecture, cgroup))
+
+
+def test_cgroup_invalid_bool_fails(monkeypatch):
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'typo')
+    with pytest.raises(ValueError, match='PIPELINE_CGROUP_REQUIRED'):
+        install.host(HostDocker())
+
+
+def test_make_cgroup_check_and_legacy_setup():
+    assert 'scripts.v2_install cgroup-check' in make('cgroup-check', 'PIPELINE_CGROUP_REQUIRED=false').stdout
+    assert 'sudo mkdir' in make('cgroup-setup', 'RUNTIME=v1').stdout
+
+
+def test_mac_installer_check_never_claims_admission(monkeypatch, capsys):
+    monkeypatch.setattr(install.sys, 'platform', 'darwin')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    monkeypatch.setattr(install, 'Docker', HostDocker)
+    monkeypatch.setattr(install, 'image_id', lambda *args: install.LINUX_IMAGE)
+    monkeypatch.setattr(install, 'verify_installed', lambda *args: None)
+    monkeypatch.setattr(install, 'availability', lambda *args: {
+        'pipeline_resources_present': True, 'historical_lock_matches_current_policy': True,
+        'production_ready': False,
+    })
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'check'])
+    assert install.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['image_admitted_for_pipeline'] is False
+    assert report['pipeline_resources_present'] is False
+    assert report['host_cgroup_proven'] is False
+    assert report['production_ready'] is False
+
+
+@pytest.mark.parametrize('platform_name', ['linux', 'darwin'])
+@pytest.mark.parametrize('mode,allowed', [('strict', False), ('offline-compatible', True)])
+def test_cgroup_v1_offline_opt_in(monkeypatch, platform_name, mode, allowed):
+    monkeypatch.setattr(install.sys, 'platform', platform_name)
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_CGROUP_REQUIRED', 'false')
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', mode)
+    if not allowed:
+        with pytest.raises(ValueError, match='local-linux-amd64-cgroup-v2'):
+            install.host(HostDocker(cgroup=1))
+        return
+    row = install.host(HostDocker(cgroup=1))
+    assert row['docker_cgroup_version'] == 1
+    assert row['docker_cgroup_v2_available'] is False
+    assert row['host_cgroup_proven'] is False
+    assert row['scope'] == 'cgroup-v1-offline-installer-only'
+
+
+def test_cgroup_v1_never_admitted(monkeypatch, capsys):
+    monkeypatch.setattr(install.sys, 'platform', 'linux')
+    monkeypatch.setattr(install.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'offline-compatible')
+    monkeypatch.setattr(install, 'Docker', lambda: HostDocker(cgroup=1))
+    monkeypatch.setattr(install, 'image_id', lambda *args: install.LINUX_IMAGE)
+    monkeypatch.setattr(install, 'verify_installed', lambda *args: None)
+    monkeypatch.setattr(install, 'availability', lambda *args: {
+        'pipeline_resources_present': True, 'historical_lock_matches_current_policy': True,
+        'production_ready': False,
+    })
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'check'])
+    assert install.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['image_admitted_for_pipeline'] is False
+    assert report['pipeline_resources_present'] is False
+    assert report['production_ready'] is False
+    monkeypatch.setattr(install.sys, 'argv', ['v2_install', 'cgroup-check'])
+    assert install.main() == 1
+    assert json.loads(capsys.readouterr().out)['status'] == 'DOCKER_CGROUP_V1_OFFLINE_ONLY'
+
+
+def test_installer_mode_invalid(monkeypatch):
+    monkeypatch.setenv('PIPELINE_V2_INSTALLER_MODE', 'typo')
+    with pytest.raises(ValueError, match='PIPELINE_V2_INSTALLER_MODE'):
+        install.host(HostDocker())
+
+
+def test_make_configurable_python():
+    result = make('build-v2', 'PYTHON=/fixture/python')
+    assert result.returncode == 0
+    assert '/fixture/python -m scripts.v2_install build' in result.stdout
+    result = make('test-deps', 'PYTHON=/fixture/python')
+    assert result.returncode == 0
+    assert 'sys.prefix != sys.base_prefix' in result.stdout
+    assert '/fixture/python -m pip install --require-hashes' in result.stdout

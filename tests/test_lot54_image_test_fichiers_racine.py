@@ -78,6 +78,8 @@ _CITATIONS_SANS_LECTURE = {
     " livraison",
     "CHANGELOG.md": "historique des versions (lot 85) pour le dépôt et la revue"
     " humaine ; jamais lu par le service",
+    ".gitattributes": "règle de fins de ligne du checkout hôte ; citée par des fixtures"
+    " Git temporaires, jamais lue par le service",
 }
 
 _SECRET_RE = re.compile(

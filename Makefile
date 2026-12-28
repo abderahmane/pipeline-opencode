@@ -12,6 +12,11 @@ V2_CONFIG ?=
 PIPELINE_ARGS ?= --help
 V2_MONITOR_PORT ?= 8787
 
+ifneq ($(origin OPENCODE_WARMUP_SECONDS),undefined)
+override OPENCODE_WARMUP_SECONDS := $(value OPENCODE_WARMUP_SECONDS)
+export OPENCODE_WARMUP_SECONDS
+endif
+
 ifeq ($(RUNTIME),v1)
 # Raccourcis Docker. Les tests tournent DANS l'image réelle (voir Dockerfile.test).
 IMAGE ?= opencode-pipeline
@@ -29,7 +34,12 @@ HARDEN ?= --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-lim
 #   make build PERMISSIONS_PROBE=warn
 ECC_SHIELD_BUILD ?= strict
 PERMISSIONS_PROBE ?= strict
-BUILD_ARGS = --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE)
+# Le Dockerfile fixe le défaut. Si l'opérateur a fourni une valeur,
+# Docker la récupère via l'environnement, sans l'interpoler dans la commande.
+ifneq ($(origin OPENCODE_WARMUP_SECONDS),undefined)
+WARMUP_BUILD_ARG = --build-arg OPENCODE_WARMUP_SECONDS
+endif
+BUILD_ARGS = $(strip --build-arg ECC_SHIELD_BUILD=$(ECC_SHIELD_BUILD) $(WARMUP_BUILD_ARG) --build-arg PERMISSIONS_PROBE=$(PERMISSIONS_PROBE))
 
 .PHONY: build-agent-flutter build test-image test smoke check-config check-env cgroup-setup lint egress-up egress-reset run-egress check-egress agent-up run-agent check-agent omniroute-up omniroute-logs npm-lock-check logs-up logs-down viewer-test version version-check
 
@@ -343,6 +353,14 @@ else
 # Fresh Linux build or exact admitted registry restore. No model calls.
 V2_REGISTRY_MAP ?=
 V2_FROM_SOURCE ?=
+V2_ENV_FILE ?= .env
+# Cgroup du démon Docker visé par V2 : 2 (défaut) ou 1 (choix explicite).
+# La valeur passée sur la ligne make ou dans l'environnement prime sur .env.
+# Issue (dry-run ou LIVE) hors Linux x86_64 : contrôleur Linux dans Docker, sans
+# Python sur l'hôte ni VM supplémentaire. native/vm/auto/docker restent sélectionnables.
+V2_HOST_PLATFORM ?= $(shell uname -s 2>/dev/null)-$(shell uname -m 2>/dev/null)
+V2_DEFAULT_BACKEND = $(if $(filter-out Linux-x86_64,$(V2_HOST_PLATFORM)),docker,native)
+V2_BACKEND ?= $(V2_DEFAULT_BACKEND)
 # Fail before running any V2 recipe when a historical option would be ignored.
 # Explicit V1 aliases and legacy recipes still forward their options to V1.
 V2_ENTRY_TARGETS := build agent-up run-agent check-agent build-v2 install-v2 agent-up-v2 run-agent-v2
@@ -352,9 +370,9 @@ ifneq ($(V1_ONLY_OPTIONS),)
 $(error Options V1 incompatibles avec V2 : $(V1_ONLY_OPTIONS). Utiliser RUNTIME=v1 ou une cible *-v1)
 endif
 endif
-.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status
+.PHONY: build agent-up run-agent check-agent smoke-v2 v2-status cgroup-check
 build:
-	python3 -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
+	$(PYTHON) -m scripts.v2_install build $(if $(strip $(V2_REGISTRY_MAP)),--registry-map "$(V2_REGISTRY_MAP)",) $(if $(filter 1,$(V2_FROM_SOURCE)),--from-source,)
 
 # No daemon to start on the host: the V2 native runner creates its own
 # disposable hardened container when an authorized task is launched.
@@ -366,19 +384,39 @@ else
 	@echo 'Image installée ; aucun fournisseur ni tâche démarrés. Pour le pipeline : V2_CONFIG=profil.json.'
 endif
 
+# Les valeurs sont transmises par environnement, jamais interpolées dans
+# une commande shell. Une issue explicite ne peut pas sélectionner un profil.
+run-agent: export V2_LOCAL_ISSUE = $(ISSUE)
+# Les autorisations LIVE/publication doivent être explicites sur la ligne make ;
+# ne pas hériter d'un ancien DRY_RUN=false ou PUBLISH=true exporté pour V1.
+run-agent: export V2_LOCAL_DRY_RUN = $(if $(findstring command line,$(origin DRY_RUN)),$(DRY_RUN),true)
+run-agent: export V2_LOCAL_PUBLISH = $(if $(findstring command line,$(origin PUBLISH)),$(PUBLISH),false)
+run-agent: export V2_LOCAL_ENV_FILE = $(V2_ENV_FILE)
+run-agent: export V2_LOCAL_BACKEND = $(V2_BACKEND)
 run-agent:
+ifneq ($(strip $(ISSUE)),)
 ifneq ($(strip $(V2_CONFIG)),)
+	@echo 'ISSUE et V2_CONFIG sont mutuellement exclusifs.' >&2; exit 1
+else ifeq ($(strip $(V2_BACKEND)),docker)
+	sh scripts/v2_docker_live.sh
+else
+	$(PYTHON) -m scripts.v2_local_issue
+endif
+else ifneq ($(strip $(V2_CONFIG)),)
 	$(MAKE) pipeline V2_CONFIG="$(V2_CONFIG)" V2_AUTHORIZE="$(V2_AUTHORIZE)"
 else
 	@echo 'Essai natif hors ligne uniquement. Pour une tâche : V2_CONFIG=profil.json V2_AUTHORIZE=1.'
-	python3 -m scripts.v2_install smoke
+	$(PYTHON) -m scripts.v2_install smoke
 endif
 
 check-agent: agent-up
 smoke-v2:
-	python3 -m scripts.v2_install smoke
+	$(PYTHON) -m scripts.v2_install smoke
 v2-status:
-	python3 -m scripts.v2_install check
+	$(PYTHON) -m scripts.v2_install check
+
+cgroup-check:
+	$(PYTHON) -m scripts.v2_install cgroup-check
 
 # Preserve the historical CI/dev recipes without accidentally changing the
 # Compose image underneath them. Explicit RUNTIME=v1 is recommended.
@@ -405,20 +443,36 @@ build-v1 agent-up-v1 run-agent-v1 check-agent-v1:
 .PHONY: pipeline ecc-local-check pipeline-check pipeline-monitor pipeline-setup
 pipeline:
 ifneq ($(strip $(V2_CONFIG)),)
-	python3 -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
+	$(PYTHON) -m scripts.v2_ecc_launch run --config "$(V2_CONFIG)" $(if $(filter 1,$(V2_AUTHORIZE)),--authorize-local-provider,)
 else
-	python3 -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
+	$(PYTHON) -m scripts.v2_ecc_local run $(PIPELINE_ARGS)
 endif
 
 pipeline-setup:
-	python3 -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
+	$(PYTHON) -m scripts.v2_ecc_setup --config "$(V2_CONFIG)" --apply
 
 pipeline-check:
-	python3 -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
+	$(PYTHON) -m scripts.v2_ecc_launch check --config "$(V2_CONFIG)"
 
 pipeline-monitor:
-	python3 -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
+	$(PYTHON) -m scripts.v2_ecc_launch monitor --config "$(V2_CONFIG)" --port "$(V2_MONITOR_PORT)"
 
 
 ecc-local-check:
-	python3 -m scripts.v2_ecc_local_check
+	$(PYTHON) -m scripts.v2_ecc_local_check
+
+# Integrated V2 (including V2): collect the entire regression suite.
+PYTHON ?= python3
+PYTEST_ARGS ?= -q
+.PHONY: test-v1 test-v2 test-all
+test-v1:
+	$(MAKE) RUNTIME=v1 test
+test-v2 test-all:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) tests scripts/ecc_v2_port
+
+# Explicit operator action, never write to system-managed Python.
+.PHONY: test-deps
+test-deps:
+	$(PYTHON) -c "import sys; sys.exit(0 if sys.prefix != sys.base_prefix else 'Environment virtuel requis')"
+	$(PYTHON) -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+	$(PYTHON) -m pip check

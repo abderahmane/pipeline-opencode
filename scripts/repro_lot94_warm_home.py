@@ -129,7 +129,7 @@ def repro_masquage_dockerfile() -> None:
     df = dockerfile.read_text("utf-8")
     mk = makefile.read_text("utf-8")
     st = smoke.read_text("utf-8") if smoke.is_file() else ""
-    echauffement = "RUN opencode debug config >/dev/null 2>&1 || true"
+    echauffement = 'RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"'
     tmpfs = "--tmpfs /home/node"
     archive = "/opt/opencode-warm"
     echauffe_present = echauffement in df and df.index("USER node") < df.index(echauffement)

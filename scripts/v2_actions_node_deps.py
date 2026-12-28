@@ -10,18 +10,24 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import re
+import ssl
+import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from opencode_pipeline.operational_limits import setting
 from opencode_pipeline.v2_real_git import git
 from opencode_pipeline.v2_staging import scan_blobs
 
-MAX_TARBALL = 128 * 1024**2
-MAX_TOTAL = 512 * 1024**2
+MAX_TARBALL = setting('v2_actions_node_deps.max_tarball', 128 * 1024**2)
+MAX_TOTAL = setting('v2_actions_node_deps.max_total', 512 * 1024**2)
 
 
 def packages(package: dict, lock: dict | None) -> list[tuple[str, str]]:
@@ -64,13 +70,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         return None
 
-
-def download(url: str, integrity: str, target: Path, remaining: int) -> int:
+def _download_once(url: str, integrity: str, target: Path, remaining: int) -> int:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     h = hashlib.sha512()
     total = 0
     try:
-        with opener.open(url, timeout=30) as response, target.open('xb') as out:
+        with opener.open(url, timeout=setting('v2_actions_node_deps.download_timeout', 30)) as response, target.open('xb') as out:
             if response.status != 200:
                 raise ValueError('npm-tarball-download-failed')
             while chunk := response.read(1024*1024):
@@ -86,12 +91,66 @@ def download(url: str, integrity: str, target: Path, remaining: int) -> int:
         raise
     return total
 
+def download(
+    url: str,
+    integrity: str,
+    target: Path,
+    remaining: int,
+) -> int:
+    attempts = max(
+        1,
+        setting('v2_actions_node_deps.download_attempts', 3),
+    )
+    delay = max(
+        0,
+        setting('v2_actions_node_deps.retry_delay', 5),
+    )
+
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_once(
+                url, integrity, target, remaining
+            )
+
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            reason = f'HTTP-{exc.code}'
+
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise ValueError('npm-tls-verification-failed') from None
+            reason = type(exc.reason).__name__
+
+        except (
+            TimeoutError,
+            ConnectionError,
+            http.client.IncompleteRead,
+        ) as exc:
+            reason = type(exc).__name__
+
+        print(
+            f'V2 | npm download | '
+            f'attempt={attempt}/{attempts} | '
+            f'reason={reason}',
+            file=sys.stderr,
+            flush=True,
+        )
+
+        if attempt == attempts:
+            raise ValueError(
+                'npm-download-retries-exhausted'
+            )
+
+        time.sleep(delay * attempt)
+
+    raise RuntimeError('npm-download-unreachable')
 
 def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, scanner_sha: str) -> bool:
     if 'package.json' not in files:
         return False  # node-native without a package manifest
-    package_raw = git(source, 'show', commit + ':package.json', limit=8*1024**2)
-    lock_raw = (git(source, 'show', commit + ':package-lock.json', limit=8*1024**2)
+    package_raw = git(source, 'show', commit + ':package.json', limit=setting('v2_actions_node_deps.max_manifest_bytes', 8388608))
+    lock_raw = (git(source, 'show', commit + ':package-lock.json', limit=setting('v2_actions_node_deps.max_manifest_bytes', 8388608))
                 if 'package-lock.json' in files else None)
     package = json.loads(package_raw)
     lock = json.loads(lock_raw) if lock_raw is not None else None
@@ -119,12 +178,14 @@ def stage(source: Path, commit: str, files: dict, context: Path, scanner: Path, 
     return True
 
 
-def recipe(base: str) -> str:
+def recipe(base: str, *, quarantine: bool = False) -> str:
     # The offline install cannot fetch a new package, git ref or external URL.
     # Package scripts, binary postinstalls and all target source are excluded.
     return ('FROM ' + base + ' AS dependency-build\nUSER root\n'
             'WORKDIR /dependency-build\nCOPY package.json package-lock.json ./\nCOPY tarballs/ /tarballs/\n'
             'RUN set -eu; for f in /tarballs/*.tgz; do npm cache add "$f" --cache /tmp/npm-cache --offline --ignore-scripts; done; '
             'npm ci --offline --ignore-scripts --no-audit --no-fund --cache /tmp/npm-cache\n'
-            'FROM ' + base + '\nCOPY --from=dependency-build /dependency-build/node_modules/ /node_modules/\n'
+            + ('COPY quarantine-plan.json quarantine-remove.cjs /tmp/npm-quarantine/\n'
+               'RUN node /tmp/npm-quarantine/quarantine-remove.cjs /tmp/npm-quarantine/quarantine-plan.json\n' if quarantine else '')
+            + 'FROM ' + base + '\nCOPY --from=dependency-build /dependency-build/node_modules/ /node_modules/\n'
             'USER 1000:1000\nWORKDIR /work\n')

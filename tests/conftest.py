@@ -1,6 +1,8 @@
 """Fixtures partagées pour toute la suite de tests."""
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from opencode_pipeline import cgroups
@@ -121,3 +123,12 @@ def sample_issue_grouped():
             "state": "opened",
         },
     ]
+
+
+def pytest_configure(config):
+    """Ancien nom du compilateur TypeScript : repris, jamais ignoré en silence."""
+    from opencode_pipeline import v2_legacy_names
+
+    value = v2_legacy_names.resolve('V2_TEST_TYPESCRIPT')
+    if value:
+        os.environ['V2_TEST_TYPESCRIPT'] = value

@@ -185,7 +185,7 @@ def test_ci_smoke_timeout_job_test_et_declencheurs_inchanges() -> None:
     (pytest + --require-hashes + même digest que .gitlab-ci.yml) — le lot ne
     touche QUE le job smoke."""
     texte_ci = _lire(CI)
-    assert re.search(r"timeout-minutes: 60", texte_ci), "timeout du job smoke inchangé"
+    assert "timeout-minutes: ${{ fromJSON(vars.CI_SMOKE_TIMEOUT_MINUTES || '60') }}" in texte_ci, "timeout du job smoke inchangé"
     assert re.search(r"^  push:", texte_ci, re.MULTILINE), "CI sur push attendue"
     assert re.search(r"^  pull_request:", texte_ci, re.MULTILINE), "CI sur PR attendue"
     assert "pytest --tb=short -v" in texte_ci, "job test : pytest inchangé"

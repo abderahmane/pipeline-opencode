@@ -110,6 +110,22 @@ def test_dry_run_never_pulls_or_calls_model(monkeypatch, tmp_path):
     assert result['status'] == 'PASS' and result['provider_called'] is False and result['published'] is False
 
 
+@pytest.mark.parametrize('key,timeout,reason', [('token', '120', ''), ('', '120', 'selected-provider-api-credential-missing'),
+                                                ('token', '901', 'invalid-test-timeout')])
+def test_strict_dry_run_prevalidates_live_config(monkeypatch, tmp_path, key, timeout, reason):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'admitted_resources', lambda *args: pytest.fail('resources in dry run'))
+    result = {}
+    env = BASE | {'V2_PREFLIGHT_LIVE_CONFIG': 'true', 'V2_TEST_TIMEOUT': timeout}
+    if reason:
+        with pytest.raises(ValueError, match=reason):
+            a.run(env, tmp_path, result, 'token', key)
+    else:
+        a.run(env, tmp_path, result, 'token', key)
+        assert result['live_config_preflight'] == 'LOCAL_CHECKS_PASS'
+        assert result['provider_called'] is False and result['published'] is False
+
+
 @pytest.mark.parametrize('key', ['token', 'other-key'])
 def test_live_adapter_defers_key_validation_to_native_pipeline(monkeypatch, tmp_path, key):
     dry_setup(monkeypatch)
@@ -498,7 +514,8 @@ def test_workflow_entrypoint_reads_existing_secret_without_inheriting_it(monkeyp
     (None, True, True), ('false', True, True), ('true', True, True),
     ('true', False, True), ('false', True, False),
 ])
-def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path, feedback, publish, child_pass):
+@pytest.mark.parametrize('image_policy', ['off', 'on', 'missing-proof'])
+def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp_path, feedback, publish, child_pass, image_policy):
     from scripts import v2_actions_cache, v2_actions_prepare, v2_ecc_evidence
     from scripts.ecc_v2_port import real_guidance
     dry_setup(monkeypatch)
@@ -515,12 +532,13 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
         pytest.fail('qualification gate in automatic live run')
     def prepare(resources, profile, provider_name, url, stage, **kw):
         assert kw['qualification'] is False
+        assert kw['scan_runtime'] is (image_policy != 'off')
         resources.mkdir()
         proxy = resources/'build-contexts/proxy'
         proxy.mkdir(parents=True)
         (proxy/'allowlist.txt').write_text('opencode.ai\n')
         stage('runtime-resources-prepared')
-        return {'lock': 'a'*64, 'qualification': 'NOT_PERFORMED'}
+        return {'lock': 'a'*64, 'qualification': 'IMAGES_ONLY' if image_policy == 'on' else 'NOT_PERFORMED'}
     monkeypatch.setattr(v2_actions_prepare, 'prepare', prepare)
     monkeypatch.setattr(a, 'runtime_resources', lambda r: ({'content_key': 'a'*64}, r/'gitleaks', {}, provider))
     monkeypatch.setattr(a, 'admitted_resources', forbid)
@@ -551,6 +569,12 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
                   'PUBLISH_INPUT': str(publish).lower()}
     if feedback is not None:
         env['FEEDBACK_INPUT'] = feedback
+    env['V2_REQUIRE_QUALIFIED_IMAGES'] = str(image_policy != 'off').lower()
+    if image_policy == 'missing-proof':
+        with pytest.raises(ValueError, match='runtime-image-qualification-required'):
+            a.run(env, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
+        assert called == [] and issue_api.calls == []
+        return
     if child_pass:
         a.run(env, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
         assert result['status'] == 'PASS'
@@ -558,7 +582,7 @@ def test_automatic_live_without_qualification_calls_runtime_ecc(monkeypatch, tmp
         with pytest.raises(ValueError, match='real-v2-run-failed'):
             a.run(env, tmp_path, result, 'gl-key-secret', 'oc-key-secret')
     assert len(called) == 1
-    assert result['qualification']['status'] == 'NOT_PERFORMED'
+    assert result['qualification']['status'] == ('IMAGES_ONLY' if image_policy == 'on' else 'NOT_PERFORMED')
     assert result['native_ecc_hooks_requested'] is True
     assert result['published'] is (publish and child_pass)
     if publish and child_pass:
@@ -631,3 +655,17 @@ def test_live_invalid_test_timeout_rejected_before_forge(tmp_path, monkeypatch, 
     monkeypatch.setattr(a, 'GitLab', lambda *args: pytest.fail('unexpected forge access'))
     with pytest.raises(ValueError, match='invalid-test-timeout'):
         a.run(BASE | {'DRY_RUN_INPUT': 'false', 'V2_TEST_TIMEOUT': timeout}, tmp_path, {}, 'token', 'key')
+
+
+@pytest.mark.parametrize('env', [
+    {'MODEL_DEV': 'freellmapi/model'},
+    {'ECC_MODEL_REVIEW': 'omniroute/groq/model'},
+    {'ECC_MODEL_SECURITY': 'freellmapi/model'},
+    {'MODEL_FIX': 'omniroute/groq/model'},
+])
+def test_unqualified_gateway_refused_before_credentials_or_resources(monkeypatch, tmp_path, env):
+    dry_setup(monkeypatch)
+    monkeypatch.setattr(a, 'provider_api_key', lambda *args: pytest.fail('credential selection'))
+    monkeypatch.setattr(a, 'admitted_resources', lambda *args: pytest.fail('resources'))
+    with pytest.raises(ValueError, match='external-gateway-not-qualified'):
+        a.run(BASE | {'DRY_RUN_INPUT': 'false'} | env, tmp_path, {}, 'token', 'fixture')

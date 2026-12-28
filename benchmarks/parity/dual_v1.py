@@ -43,8 +43,6 @@ from benchmarks.parity.ecc_docker import (
 )
 from benchmarks.parity.host_worker import Reader
 from opencode_pipeline import admission, hardening
-from opencode_pipeline.host_controller import IpcController, IpcWorkerHandle
-from opencode_pipeline.host_ipc import HostSession
 from opencode_pipeline.multi_repo import Coordinator, Worker
 from opencode_pipeline.parallel_slots import (
     Attempt,
@@ -53,6 +51,8 @@ from opencode_pipeline.parallel_slots import (
     SlotPolicy,
     Slots,
 )
+from opencode_pipeline.v2_host_controller import IpcController, IpcWorkerHandle
+from opencode_pipeline.v2_host_ipc import HostSession
 
 ROOT = cgroup_fixture.ROOT
 PROC = Path('/proc')
@@ -355,7 +355,8 @@ class Handle:
                         raise SlotError('bootstrap peer does not belong to supervisor')
                     self.proof = verify_process(child, parent, mounts, agent=False)
                     self.supervisor_pid = child
-                    for name in ('main.py', 'opencode_pipeline/host_slots.py', 'opencode_pipeline/host_ipc.py',
+                    for name in ('main.py', 'opencode_pipeline/host_slots.py', 'opencode_pipeline/v2_host_ipc.py',
+                                 'opencode_pipeline/v2_host_controller.py',
                                  'opencode_pipeline/opencode_runner.py'):
                         if hashlib.sha256((PROC / str(child) / 'root/app' / name).read_bytes()).digest() != hashlib.sha256((SOURCE / name).read_bytes()).digest():
                             raise SlotError('supervisor image does not match reviewed source')

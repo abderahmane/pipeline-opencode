@@ -13,6 +13,8 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .git_ops import redact_text
 from .output_redaction import redact_known
 
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 API_URL = "https://api.bitbucket.org/2.0"
 WEB_URL = "https://bitbucket.org"
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-_MAX_PAGES = 10
+_MAX_PAGES = setting('bitbucket_client.max_pages', 10)
 
 
 class BitbucketError(RuntimeError):

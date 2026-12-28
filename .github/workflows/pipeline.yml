@@ -125,7 +125,7 @@ concurrency:
 jobs:
   pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: ${{ fromJSON(vars.V1_JOB_TIMEOUT_MINUTES || '240') }}
     env:
       # Sous-arbre cgroup délégué. SANS TIRET dans le nom : systemd lit le tiret
       # d'un nom de slice comme une HIÉRARCHIE (« opencode-agent.slice » devient
@@ -178,6 +178,7 @@ jobs:
       RUN_BUDGET_TOTAL_SEC: ${{ vars.RUN_BUDGET_TOTAL_SEC || '12000' }}
       TASK_BUDGET_TOTAL_SEC: ${{ vars.TASK_BUDGET_TOTAL_SEC || '0' }}
       TIMEOUT_DEV_SEC: ${{ vars.TIMEOUT_DEV_SEC || '1800' }}
+      OPENCODE_LIMITS_JSON: ${{ vars.OPENCODE_LIMITS_JSON || '{}' }}
       TIMEOUT_TEST_SEC: ${{ vars.TIMEOUT_TEST_SEC || '900' }}
       MODEL_FALLBACK_ENABLED: ${{ vars.MODEL_FALLBACK_ENABLED || 'false' }}
       MODEL_FALLBACK_CHAIN: ${{ vars.MODEL_FALLBACK_CHAIN || '' }}
@@ -470,6 +471,7 @@ jobs:
             ecrire RUN_BUDGET_TOTAL_SEC "$RUN_BUDGET_TOTAL_SEC"
             ecrire TASK_BUDGET_TOTAL_SEC "$TASK_BUDGET_TOTAL_SEC"
             ecrire TIMEOUT_DEV_SEC "$TIMEOUT_DEV_SEC"
+            ecrire OPENCODE_LIMITS_JSON "$OPENCODE_LIMITS_JSON"
             ecrire TIMEOUT_TEST_SEC "$TIMEOUT_TEST_SEC"
             ecrire MODEL_FALLBACK_ENABLED "$MODEL_FALLBACK_ENABLED"
             ecrire MODEL_FALLBACK_CHAIN "$MODEL_FALLBACK_CHAIN"
@@ -887,7 +889,7 @@ jobs:
           path: |
             data/.pipeline-logs/
             data/.pipeline-history.jsonl
-          retention-days: 14
+          retention-days: ${{ fromJSON(vars.PIPELINE_ARTIFACT_RETENTION_DAYS || '14') }}
           if-no-files-found: ignore
 
       - name: Notification Telegram de fin de run

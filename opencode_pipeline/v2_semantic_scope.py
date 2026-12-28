@@ -9,6 +9,8 @@ import hashlib
 import re
 from typing import Any, cast
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_new_files import is_test_addition
 from .v2_output_guard import validate_archive
 
@@ -37,9 +39,9 @@ def file_inventory(baseline: dict, final: dict) -> dict:
 # Each evidence packet is bounded, never truncated. A global synthesis is
 # mandatory for multiple packets. The controller recomputes all coverage at
 # commit time, independently of the model. Bounds also cap provider cost.
-MAX_SCOPE_SEGMENTS = 8
-MAX_SEGMENT_BYTES = 24000
-MAX_CONTRACT_BYTES = 32000
+MAX_SCOPE_SEGMENTS = setting('v2_semantic_scope.max_scope_segments', 8)
+MAX_SEGMENT_BYTES = setting('v2_semantic_scope.max_segment_bytes', 24000)
+MAX_CONTRACT_BYTES = setting('v2_semantic_scope.max_contract_bytes', 32000)
 SCOPE_SCHEMA = 'v2-semantic-scope/2'
 
 

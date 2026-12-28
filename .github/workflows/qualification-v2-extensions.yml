@@ -1,0 +1,217 @@
+# V2-only regression. This workflow never qualifies a real provider or publishes.
+name: qualification-v2-extensions
+on:
+  push:
+    branches: [opencode-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v2-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  # timeout-minutes est évalué avant toute étape : les variables (anciennes et
+  # nouvelles) sont validées ici. Ce job d'amorçage garde un délai fixe.
+  settings:
+    if: github.ref_name == 'opencode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      offline_timeout_minutes: ${{ steps.resolve.outputs.offline_timeout_minutes }}
+      native_timeout_minutes: ${{ steps.resolve.outputs.native_timeout_minutes }}
+      consolidated_timeout_minutes: ${{ steps.resolve.outputs.consolidated_timeout_minutes }}
+      retention_days: ${{ steps.resolve.outputs.retention_days }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Résoudre les variables de qualification
+        id: resolve
+        env:
+          V2_LEGACY_CONFIG: ${{ vars.V2_LEGACY_CONFIG || 'accept' }}
+          QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_OFFLINE_REGRESSION_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_OFFLINE_REGRESSION_TIMEOUT_MINUTES }}
+          DEFAULT_OFFLINE_REGRESSION_TIMEOUT_MINUTES: '30'
+          QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_NATIVE_ECC_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_NATIVE_ECC_TIMEOUT_MINUTES }}
+          DEFAULT_NATIVE_ECC_TIMEOUT_MINUTES: '240'
+          QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V2_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES }}
+          QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: ${{ vars.QUALIFICATION_V3_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES }}
+          DEFAULT_CONSOLIDATED_EVIDENCE_TIMEOUT_MINUTES: '10'
+          QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS: ${{ vars.QUALIFICATION_V2_ARTIFACT_RETENTION_DAYS }}
+          QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS: ${{ vars.QUALIFICATION_V3_ARTIFACT_RETENTION_DAYS }}
+          DEFAULT_ARTIFACT_RETENTION_DAYS: '7'
+        run: python -m scripts.v2_workflow_settings
+  offline-regression:
+    needs: settings
+    if: github.ref_name == 'opencode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.offline_timeout_minutes) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Configure Git temporaire
+        run: |
+          git config --global user.name 'CI qualification V2'
+          git config --global user.email 'ci@example.com'
+          git config --global commit.gpgsign false
+      - name: Clone exact avec tags historiques
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-reviewed" "$GITHUB_SHA" --release-tags
+      - name: Vérification du moteur avec le verrou runtime seul
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          set -eu
+          runtime="$RUNNER_TEMP/v2-runtime-smoke"
+          python -m venv "$runtime"
+          "$runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+          "$runtime/bin/python" -m pip check
+          "$runtime/bin/python" -m scripts.v2_runtime_smoke
+      - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: TypeScript verrouillé (tests d’analyse V2)
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          # npm creates symbolic links in node_modules/.bin. Keep them outside
+          # the reviewed source tree: the V1/V2 archive manifest rejects links.
+          tools="$RUNNER_TEMP/v2-qualification-tools"
+          mkdir -m 700 "$tools"
+          cp scripts/v2_qualification_tools/package.json scripts/v2_qualification_tools/package-lock.json "$tools/"
+          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
+      - name: Contrôles statiques
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          set -o pipefail
+          ruff check . | tee "$RUNNER_TEMP/v3-ruff.txt"
+          mypy --show-error-codes --no-pretty | tee "$RUNNER_TEMP/v3-mypy-historical.txt"
+          mypy --show-error-codes --no-pretty scripts/v2_ext_*.py | tee "$RUNNER_TEMP/v3-mypy-imports.txt"
+      - name: Régression intégrale
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        env:
+          V2_TEST_TYPESCRIPT: ${{ runner.temp }}/v2-qualification-tools/node_modules/typescript/lib/typescript.js
+        run: >-
+          python -m scripts.v2_ci_regression --out "$RUNNER_TEMP/v3-regression"
+          --timeout 1200 --shutdown-grace 45 --
+          tests scripts/ecc_v2_port/test_*.py --tb=short --junitxml="$RUNNER_TEMP/v3.xml"
+      - name: Contrats ECC Node et inventaire
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: |
+          set -o pipefail
+          node --test scripts/ecc_v2_port/test_*.mjs scripts/ecc_v2_extensions_port/test_*.mjs | tee "$RUNNER_TEMP/v3-ecc-node.txt"
+          python -m scripts.v2_ext_ecc_catalog inventory > "$RUNNER_TEMP/v3-ecc-inventory.json"
+          python -m scripts.v2_ext_direct profile > "$RUNNER_TEMP/v3-native-direct-profile.json"
+      - name: Preuves liées au commit (régression)
+        working-directory: ${{ runner.temp }}/v2-reviewed
+        run: >-
+          python -m scripts.v2_ext_campaign_evidence seal
+          --stage offline --root "$RUNNER_TEMP" --out "$RUNNER_TEMP/v3-offline-evidence.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: v2-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v3.xml
+            ${{ runner.temp }}/v3-offline-evidence.json
+            ${{ runner.temp }}/v3-ruff.txt
+            ${{ runner.temp }}/v3-mypy-historical.txt
+            ${{ runner.temp }}/v3-mypy-imports.txt
+            ${{ runner.temp }}/v3-regression/
+            ${{ runner.temp }}/v3-ecc-node.txt
+            ${{ runner.temp }}/v3-ecc-inventory.json
+            ${{ runner.temp }}/v3-native-direct-profile.json
+          if-no-files-found: warn
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}
+  native-ecc:
+    # One V2 campaign: run only after the complete static/offline regression.
+    needs: [settings, offline-regression]
+    if: github.ref_name == 'opencode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.native_timeout_minutes) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Clone exact avec tags historiques
+        run: bash scripts/v2_ci_checkout.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v2-native-reviewed" "$GITHUB_SHA" --release-tags
+      - name: Dépendances verrouillées
+        working-directory: ${{ runner.temp }}/v2-native-reviewed
+        run: "python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock"
+      - name: Qualification native ECC sans fournisseur réel
+        working-directory: ${{ runner.temp }}/v2-native-reviewed
+        run: >-
+          python -m scripts.v2_ext_final_qualification --authorize-synthetic
+          --out "$RUNNER_TEMP/v2-native-final"
+      - name: Preuves liées au commit (ECC natif)
+        working-directory: ${{ runner.temp }}/v2-native-reviewed
+        run: >-
+          python -m scripts.v2_ext_campaign_evidence seal
+          --stage native --root "$RUNNER_TEMP/v2-native-final"
+          --out "$RUNNER_TEMP/v2-native-final/v3-native-evidence.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: v2-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/v2-native-final/summary.json
+            ${{ runner.temp }}/v2-native-final/v3-native-evidence.json
+            ${{ runner.temp }}/v2-native-final/ecc-source-tests.xml
+            ${{ runner.temp }}/v2-native-final/ecc-vault-tests.txt
+            ${{ runner.temp }}/v2-native-final/native/report.json
+            ${{ runner.temp }}/v2-native-final/native/*.log
+            ${{ runner.temp }}/v2-native-final/image-build.log
+          if-no-files-found: warn
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}
+
+  consolidated-evidence:
+    needs: [settings, offline-regression, native-ecc]
+    if: github.ref_name == 'opencode-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(needs.settings.outputs.consolidated_timeout_minutes) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: v2-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-offline
+      - uses: actions/download-artifact@v7
+        with:
+          name: v2-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-native
+      - name: Consolider les preuves hors ligne sans admission production
+        run: >-
+          python -m scripts.v2_ext_campaign_evidence verify
+          --offline "$RUNNER_TEMP/v2-offline" --native "$RUNNER_TEMP/v2-native"
+          --out "$RUNNER_TEMP/v2-campaign.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v2-consolidated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v2-campaign.json
+          if-no-files-found: error
+          retention-days: ${{ fromJSON(needs.settings.outputs.retention_days) }}

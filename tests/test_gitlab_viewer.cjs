@@ -7,9 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 test('le rendu conserve le lien HTTPS de la MR GitLab auto-hébergée', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'log-viewer.js'), 'utf8');
-  const match = source.match(/<script[^>]*>([\s\S]*?)<\/script>/);
-  assert.ok(match);
+  const client = await require('./viewer_refresh_harness.cjs').servedClient(path.join(__dirname, '..'));
+
   const elements = new Map();
   function getElement(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -32,7 +31,7 @@ test('le rendu conserve le lien HTTPS de la MR GitLab auto-hébergée', async ()
           'https://gitlab.example:8443/gitlab/division/r/-/merge_requests/17' }] },
     ],snapshot:'x',next_offset:null} : url.startsWith('api/stats') ? {} : [] }),
   });
-  vm.runInContext(match[1], ctx);
+  vm.runInContext(client, ctx);
   await vm.runInContext('refreshHistory()', ctx);
   const rendered = getElement('history-rows').innerHTML;
   assert.ok(rendered.includes('href="' + url + '"'));

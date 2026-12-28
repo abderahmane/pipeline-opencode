@@ -15,7 +15,54 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Variables consommées via une CONSTANTE ou un nom passé en variable (invisibles du
 # scan regex), avec leur point de consommation réel.
+# Réglages du moteur V2 lus sous scripts/, hors des dossiers balayés. Chaque nom
+# est revérifié dans le fichier cité : la liste ne peut pas masquer un fantôme.
+_V2_SCRIPT_SETTINGS = {
+    "V2_TELEGRAM_TOKEN": "scripts/v2_ext_operational_runner.py",
+    "V2_GITHUB_READ_TOKEN": "scripts/v2_ext_issue_intake.py",
+    "ECC_AGENT_MODELS": "scripts/v2_actions.py",
+    "ECC_DISABLED_HOOKS": "scripts/v2_actions.py",
+    "ECC_MODEL_COMMAND": "scripts/v2_actions.py",
+    "ECC_MODEL_PLAN": "scripts/v2_actions.py",
+    "ECC_MODEL_TDD": "scripts/v2_actions.py",
+    "ECC_NATIVE_COMMANDS": "scripts/v2_actions.py",
+    "ECC_TDD_MODE": "scripts/v2_actions.py",
+    "ECC_TDD_REFACTOR": "scripts/v2_actions.py",
+    "ECC_TDD_REQUIRED": "scripts/v2_actions.py",
+    "OPENCODE_API_KEY": "scripts/v2_actions.py",
+    "OPENCODE_AUTH_JSON": "scripts/v2_actions.py",
+    "OPENROUTER_API_KEY": "scripts/v2_actions.py",
+    "V2_ALLOWED_PATHS": "scripts/v2_actions.py",
+    "V2_AUTO_PREPARE": "scripts/v2_actions.py",
+    "V2_CHECKPOINT_KEY": "scripts/v2_actions.py",
+    "V2_ECC_EVIDENCE_SHA256": "scripts/v2_actions.py",
+    "V2_MAX_CALLS": "scripts/v2_actions.py",
+    "V2_MAX_CORRECTIONS": "scripts/v2_actions.py",
+    "V2_NEW_PATHS": "scripts/v2_actions.py",
+    "V2_PROVIDER_BASE_URL": "scripts/v2_actions.py",
+    "V2_QUALIFIED_CACHE_DIR": "scripts/v2_actions_cache.py",
+    "V2_RESOLUTION_COMMIT": "scripts/v2_actions.py",
+    "V2_REVIEW_CALLS": "scripts/v2_actions.py",
+    "V2_REVIEW_SECONDS": "scripts/v2_actions.py",
+    "V2_REWORK_EXISTING": "scripts/v2_actions.py",
+    "V2_SECONDS": "scripts/v2_actions.py",
+    "V2_TEST_PROFILES": "scripts/v2_actions.py",
+    "V2_TEST_TIMEOUT": "scripts/v2_actions.py",
+    "V2_VM_ENV_FILE": "scripts/v2_vm_issue.py",
+    "V2_VM_IDENTITY": "scripts/v2_vm_issue.py",
+    "V2_VM_PORT": "scripts/v2_vm_issue.py",
+    "V2_VM_PYTHON": "scripts/v2_vm_issue.py",
+}
+
 _INDIRECT_CONSUMED = {
+    "PIPELINE_CGROUP_VERSION": "v2_platform_policy.VERSION_ENV (cgroup du démon V2 LIVE)",
+    "V2_ALLOW_AMD64_EMULATION": "v2_platform_policy.EMULATION_ENV (émulation amd64 explicite)",
+    "V2_PREFLIGHT_LIVE_CONFIG": "trusted v2_actions dry-run validation settings mapping",
+    "DESIGN_REVIEW_FORMAT_RETRY": "trusted scripts/v2_actions.review_options (V2 only)",
+    "DESIGN_REVIEW_MODE": "trusted scripts/v2_actions.review_options and v2_design_review.validate_options (V2 only)",
+    "V2_CENTRAL_CONFIG_JSON": "trusted v2_actions mapping consumed by v2_ext_central_model_policy.preflight",
+    "V2_REQUIRE_QUALIFIED_IMAGES": "trusted GitHub/local settings mapping in v2_actions",
+
     "AGENT_RUNNER_URL": "agent_runner.URL_ENV (lot 16)",
     "AGENT_RUNNER_TOKEN": "agent_runner.TOKEN_ENV (lot 16)",
     "SCANNER_RUNNER_TOKEN": "security_scan.TOKEN_ENV (jeton du service scanner, Semgrep/Trivy)",
@@ -50,10 +97,32 @@ _INDIRECT_CONSUMED = {
     "OMNIROUTE_API_KEY": "clé cliente lue indirectement par OpenCode via {env:OMNIROUTE_API_KEY}; transmise au sous-processus uniquement par PIPELINE_AGENT_ENV_ALLOW_EXTRA (overlay OmniRoute facultatif)",
     "CGROUP_DELEGUE": "interpolation ${...} des montages cgroup v2 des docker-compose agent/egress (lot 84/85, défaut dans le compose)",
 }
+_INDIRECT_CONSUMED |= {name: f"moteur V2 : {path}" for name, path in _V2_SCRIPT_SETTINGS.items()}
 
 # Variables consommées et VOLONTAIREMENT hors .env.example (décision de l'audit lot 35 :
 # réglages techniques internes, sans intérêt à régler pour un utilisateur).
 _TECHNICAL_VARS = {
+    "V2_LOCAL_ISSUE": "transmise par la cible make run-agent au lanceur ; jamais un réglage .env",
+    "V2_LOCAL_DRY_RUN": "transmise par make ; l'autorisation LIVE doit rester explicite",
+    "V2_LOCAL_PUBLISH": "transmise par make ; la publication doit rester explicite",
+    "V2_LOCAL_ENV_FILE": "transmise par make (V2_ENV_FILE)",
+    "V2_LOCAL_BACKEND": "transmise par make (V2_BACKEND)",
+    "V2_VM_USER": "backend VM optionnel, réglage shell documenté dans docs/v2/VM-LOCAL.md",
+    "V2_VM_REPO": "backend VM optionnel, réglage shell documenté dans docs/v2/VM-LOCAL.md",
+    "GITHUB_ACTIONS": "indicateur GitHub Actions ; LIVE hébergé uniquement avec réservation durable vérifiée",
+    "RUNNER_ENVIRONMENT": "identité du runner GitHub injectée par Actions",
+    "RUNNER_TEMP": "répertoire temporaire privé du runner Actions",
+    "GITHUB_EVENT_NAME": "type de déclenchement injecté par Actions",
+    "GITHUB_REPOSITORY": "identité du dépôt injectée par Actions",
+    "GITHUB_REF": "référence source injectée par Actions",
+    "GITHUB_WORKFLOW_REF": "identité du workflow injectée par Actions",
+    "GITHUB_SHA": "commit source injecté par Actions",
+    "GITHUB_RUN_ID": "identité du run injectée par Actions",
+    "GITHUB_RUN_ATTEMPT": "tentative injectée par Actions ; LIVE refuse les relances",
+    "GITHUB_OUTPUT": "fichier des outputs de step GitHub Actions",
+    "GITHUB_TOKEN": "jeton Actions éphémère limité aux étapes du registre de quota",
+    "V2_GITHUB_E2E_DAY": "opt-in opérateur manuel ou daté du pilote hébergé, variable GitHub uniquement",
+    "V2_GITHUB_E2E_BUDGET": "plafond réservé par campagne hébergée, variable GitHub uniquement",
     "AGENT_ROLE": "posée par Dockerfile.scanner / docker-compose.scanner.yml (service scanner : semgrep et trivy seulement) ; jamais un réglage opérateur",
     "CHROME_BIN": "surcharge du binaire Chromium (check-config, agent)",
     "XDG_CONFIG_HOME": "emplacement de la config opencode",
@@ -186,3 +255,9 @@ def test_lot37_variables_are_documented():
     for name in ("TASK_RATE_LIMIT_REQUEUE_MAX", "TASK_RATE_LIMIT_BACKOFF_SEC",
                  "MODEL_PROBE_ENABLED", "CHROMIUM_PROBE_ENABLED", "ECC_INTEGRITY_CHECK"):
         assert name in documented, f"{name} : absente de .env.example (lot 37)"
+
+
+def test_v2_script_settings_are_really_read():
+    for name, relative in _V2_SCRIPT_SETTINGS.items():
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        assert re.search(rf"['\"]{name}['\"]", source), f"{name} : absent de {relative}"

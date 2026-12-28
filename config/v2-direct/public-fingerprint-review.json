@@ -1,0 +1,20 @@
+{
+  "schema": "v2-public-fingerprint-review/1",
+  "entries": [
+    {
+      "value_sha256": "64277239b5a9437a9728822cb7a75b222e8b8c5b485818cb1b42edffb80fc6a2",
+      "date": "2026-12-23",
+      "reference": "https://nodejs.org/download/docs/v14.13.1/api/https.html"
+    },
+    {
+      "value_sha256": "2b768ca6cdffb982ddb1893bff2b39f1fe62095a2cb98b26dbfaceec45bc27d8",
+      "date": "2026-12-23",
+      "reference": "https://nodejs.org/download/docs/v14.13.1/api/https.html"
+    },
+    {
+      "value_sha256": "ddbaecfc7a1186f047ce2cc39583f68a154606b6550bd04f5eddbd7395fb4a28",
+      "date": "2026-12-23",
+      "reference": "https://nodejs.org/download/docs/v14.13.1/api/https.html"
+    }
+  ]
+}

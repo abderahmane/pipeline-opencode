@@ -24,12 +24,23 @@ from opencode_pipeline import statuses
 from opencode_pipeline.config import RepoConfig, _parse_repos
 from opencode_pipeline.gitlab_client import issue_to_task
 from opencode_pipeline.gitlab_url import normalize_gitlab_url, valid_web_url
+from opencode_pipeline.operational_limits import ENV as LIMITS_ENV
+from opencode_pipeline.operational_limits import setting
+from opencode_pipeline.operational_limits import validate as validate_limits
 from opencode_pipeline.v2_auto_scope import derive as derive_scope
 from opencode_pipeline.v2_confinement import DIGEST, classify_name
 from opencode_pipeline.v2_direct_provider import upstream_model, validate_config
 from opencode_pipeline.v2_failure_detail import safe_diagnostics
 from opencode_pipeline.v2_image_lock import load_lock, policy_key, sha
+from opencode_pipeline.v2_legacy_names import POLICY_ENV as LEGACY_POLICY_ENV
+from opencode_pipeline.v2_legacy_names import resolve as resolve_legacy
 from opencode_pipeline.v2_new_files import validate_new_paths
+from opencode_pipeline.v2_platform_policy import (
+    EMULATION_ENV,
+    VERSION_ENV,
+    probe_cgroup_v1,
+    require_daemon,
+)
 from opencode_pipeline.v2_progress import snapshot as progress_snapshot
 from opencode_pipeline.v2_real_git import git, inventory
 from opencode_pipeline.v2_real_publish import (
@@ -175,7 +186,9 @@ def private_write(path: Path, text: str) -> None:
 
 
 def clean_env() -> dict[str, str]:
-    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME') if k in os.environ}
+    return {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENCODE_RUNTIME', LIMITS_ENV,
+                                     VERSION_ENV, EMULATION_ENV, LEGACY_POLICY_ENV)
+            if k in os.environ}
 
 
 def command(args: list[str], *, timeout: int, env: dict | None = None, capture: bool = False) -> str:
@@ -201,7 +214,7 @@ def clone_pinned(source: Path, temp: Path, cfg: dict, project: str, target: str,
                  '-c', 'http.followRedirects=false', '-c', 'http.sslVerify=true', '-c', 'protocol.allow=never',
                  '-c', 'protocol.https.allow=always', '-c', 'core.hooksPath=/dev/null',
                  'clone', '--bare', '--single-branch', '--branch', target, '--no-tags', '--no-recurse-submodules',
-                 '--', cfg['base'] + '/' + project + '.git', str(source)], timeout=180, env=env)
+                 '--', cfg['base'] + '/' + project + '.git', str(source)], timeout=setting("v2_actions.clone_timeout", 180), env=env)
     finally:
         helper.unlink(missing_ok=True)
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == commit, 'target-moved-during-clone')
@@ -326,7 +339,7 @@ def runtime_resources(root: Path) -> tuple[dict, Path, dict, dict]:
 def restore_images(lock: dict, refs: dict, provider: dict, *, local: bool = False) -> None:
     for role, ref in refs.items():
         if not local:
-            command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=600)
+            command(['docker', 'pull', '--platform', 'linux/amd64', ref], timeout=setting("v2_actions.pull_timeout", 600))
         image = command(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], timeout=30, capture=True)
         expected = provider['proxy_image'] if role == 'proxy' else lock['images'][role]['image_id']
         require(image == expected, 'qualified-image-id-mismatch-' + role)
@@ -397,6 +410,7 @@ def provider_api_key(env: dict[str, str], explicit: str, model: str) -> str:
 
 
 def review_options(env: dict, model: str) -> dict:
+    resolve_legacy('V2_CENTRAL_CONFIG_JSON', env)
     # Reuse V1 variable names and their precedence. Explicit disable remains valid.
     enabled = env.get('ECC_ENABLED', 'true') != 'false'
     from opencode_pipeline.v2_ecc_commands import agent_models, names
@@ -407,7 +421,12 @@ def review_options(env: dict, model: str) -> dict:
     tdd_mode = env.get('ECC_TDD_MODE') or 'red-green'
     if tdd_mode not in ('red-green','characterization'):
         raise ValueError('tdd-mode-invalid')
-    return {'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
+    from opencode_pipeline.v2_commit_policy import identity
+
+    git_identity = identity(env.get('GIT_AUTHOR_NAME'), env.get('GIT_AUTHOR_EMAIL'))
+    options = {'git_author_name':git_identity[0] if git_identity else None,
+            'git_author_email':git_identity[1] if git_identity else None,
+            'ecc_enabled':enabled, 'scope_review':enabled, 'agent_models':models, 'parallel_audits':enabled and env.get('ECC_PARALLEL_AUDITS','true')=='true',
             'hook_profile':(env.get('ECC_HOOK_PROFILE') or 'strict').lower(), 'disabled_hooks':env.get('ECC_DISABLED_HOOKS',''),
             'extra_commands':extras, 'command_model':env.get('ECC_MODEL_COMMAND') or env.get('ECC_MODEL') or model, 'tdd_refactor':env.get('ECC_TDD_REFACTOR','true')!='false', 'plan_skill':enabled and env.get('ECC_USE_PLAN_SKILL','true')!='false',
             'tdd':tdd, 'tdd_mode':tdd_mode,
@@ -417,7 +436,7 @@ def review_options(env: dict, model: str) -> dict:
             'plan_model':env.get('ECC_MODEL_PLAN') or env.get('ECC_MODEL') or model,
             'build_fix':enabled and env.get('ECC_BUILD_FIX_ENABLED','false')=='true',
             'build_model':env.get('ECC_MODEL_BUILD_FIX') or env.get('ECC_MODEL') or env.get('MODEL_FIX') or model,
-            'commit_message':enabled and env.get('ECC_COMMIT_MESSAGE_ENABLED','false')=='true',
+            'commit_message':enabled and flag(env.get('ECC_COMMIT_MESSAGE_ENABLED') or 'false'),
             'commit_model':env.get('ECC_MODEL_COMMIT_MESSAGE') or env.get('ECC_MODEL') or model,
             'acceptance':env.get('ACCEPTANCE_ENABLED','true')!='false',
             'acceptance_model':env.get('ACCEPTANCE_MODEL') or model,
@@ -431,12 +450,17 @@ def review_options(env: dict, model: str) -> dict:
             'design_requirements_model':env.get('DESIGN_REVIEW_MODEL_REQUIREMENTS') or '',
             'design_security_model':env.get('DESIGN_REVIEW_MODEL_SECURITY') or '',
             'design_cycles':env.get('DESIGN_REVIEW_MAX_CYCLES') or '1',
+            'design_mode':env.get('DESIGN_REVIEW_MODE') or 'strict',
+            'design_format_retry':flag(env.get('DESIGN_REVIEW_FORMAT_RETRY') or 'true'),
             'review': enabled and env.get('ECC_CODE_REVIEW_ENABLED', 'true') != 'false',
             'security': enabled and env.get('ECC_SECURITY_REVIEW_ENABLED', 'true') != 'false',
             'shield': enabled and env.get('ECC_AGENTSHIELD_ENABLED', 'true') != 'false',
             'review_model': env.get('ECC_MODEL_REVIEW') or env.get('ECC_MODEL') or model,
             'security_model': env.get('ECC_MODEL_SECURITY') or env.get('ECC_MODEL') or model,
             'calls': env.get('V2_REVIEW_CALLS') or '20', 'seconds': env.get('V2_REVIEW_SECONDS') or '180'}
+    from opencode_pipeline.v2_design_review import validate_options
+    validate_options(options, model)
+    return options
 
 
 def run_with_progress(args: list, monitor: Path, timeout: int) -> subprocess.CompletedProcess[bytes]:
@@ -476,9 +500,9 @@ def final_gate_statuses(rows: list[dict]) -> dict:
     result={}
     for entry in rows:
         kind=entry.get('kind')
-        if kind not in ('review','security','shield','acceptance_controller','scope_review'):
+        if kind not in ('review','security','shield','acceptance_controller','scope_review','commit_message_validation'):
             continue
-        if kind=='acceptance_controller':
+        if kind in ('acceptance_controller','commit_message_validation'):
             ok=entry.get('status')=='PASS'
         else:
             ok=entry.get('status')=='COMPLETED' and entry.get('verdict')=='PASS'
@@ -525,11 +549,25 @@ def operation_reports(result: dict, out: Path, scanner: Path, forbidden: tuple[b
         if not isinstance(item, dict) or item.get('kind') not in TITLES or item.get('status') not in ('PASS','FAIL','COMPLETED','UNAVAILABLE','DISABLED'):
             continue
         title = TITLES[item['kind']]
-        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','reason','diagnostic','verdict','command','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256') if k in item}
+        meta = {k:item[k] for k in ('kind','status','exit','attempt','agent','model','requests','successful','preflight_attempts','reason','diagnostic','verdict','command','command_origin','audit_slot','started_ns','ended_ns','policy','critical','high','packet_sha256','scope_evidence_sha256','candidate_sha256','reviewer','design_cycle','design_mode','plan_sha256','blocking_open','advisory_count') if k in item}
         label = safe(json.dumps(meta, ensure_ascii=False))
         body = safe(item.get('text','')) if isinstance(item.get('text',''), str) else ''
         log(title, label+'\n'+body)
-        rows.append({'kind':item['kind'],'status':item['status']})
+        summary = {'kind':item['kind'],'status':item['status']}
+        diagnostic = safe_diagnostics(item.get('diagnostic'))
+        if diagnostic:
+            summary['diagnostic'] = diagnostic
+        for key in ('requests', 'successful', 'preflight_attempts'):
+            if type(item.get(key)) is int and 0 <= item[key] <= 100000:
+                summary[key] = item[key]
+        for field in ('design_cycle', 'blocking_open', 'advisory_count'):
+            if type(item.get(field)) is int and 0 <= item[field] <= 100000:
+                summary[field] = item[field]
+        if item.get('reviewer') in ('design','requirements','functional','security'):
+            summary['reviewer'] = item['reviewer']
+        if item.get('design_mode') in ('strict','fast'):
+            summary['design_mode'] = item['design_mode']
+        rows.append(summary)
         # Use plain indented text so model-generated Markdown cannot create
         # GitLab quick actions, mentions or a fabricated status heading.
         raw = body.encode()[:45000].decode('utf-8','ignore')
@@ -577,10 +615,42 @@ def send_report_notes(api: GitLab, path: str, notes: list[str]) -> dict:
     return {'posted':sent, 'expected':len(notes)}
 
 
+def preflight_limits(env: dict[str, str]) -> tuple[int, int, int, int]:
+    from opencode_pipeline.v2_budget import Limits
+    for name in ('V2_NPM_METADATA_QUARANTINE', 'V2_PUBLIC_FINGERPRINT_REVIEW'):
+        flag(env.get(name, 'true'))
+    validate_limits()
+    from opencode_pipeline.v2_design_review import mode
+    mode(env.get('DESIGN_REVIEW_MODE') or 'strict')
+    flag(env.get('DESIGN_REVIEW_FORMAT_RETRY') or 'true')
+    try:
+        timeout = int(env.get('V2_TEST_TIMEOUT', '120'))
+    except ValueError:
+        raise ValueError('invalid-test-timeout') from None
+    require(valid_test_timeout(timeout), 'invalid-test-timeout')
+    try:
+        calls, seconds, corrections = (int(env.get(k, d)) for k, d in
+                                       (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_MAX_CORRECTIONS', '1')))
+        Limits(calls, seconds, 1)
+        if not 0 <= corrections < calls:
+            raise ValueError('correction-budget')
+        for name, default in (('V2_REVIEW_CALLS', '20'), ('V2_REVIEW_SECONDS', '180')):
+            value = int(env.get(name) or default)
+            if value < 1:
+                raise ValueError('review-budget')
+        for name in ('ACCEPTANCE_FIX_MAX_ATTEMPTS', 'ECC_REVIEW_FIX_MAX_ATTEMPTS', 'DESIGN_REVIEW_MAX_CYCLES'):
+            if int(env.get(name) or '1') < 0:
+                raise ValueError('review-correction-budget')
+    except (ValueError, TypeError):
+        raise ValueError('invalid-live-budget') from None
+    return calls, seconds, timeout, corrections
+
+
 def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> None:
     cfg = settings(env)
-    if not flag(env['SONDE_INPUT']) and not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false')):
-        require(valid_test_timeout(int(env.get('V2_TEST_TIMEOUT', '120'))), 'invalid-test-timeout')
+    strict_dry = flag(env.get('V2_PREFLIGHT_LIVE_CONFIG', 'false')) and flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
+    if not flag(env['SONDE_INPUT']) and (strict_dry or (not flag(env['DRY_RUN_INPUT']) and not flag(env.get('QUALIFY_ONLY_INPUT', 'false')))):
+        preflight_limits(env)
     api = GitLab(cfg['base'], token)
     p = project_path(cfg['tasks'])
     checkpoint_requested = flag(env.get('CHECKPOINT_INPUT','false'))
@@ -696,13 +766,43 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         check_inventory(files, paths, profile, new)
     qualification_only = flag(env.get('QUALIFY_ONLY_INPUT', 'false'))
     if flag(env['DRY_RUN_INPUT']) and not qualification_only:
+        if strict_dry and not recovering:
+            model = env.get('MODEL_DEV') or 'opencode/big-pickle'
+            review = review_options(env, model)
+            from scripts.v2_ext_central_model_policy import preflight
+            policy = preflight(resolve_legacy('V2_CENTRAL_CONFIG_JSON', env), model, review)
+            if policy is not None:
+                report['v2_model_policy'] = policy
+            from opencode_pipeline.v2_external_gateway import external_model
+            from opencode_pipeline.v2_native_provider import ROUTES
+            strict_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str) and v),
+                      *review['agent_models'].values()]
+            require(not any(external_model(v) for v in strict_models), 'external-gateway-not-qualified')
+            for selected in dict.fromkeys(strict_models):
+                require('/' in selected, 'configured-model-provider-required')
+                provider_api_key(env, key if selected.startswith('opencode/') or selected.partition('/')[0] not in ROUTES else '', selected)
+            report['live_config_preflight'] = 'LOCAL_CHECKS_PASS'
         report.update(status='PASS', mode='dry_run', provider_called=False, published=False)
         return
+    report['image_scan_policy'] = {
+        'require_images': flag(env.get('V2_REQUIRE_QUALIFIED_IMAGES','false')),
+        'npm_metadata_quarantine': flag(env.get('V2_NPM_METADATA_QUARANTINE','true')),
+        'public_fingerprint_review': flag(env.get('V2_PUBLIC_FINGERPRINT_REVIEW','true')),
+    }
     # From here on, explicit live dispatch. The trusted runner can prepare the
     # real resources itself; manual admitted-resource mode remains compatible.
     model = env.get('MODEL_DEV') or 'opencode/big-pickle'
     review = review_options(env, model)
+    from scripts.v2_ext_central_model_policy import preflight
+    policy = preflight(resolve_legacy('V2_CENTRAL_CONFIG_JSON', env), model, review)
+    if policy is not None:
+        report['v2_model_policy'] = policy
+        review['v2_model_pin'] = policy['active_model']
+    from opencode_pipeline.v2_external_gateway import external_model
     from opencode_pipeline.v2_native_provider import ROUTES
+    chosen_models = [model, *(v for k, v in review.items() if k.endswith('_model') and isinstance(v, str)),
+                     *review['agent_models'].values()]
+    require(not any(external_model(chosen) for chosen in chosen_models), 'external-gateway-not-qualified')
     native_key_files = {}
     native_keys = []
     if not qualification_only and not recovering:
@@ -728,6 +828,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     automatic = flag(env.get('V2_AUTO_PREPARE', 'false'))
     resources = RESOURCES
     unqualified = automatic and not qualification_only
+    if not qualification_only and not recovering:
+        if policy is not None:
+            require(unqualified and model.partition('/')[0] in ROUTES, 'v2-model-policy-native-only')
+        if review['commit_message'] or review['git_author_name']:
+            require(unqualified, 'v2-commit-policy-native-only')
     if review['agent_models'] and not (qualification_only or recovering):
         require(unqualified and model.partition('/')[0] in ROUTES, 'ecc-agent-model-map-native-only')
     if review['tdd_required'] and not (qualification_only or recovering):
@@ -754,11 +859,16 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             print(json.dumps({'v2_preparation_phase': name}), flush=True)
         prepared: dict[str, Any] | None
         if unqualified:
+            scan_runtime = flag(env.get('V2_REQUIRE_QUALIFIED_IMAGES', 'false'))
             prepared = prepare_resources(resources, profile, provider_name, url, stage, source=source, commit=commit,
-                                         files=files, qualification=False, **({'native_providers':tuple(native_key_files)} if native_key_files else {}))
+                                         files=files, qualification=False,
+                                         scan_runtime=scan_runtime, native_providers=tuple(native_key_files))
+            require(not scan_runtime or prepared.get('qualification') == 'IMAGES_ONLY', 'runtime-image-qualification-required')
             lock, scanner, refs, provider = runtime_resources(resources)
             require(prepared['lock'] == lock['content_key'], 'runtime-manifest-identity-mismatch')
-            report['qualification'] = {'status': 'NOT_PERFORMED', 'lock': lock['content_key']}
+            report['qualification'] = {'status': 'IMAGES_ONLY' if scan_runtime else 'NOT_PERFORMED', 'lock': lock['content_key']}
+            if scan_runtime and type(prepared.get('metadata_quarantined')) is int:
+                report['qualification']['metadata_quarantined'] = prepared['metadata_quarantined']
             compose_env |= {'V2_DIRECT_PROXY_IMAGE': 'opencode-v2-direct-proxy:prepared',
                             'V2_DIRECT_CONFIG_DIR': str(resources / 'build-contexts/proxy')}
             allowlist_path = resources / 'build-contexts/proxy/allowlist.txt'
@@ -792,8 +902,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
     upstream_model(provider, model)
     host = urlsplit(provider['base_url']).hostname
     require(host in allowlist_path.read_text().splitlines(), 'provider-host-not-in-operator-allowlist')
-    require(command(['docker', 'info', '--format', '{{.OSType}}/{{.Architecture}}/{{.CgroupVersion}}'], timeout=30, capture=True)
-            in ('linux/x86_64/2', 'linux/amd64/2'), 'linux-amd64-cgroup-v2-required')
+    cgroup = require_daemon(env, lambda fmt: command(['docker', 'info', '--format', fmt], timeout=30, capture=True))
+    report['docker_cgroup_version'] = cgroup
     from scripts.ecc_v2_port.real_guidance import guidance
     from scripts.v2_ecc_evidence import import_proof
     guidance(resources / 'ecc-source.zip', 'tdd')
@@ -820,6 +930,11 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                     print(json.dumps({'v2_qualification_cache': 'save-unavailable', 'error_type': type(exc).__name__}), flush=True)
         else:
             restore_images(lock, refs, provider)
+    if cgroup == 1:
+        # Before any claim or model call: the v1 kernel must enforce the limits.
+        probe_cgroup_v1(lambda argv: command(argv, timeout=setting("v2_actions.compose_timeout", 90), capture=True),
+                        lock['images']['helper']['image_id'], resources / 'seccomp.json')
+        report['cgroup_v1_enforcement'] = 'VERIFIED'
     if qualification_only:
         report.update(status='PASS', mode='qualification_only', provider_called=False, published=False)
         return
@@ -827,14 +942,14 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         private_write(keyfile, key)
         private_write(gitkey, token)
     private_write(providerfile, json.dumps(provider))
-    limits = tuple(int(env.get(n, d)) for n, d in (('V2_MAX_CALLS', '12'), ('V2_SECONDS', '180'), ('V2_TEST_TIMEOUT', '120'), ('V2_MAX_CORRECTIONS', '1')))
+    limits = preflight_limits(env)
     compose = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.v2-direct.yml')]
     out = temp / 'out'
     report.update(mode='live', model=model, published=False, status='FAIL')
     claimed = False
     notes: list[str] = []
     try:
-        command(compose + ['up', '-d', '--no-build'], timeout=90, env=compose_env)
+        command(compose + ['up', '-d', '--no-build'], timeout=setting("v2_actions.compose_timeout", 90), env=compose_env)
         # Recheck the selected issue (including labels), before the real adapter's
         # own snapshot and before any model call.
         fresh = api.request(p + '/issues/' + str(iid))
@@ -880,7 +995,8 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             print('INFO V2 | Revues consultatives : ' + json.dumps({k:review[k] for k in ('review','security','shield')}), flush=True)
         try:
             review_rounds = 1+max(0,int(review['review_fixes']))+max(0,int(review['acceptance_fixes']))
-            design_rounds = 4*(1+max(0,int(review['design_cycles']))) if review['design'] else 0
+            from opencode_pipeline.v2_design_review import session_budget
+            design_rounds = session_budget(review)
             from opencode_pipeline.v2_issue_criteria import criteria
             acceptance_batches = (len(criteria(snapshot['description']))+3)//4 if review['acceptance'] else 0
             # At most one extra baseline session for generic AGENTS compliance.
@@ -894,7 +1010,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
         except ValueError:
             review_time = 0  # invalid review options are reported, not a development gate
         proc = run_with_progress(args, temp / 'monitor',
-                         max(900, (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time+(int(review['seconds'])+2*limits[2]+120 if unqualified and review['tdd'] else 0)))
+                         max(setting("v2_actions.supervisor_min_seconds", 900), (limits[3]+1)*(limits[1]+2*limits[2]+120)+180+review_time+(int(review['seconds'])+2*limits[2]+120 if unqualified and review['tdd'] else 0)))
         # Retain safe progress and exit status even when the child has no JSON.
         report['pipeline_exit'] = proc.returncode
         try:
@@ -983,6 +1099,12 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
             report['prior_suite_required'] = result['prior_suite_required']
         if isinstance(result.get('prior_suite_exits'), list) and all(type(x) is int for x in result['prior_suite_exits']):
             report['prior_suite_exits'] = result['prior_suite_exits']
+        meta = result.get('commit_metadata')
+        if (isinstance(meta,dict) and meta.get('source') in ('ecc','controller','deterministic-disabled')
+                and re.fullmatch(r'[a-f0-9]{64}', str(meta.get('subject_sha256','')))
+                and meta.get('identity') in ('operator','pilot-default')
+                and type(meta.get('generation_required')) is bool):
+            report['commit_metadata'] = {k:meta[k] for k in ('source','subject_sha256','identity','generation_required')}
         for field in ('commit_before', 'commit_after'):
             if re.fullmatch(r'[a-f0-9]{40}', str(result.get(field, ''))):
                 report[field] = result[field]
@@ -1051,7 +1173,7 @@ def run(env: dict[str, str], temp: Path, report: dict, token: str, key: str) -> 
                 report['issue_failure_feedback'] = 'FAILED_OR_UNCERTAIN'
         # A GitHub-hosted runner is ephemeral. Do not delete target GitLab refs.
         subprocess.run(compose + ['down'], env=compose_env, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=setting("v2_actions.compose_timeout", 90), check=False)
 
 
 def reason_code(exc: Exception) -> str:

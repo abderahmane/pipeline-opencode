@@ -45,6 +45,7 @@ def blocked(tmp_path, monkeypatch):
         monkeypatch.setattr(mod,'load_runtime_manifest',lambda *a:{'images':{}})
         monkeypatch.setattr(mod,'Docker',lambda:SimpleNamespace())
     monkeypatch.setattr(v2_staging,'scan_archive',lambda *a:{'status':'PASS'})
+    monkeypatch.setattr('opencode_pipeline.v2_test_sandbox.scan_archive',lambda *a:{'status':'PASS'})
     monkeypatch.setattr(real,'run_tests_v2',fixture_tests)
     monkeypatch.setattr(tdd,'run_tests_v2',fixture_tests)
     test=b'import unittest\nfrom app import value\nclass Feature(unittest.TestCase):\n def test_new_value(self): self.assertEqual(value, 2)\n'

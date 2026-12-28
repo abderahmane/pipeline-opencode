@@ -22,7 +22,6 @@ from pathlib import Path
 from benchmarks.parity import cgroup_fixture, sandbox
 from benchmarks.parity.ecc_docker import empty_group, inode, remaining, wait_empty
 from opencode_pipeline import admission, statuses
-from opencode_pipeline.host_controller import HostController
 from opencode_pipeline.host_slots import AttemptBoundary, T, current
 from opencode_pipeline.multi_repo import Coordinator, Worker
 from opencode_pipeline.parallel_slots import (
@@ -32,6 +31,7 @@ from opencode_pipeline.parallel_slots import (
     SlotPolicy,
     Slots,
 )
+from opencode_pipeline.v2_host_controller import HostController
 
 _REPOS = ('fixture-backend', 'fixture-frontend')
 _TRACKER = 'fixture-only'

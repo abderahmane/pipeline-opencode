@@ -32,7 +32,8 @@ def _repo(tmp_path) -> Path:
     """Repo avec un commit, plus du travail de l'IA de dev déjà testé mais pas encore commité."""
     repo = tmp_path / "todo-backend"
     repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "init", "-q")
+    _git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
     _git(repo, "config", "user.email", "t@example.com")
     _git(repo, "config", "user.name", "T")
     (repo / "base.txt").write_text("base")

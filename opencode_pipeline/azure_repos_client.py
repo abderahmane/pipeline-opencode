@@ -12,12 +12,14 @@ from urllib.parse import quote
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .git_ops import redact_text
 from .output_redaction import redact_known
 
 logger = logging.getLogger(__name__)
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-_MAX_PAGES = 10
+_MAX_PAGES = setting('azure_repos_client.max_pages', 10)
 
 
 class AzureReposError(RuntimeError):

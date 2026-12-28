@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from opencode_pipeline.operational_limits import setting
+
 from .gitlab_url import DEFAULT_GITLAB_URL, normalize_gitlab_url, repo_url
 from .hardening import commandes_affichees, untrusted_env
 from .output_redaction import redact_known
@@ -784,9 +786,9 @@ def classify_push_failure(stderr: str) -> str:
 
 # Borne d'essais et temporisation du push : uniquement après une erreur
 # transitoire, avec temporisation progressive plafonnée (lot 42).
-_PUSH_MAX_ATTEMPTS = 3
-_PUSH_RETRY_WAIT_SEC = 2.0
-_PUSH_RETRY_MAX_SEC = 30.0
+_PUSH_MAX_ATTEMPTS = setting('git_ops.push_max_attempts', 3)
+_PUSH_RETRY_WAIT_SEC = setting('git_ops.push_retry_wait_sec', 2.0)
+_PUSH_RETRY_MAX_SEC = setting('git_ops.push_retry_max_sec', 30.0)
 
 
 def commits_beyond(repo_dir: Path, base_branch: str, branch: str) -> int | None:

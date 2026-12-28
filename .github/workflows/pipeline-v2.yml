@@ -71,7 +71,9 @@ jobs:
     # Les secrets ne doivent jamais être utilisés depuis une branche non revue.
     if: github.ref == format('refs/heads/{0}', vars.V2_RUN_BRANCH || 'opecode-v2')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ fromJSON(vars.V2_JOB_TIMEOUT_MINUTES || '60') }}
+    env:
+      OPENCODE_LIMITS_JSON: ${{ vars.OPENCODE_LIMITS_JSON || '{}' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,8 +81,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Vérifier les limites opérateur C15
+        run: python -m opencode_pipeline.operational_limits
       - name: Dépendances verrouillées
         run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: Vérifier les imports du moteur LIVE
+        run: python -m scripts.v2_runtime_smoke
       - name: Restaurer les ressources déjà qualifiées
         if: ${{ !inputs.sonde && inputs.qualify_only }}
         id: qualified-cache
@@ -110,6 +116,14 @@ jobs:
         env:
           OPENCODE_RUNTIME: v2
           V2_AUTO_PREPARE: 'true'
+          V2_PREFLIGHT_LIVE_CONFIG: ${{ vars.V2_PREFLIGHT_LIVE_CONFIG || 'false' }}
+          V2_REQUIRE_QUALIFIED_IMAGES: ${{ vars.V2_REQUIRE_QUALIFIED_IMAGES || 'false' }}
+          V2_NPM_METADATA_QUARANTINE: ${{ vars.V2_NPM_METADATA_QUARANTINE || 'true' }}
+          V2_CENTRAL_CONFIG_JSON: ${{ vars.V2_CENTRAL_CONFIG_JSON }}
+          # Ancien nom transmis pour ne jamais l'ignorer : voir PIPELINE-WORKFLOW.md §10.
+          V3_V2_CENTRAL_CONFIG_JSON: ${{ vars.V3_V2_CENTRAL_CONFIG_JSON }}
+          V2_LEGACY_CONFIG: ${{ vars.V2_LEGACY_CONFIG || 'accept' }}
+          V2_PUBLIC_FINGERPRINT_REVIEW: ${{ vars.V2_PUBLIC_FINGERPRINT_REVIEW || 'true' }}
           V2_QUALIFIED_CACHE_DIR: ${{ runner.temp }}/v2-qualified-cache
           QUALIFY_ONLY_INPUT: ${{ inputs.qualify_only || 'false' }}
           V2_PROVIDER_BASE_URL: ${{ vars.V2_PROVIDER_BASE_URL }}
@@ -132,6 +146,8 @@ jobs:
           GITLAB_TASKS_PROJECT: ${{ vars.GITLAB_TASKS_PROJECT }}
           GITLAB_REPOS: ${{ vars.GITLAB_REPOS }}
           REPOS: ${{ vars.REPOS }}
+          GIT_AUTHOR_NAME: ${{ vars.GIT_AUTHOR_NAME }}
+          GIT_AUTHOR_EMAIL: ${{ vars.GIT_AUTHOR_EMAIL }}
           GIT_DEFAULT_BRANCH: ${{ vars.GIT_DEFAULT_BRANCH || 'main' }}
           ALLOWED_AUTHORS: ${{ vars.ALLOWED_AUTHORS }}
           STATUS_LABEL_TODO: ${{ vars.STATUS_LABEL_TODO }}
@@ -175,6 +191,8 @@ jobs:
           DESIGN_REVIEW_MODEL_REQUIREMENTS: ${{ vars.DESIGN_REVIEW_MODEL_REQUIREMENTS }}
           DESIGN_REVIEW_MODEL_SECURITY: ${{ vars.DESIGN_REVIEW_MODEL_SECURITY }}
           DESIGN_REVIEW_MAX_CYCLES: ${{ vars.DESIGN_REVIEW_MAX_CYCLES }}
+          DESIGN_REVIEW_MODE: ${{ vars.DESIGN_REVIEW_MODE || 'strict' }}
+          DESIGN_REVIEW_FORMAT_RETRY: ${{ vars.DESIGN_REVIEW_FORMAT_RETRY || 'true' }}
           ECC_ENABLED: ${{ vars.ECC_ENABLED || 'true' }}
           ECC_CODE_REVIEW_ENABLED: ${{ vars.ECC_CODE_REVIEW_ENABLED || 'true' }}
           ECC_SECURITY_REVIEW_ENABLED: ${{ vars.ECC_SECURITY_REVIEW_ENABLED || 'true' }}
@@ -211,7 +229,7 @@ jobs:
           name: v2-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v2-acceptance-checkpoint.gpg
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.PIPELINE_V2_ARTIFACT_RETENTION_DAYS || '7') }}
       - name: Rapport opérateur (aucune source ni secret)
         if: always()
         uses: actions/upload-artifact@v4
@@ -219,7 +237,7 @@ jobs:
           name: pipeline-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pipeline-v2-summary.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: ${{ fromJSON(vars.PIPELINE_V2_ARTIFACT_RETENTION_DAYS || '7') }}
       - name: Notification opérateur (canaux existants, sans contenu de tâche)
         if: ${{ always() && !inputs.sonde }}
         continue-on-error: true

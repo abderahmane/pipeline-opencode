@@ -12,13 +12,15 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .bitbucket_client import valid_project
 from .git_ops import redact_text
 from .gitlab_url import normalize_gitlab_url
 from .output_redaction import redact_known
 
 logger = logging.getLogger(__name__)
-_MAX_PAGES = 10
+_MAX_PAGES = setting('gitea_client.max_pages', 10)
 
 
 class GiteaError(RuntimeError):

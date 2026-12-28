@@ -10,12 +10,14 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_confinement import canonical_component, classify_name
 
-MAX_ARCHIVE = 80 * 1024**2
-MAX_FILE = 16 * 1024**2
-MAX_TOTAL = 64 * 1024**2
-MAX_ENTRIES = 20_000
+MAX_ARCHIVE = setting('v2_output_guard.max_archive', 80 * 1024**2)
+MAX_FILE = setting('v2_output_guard.max_file', 16 * 1024**2)
+MAX_TOTAL = setting('v2_output_guard.max_total', 64 * 1024**2)
+MAX_ENTRIES = setting('v2_output_guard.max_entries', 20_000)
 
 
 @dataclass(frozen=True)

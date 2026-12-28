@@ -36,7 +36,8 @@ def prepare(root: Path, image: str, *, repo: str = REPO) -> dict:
     corpus = root / 'corpus'
     source.mkdir(mode=0o700)
     corpus.mkdir(mode=0o700)
-    _bounded_git(('init', '-b', 'main'), source)
+    _bounded_git(('init',), source)
+    _bounded_git(('symbolic-ref', 'HEAD', 'refs/heads/main'), source)
     (source / 'result.txt').write_bytes(b'old\n')
     _bounded_git(('add', '--', 'result.txt'), source)
     _bounded_git(('-c', 'user.name=Bench fixture', '-c', 'user.email=fixture@example.invalid',

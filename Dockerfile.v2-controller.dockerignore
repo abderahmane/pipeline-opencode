@@ -1,0 +1,21 @@
+# Liste d'autorisation : aucun .env, clé, état local ni historique Git.
+*
+!requirements.lock
+!opencode_pipeline
+!scripts
+!config
+!docs
+!docker
+!benchmarks
+!templates
+!*.py
+!docker-compose*.yml
+!Dockerfile*
+!VERSION
+!pyproject.toml
+**/.env*
+**/*.env
+**/*.pem
+**/*.key
+**/__pycache__
+**/*.pyc

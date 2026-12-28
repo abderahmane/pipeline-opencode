@@ -23,7 +23,8 @@ def commit(repo, name, content):
 def diverged(tmp_path, conflict=False):
     repo=tmp_path/'git'
     repo.mkdir()
-    real.git(repo,'init','-b','main')
+    real.git(repo,'init')
+    real.git(repo,'symbolic-ref','HEAD','refs/heads/main')
     base=commit(repo,'app.py','value = 1\n')
     real.git(repo,'checkout','-b','feature')
     head=commit(repo,'app.py','value = 2\n')

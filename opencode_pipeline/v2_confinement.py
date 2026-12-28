@@ -13,6 +13,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from opencode_pipeline.operational_limits import setting
+
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\Z')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}\Z')
 BLOCKED_SYSCALLS = frozenset({
@@ -73,10 +75,10 @@ class AgentProfile:
     volume: str
     uid: int = 1000
     gid: int = 1000
-    memory: int = 1024 * 1024 * 1024
-    pids: int = 128
-    cpus: int = 2
-    fsize: int = 64 * 1024 * 1024
+    memory: int = setting("v2_confinement.memory", 1024 * 1024 * 1024)
+    pids: int = setting("v2_confinement.pids", 128)
+    cpus: int = setting("v2_confinement.cpus", 2)
+    fsize: int = setting("v2_confinement.fsize", 64 * 1024 * 1024)
     role: str = 'developer'
     seccomp_sha256: str | None = None
     dependency_volume: str | None = None
@@ -91,15 +93,15 @@ class AgentProfile:
                 or type(self.uid) is not int or type(self.gid) is not int
                 or not 1000 <= self.uid <= 65533 or not 1000 <= self.gid <= 65533
                 or any(type(v) is not int for v in (self.memory, self.pids, self.cpus, self.fsize))
-                or not 64 * 1024**2 <= self.memory <= 8 * 1024**3 or not 16 <= self.pids <= 512
-                or not 1 <= self.cpus <= 8 or not 1024 <= self.fsize <= 128 * 1024**2
+                or not 64 * 1024**2 <= self.memory <= setting("v2_confinement.max_memory", 8 * 1024**3) or not 16 <= self.pids <= setting("v2_confinement.max_pids", 512)
+                or not 1 <= self.cpus <= setting("v2_confinement.max_cpus", 8) or not 1024 <= self.fsize <= setting("v2_confinement.max_fsize", 128 * 1024**2)
                 or (self.seccomp_sha256 is not None and not re.fullmatch('[a-f0-9]{64}', self.seccomp_sha256))):
             raise ValueError('invalid-confinement-profile')
 
 
 def tmpfs(profile: AgentProfile) -> dict[str, str]:
-    return {'/tmp': 'rw,nosuid,nodev,mode=1777,size=134217728',
-            '/home/agent': f'rw,nosuid,nodev,mode=0700,uid={profile.uid},gid={profile.gid},size=268435456'}
+    return {'/tmp': f'rw,nosuid,nodev,mode=1777,size={setting("v2_confinement.tmp_bytes", 134217728)}' ,
+            '/home/agent': f'rw,nosuid,nodev,mode=0700,uid={profile.uid},gid={profile.gid},size={setting("v2_confinement.home_tmp_bytes", 268435456)}'}
 
 
 def docker_args(profile: AgentProfile, *, seccomp_path: str | None = None) -> list[str]:
@@ -111,7 +113,7 @@ def docker_args(profile: AgentProfile, *, seccomp_path: str | None = None) -> li
             '--security-opt', 'no-new-privileges:true', '--ipc', 'none',
             '--pids-limit', str(profile.pids), '--memory', str(profile.memory),
             '--memory-swap', str(profile.memory), '--cpus', str(profile.cpus),
-            '--ulimit', f'fsize={profile.fsize}:{profile.fsize}', '--ulimit', 'nofile=1024:1024',
+            '--ulimit', f'fsize={profile.fsize}:{profile.fsize}', '--ulimit', f'nofile={setting("v2_confinement.nofile", 1024)}:{setting("v2_confinement.nofile", 1024)}',
             '--log-driver', 'none', '--user', f'{profile.uid}:{profile.gid}',
             '--network', profile.network, '--workdir', '/work', '--mount',
             f'type=volume,src={profile.volume},dst=/work,volume-nocopy' + (',readonly' if profile.role in {'auditor', 'export', 'reader'} else '')]
@@ -148,7 +150,7 @@ def attest(row: dict[str, Any], profile: AgentProfile) -> list[str]:
             or (host.get('LogConfig') or {}).get('Type') != 'none'):
         errors.append('host:extra-privilege-or-mount')
     limits = host.get('Ulimits') or []
-    if not isinstance(limits, list) or len(limits) != 2 or {row.get('Name'): (row.get('Soft'), row.get('Hard')) for row in limits if isinstance(row, dict)} != {'fsize': (profile.fsize, profile.fsize), 'nofile': (1024, 1024)}:
+    if not isinstance(limits, list) or len(limits) != 2 or {row.get('Name'): (row.get('Soft'), row.get('Hard')) for row in limits if isinstance(row, dict)} != {'fsize': (profile.fsize, profile.fsize),  'nofile': (setting("v2_confinement.nofile", 1024), setting("v2_confinement.nofile", 1024))}:
         errors.append('host:ulimits')
     opts = host.get('SecurityOpt') or []
     if not isinstance(opts, list) or not any(o in opts for o in ('no-new-privileges:true', 'no-new-privileges')):

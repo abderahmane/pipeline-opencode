@@ -15,6 +15,8 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .git_ops import redact_text
 from .output_redaction import redact_known
 
@@ -22,9 +24,9 @@ logger = logging.getLogger(__name__)
 
 GITHUB_WEB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
-_MAX_PAGES = 10
-_MAX_ATTEMPTS = 3
-_MAX_WAIT_SEC = 60.0
+_MAX_PAGES = setting('github_client.max_pages', 10)
+_MAX_ATTEMPTS = setting('github_client.max_attempts', 3)
+_MAX_WAIT_SEC = setting('github_client.max_wait_sec', 60.0)
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
 

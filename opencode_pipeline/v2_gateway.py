@@ -17,14 +17,16 @@ from typing import Any
 
 import requests
 
+from opencode_pipeline.operational_limits import setting
+
 from .v2_budget import Budget, BudgetDenied, Routes, authorize
 from .v2_contract import parse_json
 from .v2_failure_detail import transport_diagnostic
 from .v2_ledger import Ledger, OutputWitness, digest, title_prompt_digest
 
 UPSTREAM = "http://omniroute:20128/v1/chat/completions"
-MAX_BODY = 2_000_000
-MAX_RESPONSE = 8_000_000
+MAX_BODY = setting('v2_gateway.max_body', 2_000_000)
+MAX_RESPONSE = setting('v2_gateway.max_response', 8_000_000)
 FALLBACK = frozenset((402, 404, 429, 503))
 
 
@@ -121,6 +123,7 @@ class Gateway:
         self.allowed = frozenset(("orchestrator", child_role))
         self.post = post
         self.title_alias = "orchestrator"
+        self.buffered_responses = False
         self.ledger = ledger
         if (canaries and ledger is None) or len(canaries) > 64 or any(
                 not isinstance(n, str) or not re.fullmatch(r"V2_CANARY_[a-f0-9]{32}", n) for n in canaries):
@@ -212,6 +215,7 @@ class Gateway:
                 return
             completed = False
             witnessed: dict[str, Any] = {}
+            buffered: bytearray | None = None
             try:
                 status = response.status_code
                 if status in FALLBACK:
@@ -227,14 +231,18 @@ class Gateway:
                     streaming = body.get("stream", False)
                     witness = OutputWitness() if self.ledger is not None else None
                     check = ResponseCheck(streaming, witness)
-                    if streaming:
+                    if streaming and self.buffered_responses:
+                        buffered = bytearray()
+                    elif streaming:
                         start("200 OK", [("Content-Type", "text/event-stream"), ("Cache-Control", "no-store")])
                     for chunk in response.iter_content(chunk_size=1024):
                         if time.monotonic() >= deadline or self.budget.is_cancelled():
                             raise TimeoutError("deadline ou annulation")
                         if chunk:
                             check.feed(chunk)
-                            if streaming:
+                            if buffered is not None:
+                                buffered.extend(chunk)
+                            elif streaming:
                                 yield chunk
                     if time.monotonic() >= deadline or self.budget.is_cancelled():
                         raise TimeoutError("deadline ou annulation")
@@ -242,10 +250,14 @@ class Gateway:
                     if witness is not None:
                         witnessed = witness.result()
                     if not streaming:
-                        start("200 OK", [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
-                        yield bytes(check.buffer)
+                        if self.buffered_responses:
+                            buffered = check.buffer
+                        else:
+                            start("200 OK", [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
+                            yield bytes(check.buffer)
                     completed = True
-                    return
+                    if buffered is None:
+                        return
             finally:
                 try:
                     response.close()
@@ -257,6 +269,14 @@ class Gateway:
                         self.budget.finish(rid, outcome)
                         if self.ledger is not None:
                             self.ledger.append(rid, "result", {"status": outcome, "http_status": status, **witnessed})
+            # For the bounded external pilot, finish validation and accounting
+            # before emitting any response bytes. Client EOF/cancellation after
+            # receiving the result cannot race the trusted result witness.
+            if buffered is not None:
+                content_type = "text/event-stream" if body.get("stream", False) else "application/json"
+                start("200 OK", [("Content-Type", content_type), ("Cache-Control", "no-store")])
+                yield bytes(buffered)
+                return
 
 
 def phase_gateways(budgets: dict[str, Budget], routes: Routes, *, tokens: dict[str, str],

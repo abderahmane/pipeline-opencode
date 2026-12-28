@@ -113,6 +113,34 @@ def test_home_vide_rechauffe_depuis_l_archive_et_les_sondes_passent(fumee, capsy
     assert fumee["echecs"].read_text("utf-8") == "0"
 
 
+def test_smoke_complet_restaure_avant_version(fumee, capsys):
+    """Le mode complet (et non --permissions) doit restaurer avant --version."""
+    import smoke_test
+
+    script = fumee["home"].parent / "opencode"
+    fake = FAUX94.replace(
+        "import os, sys",
+        "import os, sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    os.makedirs(os.path.join(os.environ['HOME'], '.local/share/opencode'), exist_ok=True)\n"
+        "    print('fake version')\n"
+        "    sys.exit(0)",
+    ).replace(
+        'chaud = os.path.isdir(os.path.join(home, ".local", "share", "opencode"))',
+        'chaud = os.path.isfile(os.path.join(home, ".local", "share", "opencode", "initialise"))',
+    )
+    script.write_text(fake, encoding="utf-8")
+    # La CI Python ne contient pas forcément Maven/Java : vérifier spécifiquement
+    # les deux vrais verdicts de permissions, pas les autres outils du smoke.
+    smoke_test.main([])
+    out = capsys.readouterr().out
+    assert "échauffement de opencode restauré depuis" in out
+    assert "✅ 'opencode --version' répond" in out
+    assert "✅ refus appliqués par opencode (repo sans config)" in out
+    assert "✅ refus maintenus malgré un opencode.json hostile" in out
+    assert fumee["echecs"].read_text("utf-8") == "0"
+
+
 def test_home_deja_chaud_n_est_pas_ecrase(fumee, capsys):
     """HOME persisté (volumes du run durci de production, build) : rien n'est
     réécrit — le marqueur utilisateur garde son contenu, pas d'écrasement."""
@@ -183,7 +211,7 @@ def test_dockerfile_archive_et_restauration_en_place():
     if not dockerfile.is_file():  # image de test : le Dockerfile n'y est pas copié
         return
     texte = dockerfile.read_text("utf-8")
-    echauffement = "RUN opencode debug config >/dev/null 2>&1 || true"
+    echauffement = 'RUN python3 smoke_test.py --warmup "$OPENCODE_WARMUP_SECONDS"'
     archive = "RUN mkdir -p /opt/opencode-warm && cp -a /home/node/. /opt/opencode-warm/"
     sonde = texte.index("smoke_test.py --permissions")
     i_echauff, i_archive = texte.index(echauffement), texte.index(archive)
